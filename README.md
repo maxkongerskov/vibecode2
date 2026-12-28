@@ -10,13 +10,16 @@ telemetry.
 
 ## Status
 
-**Phase 2 — tokens and primitives.** `protocol/v0` (Phase 1) is defined once in
+**Phase 3 — transcript renderer.** `protocol/v0` (Phase 1) is defined once in
 `protocol/v0/protocol.json` and generated into TypeScript and Swift; the
 `vibecode2-headless` sidecar drives the pinned `AgentCore` loop over NDJSON with
-deterministic fixtures under `fixtures/transcripts/`. The design system now ships its
-primitives (Button, IconButton, Chip, Tooltip, Input, Divider, Card, Sheet, Toast, Badge,
-custom icons) on the Warm Instrument tokens; `#/kitchen` shows every state in both themes
-(`npm run smoke:kitchen`). The app shell arrives with the transcript renderer (Phase 3).
+deterministic fixtures under `fixtures/transcripts/`. Phase 2 shipped the Warm Instrument
+tokens and primitives (`#/kitchen`). Phase 3 turns the recorded engine events into the
+transcript: user rows, streaming serif prose with markdown, thinking blocks, tool cards,
+code and diff blocks, build-guard / compaction / question / approval rows and turn
+footers, with Quiet · Standard · Verbose and Focus as pure view policy
+(`#/gallery`, `npm run smoke:gallery`). The instrument (state machine, timer, odometers)
+arrives in Phase 4.
 
 ## Documents
 
@@ -33,6 +36,7 @@ npm run sidecar:build  # compiles sidecar/.build/debug/vibecode2-headless
 npm run check          # protocol drift check + typecheck + lint + tests
 npm run smoke          # build, open window, capture evidence, quit
 npm run smoke:kitchen  # build, open #/kitchen, capture light + dark evidence
+npm run smoke:gallery  # build, open #/gallery, capture fixture replays (light/dark, modes)
 ```
 
 Requires Node 22+ on macOS. The sidecar additionally needs Xcode and a Swift toolchain.

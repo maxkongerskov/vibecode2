@@ -19,3 +19,4 @@ Rules, enforced from day one by `eslint.config.mjs` (`no-restricted-imports`):
 |---|---|---|---|
 | `design-system` | shared | Phase 0 | `tokens.css`, `base.css`, bundled faces; primitives arrive in Phase 2 |
 | `protocol` | shared | Phase 1 | `protocol/v0` generated TS types (from `protocol/v0/protocol.json`), `validateMessage`, NDJSON encode/decode; the single contract between renderer, main, and the Swift sidecar |
+| `transcript` | renderer | Phase 3 | `blocks.ts` event→block reducer (structural sharing, stable append), `views.tsx` block components, `markdown.tsx` prose parser, `CodeBlock.tsx` / `highlight.ts` authored syntax + unified diff, `format.ts` durations/tokens/args summaries, `gallery.tsx` fixture gallery gate `#/gallery`; Verbose/Focus view policy (`isBlockHidden`, `effectiveVerbosity`) |

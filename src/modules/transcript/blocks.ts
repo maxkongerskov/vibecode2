@@ -1,0 +1,710 @@
+// Transcript block model — protocol events folded into an ordered, immutable node list.
+// The reduction is structural-sharing: an event replaces at most the blocks it touches,
+// so earlier blocks keep their object identity and memoised renderers skip them. That is
+// what "stable append" means for the streaming prose below.
+import type { ApprovalDecision, EventMessage } from '@modules/protocol'
+
+export type Verbosity = 'quiet' | 'standard' | 'verbose'
+
+export interface BlockBase {
+  /** Stable across the whole session — React key and memo identity. */
+  id: string
+  turnId: string
+}
+
+export interface UserBlock extends BlockBase {
+  kind: 'user'
+  content: string
+  timestamp: string
+}
+
+export interface AssistantBlock extends BlockBase {
+  kind: 'assistant'
+  content: string
+  /** True while text.delta is still arriving. */
+  streaming: boolean
+  timestamp?: string
+  workDurationSeconds?: number
+  thinkingDurationSeconds?: number
+  /** Number of tool calls announced in the final message (0 for a pure prose answer). */
+  toolCallCount?: number
+}
+
+export interface ThinkingBlock extends BlockBase {
+  kind: 'thinking'
+  content: string
+  streaming: boolean
+  durationSeconds?: number
+}
+
+export type ToolState = 'running' | 'ok' | 'error'
+
+export interface ToolBlock extends BlockBase {
+  kind: 'tool'
+  callId: string
+  name: string
+  label: string
+  state: ToolState
+  /** Live output fragments (tool.updated). */
+  output?: string
+  /** JSON arguments as the engine sent them (tool.result.invocation.arguments). */
+  arguments?: string
+  /** Final result body (tool.result). */
+  resultContent?: string
+  isError?: boolean
+  mutatedPaths?: string[]
+  startedAtMs?: number
+  finishedAtMs?: number
+  durationMs?: number
+}
+
+export interface BuildGuardBlock extends BlockBase {
+  kind: 'build-guard'
+  status: 'passed' | 'failed' | 'skipped'
+  log?: string
+  reason?: string
+}
+
+export interface CompactionBlock extends BlockBase {
+  kind: 'compaction'
+  summaryPreview: string
+  droppedMessages: number
+}
+
+export interface QuestionBlock extends BlockBase {
+  kind: 'question'
+  questionId: string
+  question: string
+  options: string[]
+  answer?: string
+}
+
+export interface ApprovalBlock extends BlockBase {
+  kind: 'approval'
+  requestId: string
+  toolName: string
+  command?: string
+  detail: string
+  reason: string
+  projectRoot?: string
+  decision?: ApprovalDecision
+}
+
+export interface InfoBlock extends BlockBase {
+  kind: 'info'
+  tone: 'info' | 'stalled' | 'cap' | 'usage' | 'step' | 'notice' | 'allowlist' | 'job'
+  message: string
+  /** Detail line shown when expanded / in verbose. */
+  detail?: string
+}
+
+export interface FooterBlock extends BlockBase {
+  kind: 'footer'
+  reason: string
+  durationMs?: number
+  promptTokens: number
+  completionTokens: number
+  model?: string
+}
+
+export interface ErrorBlock extends BlockBase {
+  kind: 'error'
+  description: string
+}
+
+export interface DiffBlockModel extends BlockBase {
+  kind: 'diff'
+  path: string
+  /** Unified diff text. */
+  text: string
+}
+
+export type TranscriptBlock =
+  | UserBlock
+  | AssistantBlock
+  | ThinkingBlock
+  | ToolBlock
+  | BuildGuardBlock
+  | CompactionBlock
+  | QuestionBlock
+  | ApprovalBlock
+  | InfoBlock
+  | FooterBlock
+  | ErrorBlock
+  | DiffBlockModel
+
+export interface TranscriptState {
+  blocks: TranscriptBlock[]
+  activeTurnId: string | null
+  turnKey: string
+  turnStartedAtMs: number | null
+  activeAssistantId: string | null
+  activeThinkingId: string | null
+  assistantSeq: number
+  thinkingSeq: number
+  toolSeq: number
+  promptTokens: number
+  completionTokens: number
+  /** True between turn.started and turn.finished. */
+  running: boolean
+}
+
+export function emptyTranscript(): TranscriptState {
+  return {
+    blocks: [],
+    activeTurnId: null,
+    turnKey: 't0',
+    turnStartedAtMs: null,
+    activeAssistantId: null,
+    activeThinkingId: null,
+    assistantSeq: 0,
+    thinkingSeq: 0,
+    toolSeq: 0,
+    promptTokens: 0,
+    completionTokens: 0,
+    running: false
+  }
+}
+
+function patch<T extends TranscriptBlock>(blocks: TranscriptBlock[], id: string, update: (block: T) => T): TranscriptBlock[] {
+  let changed = false
+  const next = blocks.map((block) => {
+    if (block.id !== id) return block
+    const updated = update(block as T)
+    if (updated === block) return block
+    changed = true
+    return updated
+  })
+  return changed ? next : blocks
+}
+
+function findLast<T extends TranscriptBlock>(
+  blocks: TranscriptBlock[],
+  predicate: (block: TranscriptBlock) => boolean
+): T | undefined {
+  for (let i = blocks.length - 1; i >= 0; i -= 1) {
+    const block = blocks[i]
+    if (block && predicate(block)) return block as T
+  }
+  return undefined
+}
+
+/** Close any open streaming blocks (assistant prose, thinking) at a turn boundary. */
+function sealStreaming(state: TranscriptState, blocks: TranscriptBlock[]): TranscriptBlock[] {
+  return blocks.map((block) => {
+    if (block.kind === 'assistant' && block.streaming) {
+      return { ...block, streaming: false }
+    }
+    if (block.kind === 'thinking' && block.streaming) {
+      return { ...block, streaming: false }
+    }
+    return block
+  })
+}
+
+/** Fold one protocol event into the transcript. `nowMs` is the client arrival stamp. */
+export function applyEvent(state: TranscriptState, event: EventMessage, nowMs?: number): TranscriptState {
+  switch (event.type) {
+    case 'turn.started': {
+      const seq = Number(state.turnKey.slice(1)) + 1
+      return {
+        ...state,
+        activeTurnId: event.turnId,
+        turnKey: `t${seq}`,
+        turnStartedAtMs: nowMs ?? null,
+        activeAssistantId: null,
+        activeThinkingId: null,
+        assistantSeq: 0,
+        thinkingSeq: 0,
+        toolSeq: 0,
+        promptTokens: 0,
+        completionTokens: 0,
+        running: true
+      }
+    }
+
+    case 'message.user': {
+      const block: UserBlock = {
+        kind: 'user',
+        id: `user-${event.id}`,
+        turnId: state.activeTurnId ?? state.turnKey,
+        content: event.content,
+        timestamp: event.timestamp
+      }
+      return { ...state, blocks: [...state.blocks, block] }
+    }
+
+    case 'thinking.delta': {
+      if (!event.text) return state
+      if (state.activeThinkingId) {
+        const id = state.activeThinkingId
+        return {
+          ...state,
+          blocks: patch<ThinkingBlock>(state.blocks, id, (b) => ({ ...b, content: b.content + event.text }))
+        }
+      }
+      const id = `${state.turnKey}-th${state.thinkingSeq + 1}`
+      const block: ThinkingBlock = {
+        kind: 'thinking',
+        id,
+        turnId: state.activeTurnId ?? state.turnKey,
+        content: event.text,
+        streaming: true
+      }
+      return {
+        ...state,
+        thinkingSeq: state.thinkingSeq + 1,
+        activeThinkingId: id,
+        blocks: [...state.blocks, block]
+      }
+    }
+
+    case 'text.delta': {
+      if (!event.text) return state
+      if (state.activeAssistantId) {
+        const id = state.activeAssistantId
+        return {
+          ...state,
+          blocks: patch<AssistantBlock>(state.blocks, id, (b) => ({ ...b, content: b.content + event.text }))
+        }
+      }
+      const id = `${state.turnKey}-a${state.assistantSeq + 1}`
+      const block: AssistantBlock = {
+        kind: 'assistant',
+        id,
+        turnId: state.activeTurnId ?? state.turnKey,
+        content: event.text,
+        streaming: true
+      }
+      return {
+        ...state,
+        assistantSeq: state.assistantSeq + 1,
+        activeAssistantId: id,
+        blocks: [...state.blocks, block]
+      }
+    }
+
+    case 'message.assistant': {
+      const finalizeThinking = (blocks: TranscriptBlock[]): TranscriptBlock[] => {
+        if (!state.activeThinkingId) return blocks
+        return patch<ThinkingBlock>(blocks, state.activeThinkingId, (b) => ({
+          ...b,
+          streaming: false,
+          content: b.content || event.reasoningContent || '',
+          durationSeconds: event.thinkingDurationSeconds
+        }))
+      }
+      const meta = {
+        timestamp: event.timestamp,
+        workDurationSeconds: event.workDurationSeconds,
+        thinkingDurationSeconds: event.thinkingDurationSeconds,
+        toolCallCount: event.toolCalls.length
+      }
+      if (state.activeAssistantId) {
+        const blocks = finalizeThinking(
+          patch<AssistantBlock>(state.blocks, state.activeAssistantId, (b) => ({
+            ...b,
+            ...meta,
+            content: event.content,
+            streaming: false
+          }))
+        )
+        return { ...state, blocks, activeAssistantId: null, activeThinkingId: null }
+      }
+      // No streamed text (a pure tool-call step, or a server that sent no deltas).
+      if (!event.content && !event.reasoningContent) {
+        const blocks = finalizeThinking(state.blocks)
+        return { ...state, blocks, activeThinkingId: null }
+      }
+      let blocks = finalizeThinking(state.blocks)
+      const id = `${state.turnKey}-a${state.assistantSeq + 1}`
+      const block: AssistantBlock = {
+        kind: 'assistant',
+        id,
+        turnId: state.activeTurnId ?? state.turnKey,
+        content: event.content,
+        streaming: false,
+        ...meta
+      }
+      blocks = [...blocks, block]
+      return { ...state, blocks, assistantSeq: state.assistantSeq + 1, activeAssistantId: null, activeThinkingId: null }
+    }
+
+    case 'tool.started': {
+      const existing = state.blocks.find((b) => b.kind === 'tool' && b.id === `tool-${event.id}`)
+      if (existing) return state
+      const block: ToolBlock = {
+        kind: 'tool',
+        id: `tool-${event.id}`,
+        turnId: state.activeTurnId ?? state.turnKey,
+        callId: event.id,
+        name: event.name,
+        label: event.label,
+        state: 'running',
+        startedAtMs: nowMs
+      }
+      return { ...state, blocks: [...state.blocks, block] }
+    }
+
+    case 'tool.updated': {
+      return {
+        ...state,
+        blocks: patch<ToolBlock>(state.blocks, `tool-${event.id}`, (b) => ({
+          ...b,
+          output: (b.output ?? '') + event.output
+        }))
+      }
+    }
+
+    case 'tool.finished': {
+      return {
+        ...state,
+        blocks: patch<ToolBlock>(state.blocks, `tool-${event.id}`, (b) => ({
+          ...b,
+          state: event.isError ? 'error' : 'ok',
+          label: event.label,
+          finishedAtMs: nowMs,
+          durationMs: b.startedAtMs !== undefined && nowMs !== undefined ? Math.max(0, nowMs - b.startedAtMs) : b.durationMs
+        }))
+      }
+    }
+
+    case 'tool.result': {
+      const callId = event.invocation.id
+      const id = `tool-${callId}`
+      const exists = state.blocks.some((b) => b.id === id)
+      let blocks: TranscriptBlock[]
+      if (exists) {
+        blocks = patch<ToolBlock>(state.blocks, id, (b) => ({
+          ...b,
+          arguments: event.invocation.arguments,
+          resultContent: event.result.content,
+          isError: event.result.isError,
+          mutatedPaths: event.result.mutatedPaths,
+          state: b.state === 'running' ? (event.result.isError ? 'error' : 'ok') : b.state
+        }))
+      } else {
+        // A result with no lifecycle events: still show the card.
+        blocks = [
+          ...state.blocks,
+          {
+            kind: 'tool',
+            id,
+            turnId: state.activeTurnId ?? state.turnKey,
+            callId,
+            name: event.invocation.name,
+            label: event.invocation.name,
+            state: event.result.isError ? 'error' : 'ok',
+            arguments: event.invocation.arguments,
+            resultContent: event.result.content,
+            isError: event.result.isError,
+            mutatedPaths: event.result.mutatedPaths
+          }
+        ]
+      }
+      // ask_user: the answer comes back as the tool result — settle the question card.
+      if (event.invocation.name === 'ask_user' && !event.result.isError) {
+        const open = findLast<QuestionBlock>(blocks, (b) => b.kind === 'question' && b.answer === undefined)
+        if (open) {
+          blocks = patch<QuestionBlock>(blocks, open.id, (b) => ({ ...b, answer: event.result.content }))
+        }
+      }
+      return { ...state, blocks }
+    }
+
+    case 'build.passed':
+      return {
+        ...state,
+        blocks: [
+          ...state.blocks,
+          { kind: 'build-guard', id: `${state.turnKey}-bg${state.blocks.length}`, turnId: state.activeTurnId ?? state.turnKey, status: 'passed' }
+        ]
+      }
+
+    case 'build.failed':
+      return {
+        ...state,
+        blocks: [
+          ...state.blocks,
+          { kind: 'build-guard', id: `${state.turnKey}-bg${state.blocks.length}`, turnId: state.activeTurnId ?? state.turnKey, status: 'failed', log: event.log }
+        ]
+      }
+
+    case 'build.skipped':
+      return {
+        ...state,
+        blocks: [
+          ...state.blocks,
+          { kind: 'build-guard', id: `${state.turnKey}-bg${state.blocks.length}`, turnId: state.activeTurnId ?? state.turnKey, status: 'skipped', reason: event.reason }
+        ]
+      }
+
+    case 'context.compacted':
+      return {
+        ...state,
+        blocks: [
+          ...state.blocks,
+          {
+            kind: 'compaction',
+            id: `${state.turnKey}-cp${state.blocks.length}`,
+            turnId: state.activeTurnId ?? state.turnKey,
+            summaryPreview: event.summaryPreview,
+            droppedMessages: event.droppedMessages
+          }
+        ]
+      }
+
+    case 'question.asked': {
+      const exists = state.blocks.some((b) => b.kind === 'question' && b.id === `q-${event.id}`)
+      if (exists) return state
+      const block: QuestionBlock = {
+        kind: 'question',
+        id: `q-${event.id}`,
+        turnId: state.activeTurnId ?? state.turnKey,
+        questionId: event.id,
+        question: event.question,
+        options: event.options
+      }
+      return { ...state, blocks: [...state.blocks, block] }
+    }
+
+    case 'approval.requested': {
+      const exists = state.blocks.some((b) => b.kind === 'approval' && b.id === `ap-${event.id}`)
+      if (exists) return state
+      const block: ApprovalBlock = {
+        kind: 'approval',
+        id: `ap-${event.id}`,
+        turnId: state.activeTurnId ?? state.turnKey,
+        requestId: event.id,
+        toolName: event.toolName,
+        command: event.command,
+        detail: event.detail,
+        reason: event.reason,
+        projectRoot: event.projectRoot
+      }
+      return { ...state, blocks: [...state.blocks, block] }
+    }
+
+    case 'approval.settled': {
+      return {
+        ...state,
+        blocks: patch<ApprovalBlock>(state.blocks, `ap-${event.id}`, (b) => ({ ...b, decision: event.decision }))
+      }
+    }
+
+    case 'hunk.recorded': {
+      // The protocol carries the hunk id + path; the diff text arrives in the tool result.
+      const id = `${state.turnKey}-hunk-${event.hunkId}`
+      if (state.blocks.some((b) => b.id === id)) return state
+      const block: DiffBlockModel = {
+        kind: 'diff',
+        id,
+        turnId: state.activeTurnId ?? state.turnKey,
+        path: event.path,
+        text: ''
+      }
+      return { ...state, blocks: [...state.blocks, block] }
+    }
+
+    case 'usage': {
+      return {
+        ...state,
+        promptTokens: state.promptTokens + event.promptTokens,
+        completionTokens: state.completionTokens + event.completionTokens,
+        blocks: [
+          ...state.blocks,
+          {
+            kind: 'info',
+            id: `${state.turnKey}-usage-${state.blocks.length}`,
+            turnId: state.activeTurnId ?? state.turnKey,
+            tone: 'usage',
+            message: `${event.promptTokens.toLocaleString('en-US')} in · ${event.completionTokens.toLocaleString('en-US')} out`
+          }
+        ]
+      }
+    }
+
+    case 'info':
+      return {
+        ...state,
+        blocks: [
+          ...state.blocks,
+          { kind: 'info', id: `${state.turnKey}-info-${state.blocks.length}`, turnId: state.activeTurnId ?? state.turnKey, tone: 'info', message: event.message }
+        ]
+      }
+
+    case 'stalled':
+      return {
+        ...state,
+        blocks: [
+          ...state.blocks,
+          {
+            kind: 'info',
+            id: `${state.turnKey}-stalled-${state.blocks.length}`,
+            turnId: state.activeTurnId ?? state.turnKey,
+            tone: 'stalled',
+            message: 'The model repeated the same step',
+            detail: event.repeatedSignature
+          }
+        ]
+      }
+
+    case 'iteration.cap_hit':
+      return {
+        ...state,
+        blocks: [
+          ...state.blocks,
+          {
+            kind: 'info',
+            id: `${state.turnKey}-cap-${state.blocks.length}`,
+            turnId: state.activeTurnId ?? state.turnKey,
+            tone: 'cap',
+            message: `Iteration cap reached (${event.cap} steps)`
+          }
+        ]
+      }
+
+    case 'tool.allowlist_stripped':
+      return {
+        ...state,
+        blocks: [
+          ...state.blocks,
+          {
+            kind: 'info',
+            id: `${state.turnKey}-allowlist-${state.blocks.length}`,
+            turnId: state.activeTurnId ?? state.turnKey,
+            tone: 'allowlist',
+            message: event.summary,
+            detail: `stripped: ${[...event.strippedUnknown, ...event.strippedBanned].join(', ')}`
+          }
+        ]
+      }
+
+    case 'background.job.completed':
+      return {
+        ...state,
+        blocks: [
+          ...state.blocks,
+          {
+            kind: 'info',
+            id: `${state.turnKey}-job-${event.taskId}`,
+            turnId: state.activeTurnId ?? state.turnKey,
+            tone: 'job',
+            message: `${event.summary}`,
+            detail: `${event.kind} · ${event.status}`
+          }
+        ]
+      }
+
+    case 'turn.error': {
+      return {
+        ...state,
+        blocks: [
+          ...state.blocks,
+          { kind: 'error', id: `${state.turnKey}-err`, turnId: state.activeTurnId ?? state.turnKey, description: event.description }
+        ]
+      }
+    }
+
+    case 'turn.finished': {
+      const sealed = sealStreaming(state, state.blocks)
+      const durationMs =
+        state.turnStartedAtMs !== undefined && state.turnStartedAtMs !== null && nowMs !== undefined
+          ? Math.max(0, nowMs - state.turnStartedAtMs)
+          : undefined
+      const footer: FooterBlock = {
+        kind: 'footer',
+        id: `${state.turnKey}-footer`,
+        turnId: state.turnKey,
+        reason: event.reason,
+        durationMs,
+        promptTokens: state.promptTokens,
+        completionTokens: state.completionTokens
+      }
+      return {
+        ...state,
+        blocks: [...sealed, footer],
+        running: false,
+        activeTurnId: null,
+        activeAssistantId: null,
+        activeThinkingId: null
+      }
+    }
+
+    // Presentation-neutral or verbose-only rows that carry no block of their own.
+    case 'iteration.started':
+    case 'step.started':
+    case 'step.finished':
+      return state
+  }
+}
+
+/** Replay a whole event list (a fixture or a restored session). */
+export function replayEvents(events: EventMessage[], clock?: (event: EventMessage, index: number) => number | undefined): TranscriptState {
+  return events.reduce((state, event, index) => applyEvent(state, event, clock?.(event, index)), emptyTranscript())
+}
+
+/* ── Client-side updates (the user acted before the engine echoed) ────────── */
+
+export function answerQuestion(state: TranscriptState, questionId: string, answer: string): TranscriptState {
+  return {
+    ...state,
+    blocks: patch<QuestionBlock>(state.blocks, `q-${questionId}`, (b) => ({ ...b, answer }))
+  }
+}
+
+export function decideApproval(state: TranscriptState, requestId: string, decision: ApprovalDecision): TranscriptState {
+  return {
+    ...state,
+    blocks: patch<ApprovalBlock>(state.blocks, `ap-${requestId}`, (b) => ({ ...b, decision }))
+  }
+}
+
+/* ── Presentation policy (DIRECTION §6, Verbose) ───────────────────────────── */
+
+export interface ViewOptions {
+  verbose: Verbosity
+  /** Focus overrides Verbose to Quiet and folds tool cards to the state line. */
+  focus: boolean
+}
+
+/**
+ * Effective verbosity: Focus forces Quiet regardless of the Verbose chip.
+ * Returns what the renderer uses to decide which rows survive.
+ */
+export function effectiveVerbosity(view: ViewOptions): Verbosity {
+  return view.focus ? 'quiet' : view.verbose
+}
+
+/** Blocks hidden at this verbosity (the raw list stays intact — only the view narrows). */
+export function isBlockHidden(block: TranscriptBlock, view: ViewOptions): boolean {
+  const verbosity = effectiveVerbosity(view)
+  switch (block.kind) {
+    case 'info':
+      // Usage/info/step rows are the Verbose drawer's content; notices still show in Standard.
+      if (verbosity === 'verbose') return false
+      if (block.tone === 'stalled' || block.tone === 'cap' || block.tone === 'notice' || block.tone === 'allowlist' || block.tone === 'job') {
+        return verbosity === 'quiet'
+      }
+      return true
+    case 'diff':
+      return verbosity === 'quiet'
+    case 'tool':
+      // ask_user is represented by its QuestionCard in Standard/Quiet; Verbose shows the raw call too.
+      if (block.name === 'ask_user') return verbosity !== 'verbose'
+      // Focus folds tool cards to the state line only; Quiet keeps a one-line receipt (the component decides).
+      return view.focus
+    case 'compaction':
+      return verbosity === 'quiet'
+    case 'build-guard':
+      return block.status === 'skipped' && verbosity === 'quiet'
+    case 'approval':
+      // A settled receipt leaves the prose column in Focus; a pending one blocks the turn and stays.
+      return view.focus && block.decision !== undefined
+    case 'thinking':
+      // Quiet collapses reasoning to a chip; the block stays and the component collapses it.
+      return false
+    default:
+      return false
+  }
+}

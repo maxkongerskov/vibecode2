@@ -1,0 +1,508 @@
+// Transcript renderer — one component per block kind, memoised on the block object.
+// Structural sharing in blocks.ts means an arriving text.delta re-renders only the
+// streaming prose; every earlier row is skipped by React.memo identity comparison.
+import { memo, useState, type ReactNode } from 'react'
+import { Badge, Button, Icon, type BadgeTone, type IconName } from '@modules/design-system'
+import type { ApprovalDecision } from '@modules/protocol'
+import {
+  effectiveVerbosity,
+  isBlockHidden,
+  type ApprovalBlock,
+  type AssistantBlock,
+  type BuildGuardBlock,
+  type CompactionBlock,
+  type FooterBlock,
+  type InfoBlock,
+  type QuestionBlock,
+  type ThinkingBlock,
+  type ToolBlock,
+  type TranscriptBlock,
+  type TranscriptState,
+  type UserBlock,
+  type Verbosity,
+  type ViewOptions
+} from './blocks'
+import { CodeBlock, DiffBlock } from './CodeBlock'
+import { formatClock, formatDuration, formatSeconds, formatTokens, prettyArguments, summarizeToolArgs } from './format'
+import { Markdown } from './markdown'
+
+export interface TranscriptActions {
+  onAnswer?: (questionId: string, answer: string) => void
+  onDecideApproval?: (requestId: string, decision: ApprovalDecision) => void
+}
+
+export interface TranscriptProps extends TranscriptActions {
+  state: TranscriptState
+  view: ViewOptions
+  /** Rendered when there are no blocks yet. */
+  empty?: ReactNode
+}
+
+/* ── Shared bits ────────────────────────────────────────────────────────────── */
+
+function StateGlyph({ state }: { state: ToolBlock['state'] }) {
+  if (state === 'running') return <span className="vc-spin" role="img" aria-label="Running" />
+  if (state === 'error') return <Icon name="warning" size={14} className="vc-glyph vc-glyph--err" aria-label="Failed" />
+  return <Icon name="check" size={14} className="vc-glyph vc-glyph--ok" aria-label="Done" />
+}
+
+function toolIcon(name: string): IconName {
+  switch (name) {
+    case 'run_shell':
+      return 'terminal'
+    case 'read_file':
+      return 'file'
+    case 'write_file':
+    case 'edit_file':
+    case 'apply_patch':
+      return 'pencil'
+    case 'list_directory':
+      return 'folder-open'
+    case 'grep':
+    case 'glob':
+    case 'search':
+      return 'search'
+    case 'ask_user':
+      return 'question'
+    case 'web_fetch':
+      return 'external'
+    default:
+      return 'bolt'
+  }
+}
+
+function looksLikeDiff(text: string): boolean {
+  return /(^|\n)(diff --git |@@ |--- [ab]\/|\+\+\+ [ab]\/)/.test(text)
+}
+
+/* ── Rows ───────────────────────────────────────────────────────────────────── */
+
+const UserRow = memo(function UserRow({ block }: { block: UserBlock }) {
+  const clock = formatClock(block.timestamp)
+  return (
+    <div className="vc-block vc-block--user" data-block="user">
+      <div className="vc-user-bubble">
+        <div className="vc-user-text">{block.content}</div>
+        {clock ? (
+          <time className="vc-user-time" dateTime={block.timestamp} title={block.timestamp}>
+            {clock}
+          </time>
+        ) : null}
+      </div>
+    </div>
+  )
+})
+
+const AssistantProse = memo(function AssistantProse({ block, verbosity }: { block: AssistantBlock; verbosity: Verbosity }) {
+  // Nothing written yet while the model is still thinking — the instrument shows that state.
+  if (block.content === '' && block.streaming) return null
+  const meta =
+    verbosity === 'verbose'
+      ? [
+          block.workDurationSeconds !== undefined ? `worked ${formatSeconds(block.workDurationSeconds)}` : undefined,
+          block.toolCallCount !== undefined && block.toolCallCount > 0
+            ? `${block.toolCallCount} tool call${block.toolCallCount === 1 ? '' : 's'}`
+            : undefined
+        ].filter(Boolean)
+      : []
+  return (
+    <div className="vc-block vc-block--assistant" data-block="assistant" data-streaming={block.streaming}>
+      <Markdown
+        text={block.content}
+        className={`vc-prose vc-prose--${verbosity}${block.streaming ? ' vc-prose--streaming' : ''}`}
+      />
+      {meta.length > 0 ? <div className="vc-assistant-meta">{meta.join(' · ')}</div> : null}
+    </div>
+  )
+})
+
+const ThinkingBlockView = memo(function ThinkingBlockView({ block, verbosity }: { block: ThinkingBlock; verbosity: Verbosity }) {
+  const duration = formatSeconds(block.durationSeconds)
+  if (verbosity === 'quiet') {
+    return (
+      <div className="vc-block vc-block--thinking" data-block="thinking" data-streaming={block.streaming}>
+        <span className="vc-thinking-chip">
+          <Icon name="bolt" size={12} />
+          <span>{block.streaming ? 'Thinking…' : `Thought${duration ? ` for ${duration}` : ''}`}</span>
+        </span>
+      </div>
+    )
+  }
+  return (
+    <details className="vc-thinking" data-block="thinking" data-streaming={block.streaming} open={verbosity === 'verbose'}>
+      <summary className="vc-thinking__summary">
+        <Icon name="bolt" size={13} className="vc-thinking__glyph" />
+        <span className="vc-thinking__label">{block.streaming ? 'Thinking…' : 'Thinking'}</span>
+        {duration ? <span className="vc-thinking__meta">{duration}</span> : null}
+        <Icon name="chevron-right" size={13} className="vc-thinking__chev" />
+      </summary>
+      <div className="vc-thinking__body">
+        <Markdown text={block.content} className="vc-prose vc-prose--thinking" />
+      </div>
+    </details>
+  )
+})
+
+const ToolCardView = memo(function ToolCardView({ block, verbosity }: { block: ToolBlock; verbosity: Verbosity }) {
+  const [open, setOpen] = useState(verbosity === 'verbose')
+  const args = summarizeToolArgs(block.name, block.arguments)
+  const duration = formatDuration(block.durationMs)
+  const bodyContent = block.resultContent ?? block.output
+  const hasBody = Boolean(block.arguments || bodyContent || (block.mutatedPaths && block.mutatedPaths.length > 0))
+
+  if (verbosity === 'quiet') {
+    return (
+      <div className={`vc-tool-receipt vc-tool-receipt--${block.state}`} data-block="tool" data-state={block.state}>
+        <StateGlyph state={block.state} />
+        <span className="vc-tool-receipt__label">{block.label || block.name}</span>
+        {args ? <span className="vc-tool-receipt__args">{args}</span> : null}
+        {duration ? <span className="vc-tool-receipt__time">{duration}</span> : null}
+      </div>
+    )
+  }
+
+  return (
+    <div className={`vc-tool vc-tool--${block.state}`} data-block="tool" data-state={block.state}>
+      <button
+        type="button"
+        className="vc-tool__head"
+        aria-expanded={hasBody ? open : undefined}
+        disabled={!hasBody}
+        onClick={() => {
+          if (hasBody) setOpen((value) => !value)
+        }}
+      >
+        <StateGlyph state={block.state} />
+        <span className="vc-tool__icon">
+          <Icon name={toolIcon(block.name)} size={15} />
+        </span>
+        <span className="vc-tool__label">{block.label || block.name}</span>
+        {args ? <span className="vc-tool__args">{args}</span> : null}
+        <span className="vc-tool__spacer" />
+        {duration ? <span className="vc-tool__time">{duration}</span> : null}
+        {hasBody ? <Icon name="chevron-down" size={13} className={`vc-tool__chev${open ? ' is-open' : ''}`} /> : null}
+      </button>
+      {hasBody && open ? (
+        <div className="vc-tool__body">
+          {block.arguments ? (
+            <div className="vc-tool__section">
+              <div className="vc-tool__caption">Arguments</div>
+              <CodeBlock code={prettyArguments(block.arguments) ?? block.arguments} lang="json" />
+            </div>
+          ) : null}
+          {bodyContent ? (
+            <div className="vc-tool__section">
+              <div className="vc-tool__caption">{block.isError ? 'Error' : 'Output'}</div>
+              {looksLikeDiff(bodyContent) ? (
+                <DiffBlock text={bodyContent} />
+              ) : (
+                <CodeBlock code={bodyContent} lang={block.isError ? 'text' : undefined} copyable className={block.isError ? 'vc-code--error' : undefined} />
+              )}
+            </div>
+          ) : null}
+          {block.mutatedPaths && block.mutatedPaths.length > 0 ? (
+            <div className="vc-tool__paths">
+              {block.mutatedPaths.map((path) => (
+                <span key={path} className="vc-tool__path">
+                  <Icon name="pencil" size={12} />
+                  {path}
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
+})
+
+const BuildGuardView = memo(function BuildGuardView({ block }: { block: BuildGuardBlock }) {
+  if (block.status === 'passed') {
+    return (
+      <div className="vc-block vc-guard vc-guard--ok" data-block="build-guard" data-status="passed">
+        <Icon name="check" size={13} className="vc-glyph vc-glyph--ok" />
+        <span>Build passed</span>
+      </div>
+    )
+  }
+  if (block.status === 'skipped') {
+    return (
+      <div className="vc-block vc-guard vc-guard--skipped" data-block="build-guard" data-status="skipped">
+        <Icon name="info" size={13} />
+        <span>Build skipped{block.reason ? ` · ${block.reason}` : ''}</span>
+      </div>
+    )
+  }
+  return (
+    <div className="vc-guard vc-guard--failed" data-block="build-guard" data-status="failed">
+      <div className="vc-guard__head">
+        <Badge tone="err">Build failed</Badge>
+        <span className="vc-guard__hint">Fix the build before moving on.</span>
+      </div>
+      {block.log ? <CodeBlock code={block.log} lang="text" /> : null}
+    </div>
+  )
+})
+
+const CompactionView = memo(function CompactionView({ block, verbosity }: { block: CompactionBlock; verbosity: Verbosity }) {
+  return (
+    <div className="vc-compaction" data-block="compaction" role="separator" aria-label="Context compacted">
+      <span className="vc-compaction__line" />
+      <span className="vc-compaction__label">
+        <Icon name="refresh" size={12} />
+        Context compacted · {block.droppedMessages} earlier message{block.droppedMessages === 1 ? '' : 's'} folded
+      </span>
+      <span className="vc-compaction__line" />
+      {verbosity === 'verbose' && block.summaryPreview ? <div className="vc-compaction__preview">{block.summaryPreview}</div> : null}
+    </div>
+  )
+})
+
+const QuestionView = memo(function QuestionView({ block, onAnswer }: { block: QuestionBlock; onAnswer?: TranscriptActions['onAnswer'] }) {
+  const answered = block.answer !== undefined
+  const freeform = answered && !block.options.includes(block.answer ?? '')
+  return (
+    <div className={`vc-question${answered ? ' vc-question--answered' : ''}`} data-block="question" data-answered={answered}>
+      <div className="vc-question__head">
+        <Icon name="question" size={15} className="vc-question__glyph" />
+        <span className="vc-question__title">{block.question}</span>
+      </div>
+      {block.options.length > 0 ? (
+        <div className="vc-question__options" role="group" aria-label="Answer options">
+          {block.options.map((option) => {
+            const chosen = block.answer === option
+            return (
+              <button
+                key={option}
+                type="button"
+                className={`vc-question__option${chosen ? ' is-chosen' : ''}`}
+                disabled={answered || !onAnswer}
+                aria-pressed={chosen}
+                onClick={() => onAnswer?.(block.questionId, option)}
+              >
+                {chosen ? <Icon name="check" size={13} /> : null}
+                <span>{option}</span>
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
+      {freeform ? <div className="vc-question__answer">Answered: {block.answer}</div> : null}
+    </div>
+  )
+})
+
+function decisionLabel(decision: ApprovalDecision | undefined, toolName: string): string {
+  switch (decision) {
+    case 'once':
+      return `Allowed once · ${toolName}`
+    case 'always':
+      return `Always allowed · ${toolName}`
+    case 'never':
+      return `Denied · never ask again for ${toolName}`
+    case 'deny':
+      return `Denied · ${toolName}`
+    default:
+      return `Approval needed · ${toolName}`
+  }
+}
+
+const ApprovalView = memo(function ApprovalView({
+  block,
+  verbosity,
+  onDecide
+}: {
+  block: ApprovalBlock
+  verbosity: Verbosity
+  onDecide?: TranscriptActions['onDecideApproval']
+}) {
+  const pending = block.decision === undefined
+  const allowed = block.decision === 'once' || block.decision === 'always'
+  const tone: BadgeTone = pending ? 'warn' : allowed ? 'ok' : 'err'
+
+  if (!pending && verbosity === 'quiet') {
+    return (
+      <div className="vc-approval-receipt" data-block="approval" data-decision={block.decision}>
+        <Icon name="shield" size={13} className={allowed ? 'vc-glyph--ok' : 'vc-glyph--err'} />
+        <span>{decisionLabel(block.decision, block.toolName)}</span>
+      </div>
+    )
+  }
+
+  return (
+    <div
+      className={`vc-approval${pending ? ' vc-approval--pending' : ' vc-approval--settled'}`}
+      data-block="approval"
+      data-pending={pending}
+      data-decision={block.decision ?? 'pending'}
+    >
+      <div className="vc-approval__head">
+        <Icon name="shield" size={15} className="vc-approval__glyph" />
+        <span className="vc-approval__title">{decisionLabel(block.decision, block.toolName)}</span>
+        {pending && block.reason ? <span className="vc-approval__reason">{block.reason}</span> : null}
+        {!pending ? <Badge tone={tone}>{allowed ? 'Allowed' : 'Denied'}</Badge> : null}
+      </div>
+      {block.command ? (
+        <div className="vc-approval__command">
+          <span className="vc-approval__prompt" aria-hidden="true">
+            $
+          </span>
+          <code>{block.command}</code>
+        </div>
+      ) : null}
+      {pending && block.detail && block.detail !== block.command ? <div className="vc-approval__detail">{block.detail}</div> : null}
+      {pending ? (
+        <div className="vc-approval__actions">
+          <Button size="sm" onClick={() => onDecide?.(block.requestId, 'deny')}>
+            Deny
+          </Button>
+          <Button size="sm" variant="primary" onClick={() => onDecide?.(block.requestId, 'once')}>
+            Allow once
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => onDecide?.(block.requestId, 'always')}>
+            Always allow
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  )
+})
+
+function infoIcon(tone: InfoBlock['tone']): IconName {
+  switch (tone) {
+    case 'usage':
+      return 'clock'
+    case 'stalled':
+    case 'cap':
+      return 'warning'
+    case 'job':
+      return 'bolt'
+    case 'step':
+      return 'chevron-right'
+    case 'allowlist':
+      return 'shield'
+    default:
+      return 'info'
+  }
+}
+
+const InfoRowView = memo(function InfoRowView({ block, verbosity }: { block: InfoBlock; verbosity: Verbosity }) {
+  const showDetail = block.detail && (verbosity === 'verbose' || block.tone === 'stalled' || block.tone === 'cap')
+  return (
+    <div className={`vc-info vc-info--${block.tone}`} data-block="info" data-tone={block.tone}>
+      <Icon name={infoIcon(block.tone)} size={12} className="vc-info__glyph" />
+      <span className="vc-info__msg">{block.message}</span>
+      {showDetail ? <span className="vc-info__detail">{block.detail}</span> : null}
+    </div>
+  )
+})
+
+function reasonMeta(reason: string): { label: string; tone: BadgeTone } {
+  if (reason === 'stop' || reason === 'completed' || reason === 'done') return { label: 'Done', tone: 'ok' }
+  if (reason === 'cancelled') return { label: 'Interrupted', tone: 'warn' }
+  if (reason.startsWith('error:')) return { label: 'Turn failed', tone: 'err' }
+  if (reason.includes('cap')) return { label: 'Step cap reached', tone: 'warn' }
+  return { label: reason, tone: 'neutral' }
+}
+
+const TurnFooterView = memo(function TurnFooterView({ block, verbosity }: { block: FooterBlock; verbosity: Verbosity }) {
+  const meta = reasonMeta(block.reason)
+  const duration = formatDuration(block.durationMs)
+  const total = block.promptTokens + block.completionTokens
+  return (
+    <div className="vc-turn-footer" data-block="footer" data-reason={block.reason}>
+      <Badge tone={meta.tone}>{meta.label}</Badge>
+      <span className="vc-turn-footer__meta">
+        {duration ? <span>{duration}</span> : null}
+        {total > 0 ? (
+          <span data-testid="turn-tokens">
+            {verbosity === 'verbose'
+              ? `${formatTokens(block.promptTokens)} in · ${formatTokens(block.completionTokens)} out`
+              : `${formatTokens(total)} tokens`}
+          </span>
+        ) : null}
+        {block.model ? <span className="vc-turn-footer__model">{block.model}</span> : null}
+      </span>
+    </div>
+  )
+})
+
+const ErrorView = memo(function ErrorView({ block }: { block: Extract<TranscriptBlock, { kind: 'error' }> }) {
+  return (
+    <div className="vc-error" data-block="error" role="alert">
+      <div className="vc-error__head">
+        <Icon name="warning" size={15} className="vc-glyph vc-glyph--err" />
+        <span className="vc-error__title">The model call failed</span>
+      </div>
+      <div className="vc-error__detail">{block.description}</div>
+    </div>
+  )
+})
+
+const DiffView = memo(function DiffView({ block }: { block: Extract<TranscriptBlock, { kind: 'diff' }> }) {
+  return (
+    <div className="vc-block vc-block--diff" data-block="diff">
+      <DiffBlock path={block.path} text={block.text} />
+    </div>
+  )
+})
+
+/* ── Transcript ─────────────────────────────────────────────────────────────── */
+
+function renderBlock(
+  block: TranscriptBlock,
+  verbosity: Verbosity,
+  actions: TranscriptActions
+): ReactNode {
+  switch (block.kind) {
+    case 'user':
+      return <UserRow key={block.id} block={block} />
+    case 'assistant':
+      return <AssistantProse key={block.id} block={block} verbosity={verbosity} />
+    case 'thinking':
+      return <ThinkingBlockView key={block.id} block={block} verbosity={verbosity} />
+    case 'tool':
+      return <ToolCardView key={block.id} block={block} verbosity={verbosity} />
+    case 'build-guard':
+      return <BuildGuardView key={block.id} block={block} />
+    case 'compaction':
+      return <CompactionView key={block.id} block={block} verbosity={verbosity} />
+    case 'question':
+      return <QuestionView key={block.id} block={block} onAnswer={actions.onAnswer} />
+    case 'approval':
+      return <ApprovalView key={block.id} block={block} verbosity={verbosity} onDecide={actions.onDecideApproval} />
+    case 'info':
+      return <InfoRowView key={block.id} block={block} verbosity={verbosity} />
+    case 'footer':
+      return <TurnFooterView key={block.id} block={block} verbosity={verbosity} />
+    case 'error':
+      return <ErrorView key={block.id} block={block} />
+    case 'diff':
+      return <DiffView key={block.id} block={block} />
+  }
+}
+
+/**
+ * The transcript column. Blocks stay in the model regardless of verbosity; the view
+ * option only decides which rows render, so switching Verbose/Focus never loses data.
+ */
+export function Transcript({ state, view, empty, onAnswer, onDecideApproval }: TranscriptProps) {
+  const verbosity = effectiveVerbosity(view)
+  const actions: TranscriptActions = { onAnswer, onDecideApproval }
+  if (state.blocks.length === 0) {
+    return (
+      <div className="vc-transcript vc-transcript--empty" data-testid="transcript" data-verbosity={verbosity} data-focus={view.focus ? 'on' : 'off'}>
+        <div className="vc-transcript__inner">
+          <div className="vc-transcript__empty">{empty ?? 'Nothing here yet.'}</div>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="vc-transcript" data-testid="transcript" data-verbosity={verbosity} data-focus={view.focus ? 'on' : 'off'}>
+      <div className="vc-transcript__inner">
+        {state.blocks.map((block) => (isBlockHidden(block, view) ? null : renderBlock(block, verbosity, actions)))}
+      </div>
+    </div>
+  )
+}

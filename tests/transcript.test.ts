@@ -1,0 +1,399 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import { kindOf, parseServerLine, type EventMessage } from '@modules/protocol'
+import {
+  answerQuestion,
+  applyEvent,
+  decideApproval,
+  effectiveVerbosity,
+  emptyTranscript,
+  formatDuration,
+  formatTokens,
+  highlight,
+  isBlockHidden,
+  Markdown,
+  parseMarkdown,
+  parseUnifiedDiff,
+  diffStats,
+  replayEvents,
+  Transcript,
+  type ApprovalBlock,
+  type AssistantBlock,
+  type QuestionBlock,
+  type ThinkingBlock,
+  type ToolBlock,
+  type TranscriptState
+} from '@modules/transcript'
+
+const fixturesDir = join(__dirname, '..', 'fixtures', 'transcripts')
+
+function loadFixture(name: string): EventMessage[] {
+  const raw = readFileSync(join(fixturesDir, `${name}.jsonl`), 'utf8')
+  const events: EventMessage[] = []
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    const message = parseServerLine(trimmed)
+    if (kindOf(message) === 'event') events.push(message as EventMessage)
+  }
+  return events
+}
+
+function replayFixture(name: string, stepMs = 700): TranscriptState {
+  return replayEvents(loadFixture(name), (_event, index) => index * stepMs)
+}
+
+function render(state: TranscriptState, view: { verbose: 'quiet' | 'standard' | 'verbose'; focus: boolean }): string {
+  return renderToStaticMarkup(createElement(Transcript, { state, view }))
+}
+
+describe('transcript block model', () => {
+  it('folds the text-turn fixture into user, assistant prose, and a footer with the fixture usage', () => {
+    const events = loadFixture('text-turn')
+    const state = replayFixture('text-turn')
+    const kinds = state.blocks.map((block) => block.kind)
+    expect(kinds).toEqual(['user', 'assistant', 'info', 'footer'])
+
+    const usage = events.filter((event) => event.type === 'usage')
+    const prompt = usage.reduce((sum, event) => sum + (event.type === 'usage' ? event.promptTokens : 0), 0)
+    const completion = usage.reduce((sum, event) => sum + (event.type === 'usage' ? event.completionTokens : 0), 0)
+    const footer = state.blocks.at(-1)
+    expect(footer?.kind).toBe('footer')
+    if (footer?.kind === 'footer') {
+      expect(footer.promptTokens).toBe(prompt)
+      expect(footer.completionTokens).toBe(completion)
+      expect(footer.reason).toBe('stop')
+      expect(footer.durationMs).toBe((events.length - 1) * 700)
+    }
+    const assistant = state.blocks.find((block) => block.kind === 'assistant') as AssistantBlock
+    expect(assistant.content).toBe('Hello from the mock model.')
+    expect(assistant.streaming).toBe(false)
+  })
+
+  it('streams text and thinking incrementally while earlier blocks keep their identity', () => {
+    let state = emptyTranscript()
+    state = applyEvent(state, { type: 'turn.started', turnId: 't1' }, 0)
+    state = applyEvent(state, { type: 'message.user', id: 'u1', content: 'Hi', timestamp: '2026-12-28T10:00:00Z' }, 10)
+    const userBlock = state.blocks[0]
+    state = applyEvent(state, { type: 'thinking.delta', text: 'Let me ' }, 20)
+    state = applyEvent(state, { type: 'thinking.delta', text: 'think.' }, 30)
+    const thinking = state.blocks[1] as ThinkingBlock
+    expect(thinking.kind).toBe('thinking')
+    expect(thinking.content).toBe('Let me think.')
+    expect(thinking.streaming).toBe(true)
+    expect(state.blocks[0]).toBe(userBlock)
+
+    state = applyEvent(state, { type: 'text.delta', text: 'Hel' }, 40)
+    const firstDelta = state.blocks[2]
+    state = applyEvent(state, { type: 'text.delta', text: 'lo' }, 50)
+    expect((state.blocks[2] as AssistantBlock).content).toBe('Hello')
+    expect((state.blocks[2] as AssistantBlock).streaming).toBe(true)
+    expect(state.blocks[2]).not.toBe(firstDelta)
+    // Earlier blocks were never rebuilt by the deltas.
+    expect(state.blocks[0]).toBe(userBlock)
+    expect(state.blocks[1]).toBe(thinking)
+
+    state = applyEvent(
+      state,
+      {
+        type: 'message.assistant',
+        id: 'a1',
+        content: 'Hello!',
+        reasoningContent: 'Let me think.',
+        toolCalls: [],
+        timestamp: '2026-12-28T10:00:02Z',
+        workDurationSeconds: 2.4,
+        thinkingDurationSeconds: 1.1
+      },
+      60
+    )
+    const thinkingDone = state.blocks[1] as ThinkingBlock
+    expect(thinkingDone.streaming).toBe(false)
+    expect(thinkingDone.durationSeconds).toBe(1.1)
+    const assistantDone = state.blocks[2] as AssistantBlock
+    expect(assistantDone.streaming).toBe(false)
+    expect(assistantDone.content).toBe('Hello!')
+    expect(assistantDone.workDurationSeconds).toBe(2.4)
+    expect(assistantDone.toolCallCount).toBe(0)
+
+    state = applyEvent(state, { type: 'turn.finished', reason: 'stop' }, 70)
+    expect(state.running).toBe(false)
+    expect(state.blocks.at(-1)?.kind).toBe('footer')
+  })
+
+  it('builds a tool card from lifecycle + result events and measures its duration', () => {
+    const state = replayFixture('tool-turn')
+    const tools = state.blocks.filter((block): block is ToolBlock => block.kind === 'tool')
+    expect(tools).toHaveLength(1)
+    const tool = tools[0]!
+    expect(tool.name).toBe('list_directory')
+    expect(tool.state).toBe('ok')
+    expect(tool.arguments).toBe('{"path":"."}')
+    expect(tool.resultContent).toContain('hello.txt')
+    expect(tool.durationMs).toBe(700)
+    const footer = state.blocks.at(-1)
+    if (footer?.kind !== 'footer') throw new Error('missing footer')
+    expect(footer.promptTokens).toBe(140)
+    expect(footer.completionTokens).toBe(17)
+  })
+
+  it('settles approval and question cards from engine events', () => {
+    const approvalState = replayFixture('approval-turn')
+    const approvals = approvalState.blocks.filter((block): block is ApprovalBlock => block.kind === 'approval')
+    expect(approvals).toHaveLength(1)
+    expect(approvals[0]!.decision).toBe('deny')
+    expect(approvals[0]!.command).toBe('touch SHOULD_NOT_RUN')
+
+    // Optimistic client updates mirror what approval.settled / tool.result will confirm.
+    const pending = applyEvent(emptyTranscript(), {
+      type: 'approval.requested',
+      id: 'req-1',
+      toolName: 'run_shell',
+      reason: 'Ask mode',
+      detail: 'touch x',
+      permissionRequestAlreadyEvaluated: false
+    })
+    expect((pending.blocks[0] as ApprovalBlock).decision).toBeUndefined()
+    expect((decideApproval(pending, 'req-1', 'once').blocks[0] as ApprovalBlock).decision).toBe('once')
+
+    const questionState = replayFixture('question-turn')
+    const questions = questionState.blocks.filter((block): block is QuestionBlock => block.kind === 'question')
+    expect(questions).toHaveLength(1)
+    expect(questions[0]!.options).toEqual(['Red', 'Blue'])
+    expect(questions[0]!.answer).toBe('Blue')
+
+    const asked = applyEvent(emptyTranscript(), { type: 'question.asked', id: 'q-1', question: 'Pick one', options: ['A', 'B'] })
+    expect((asked.blocks[0] as QuestionBlock).answer).toBeUndefined()
+    expect((answerQuestion(asked, 'q-1', 'A').blocks[0] as QuestionBlock).answer).toBe('A')
+  })
+
+  it('records interrupted and failed turns as footers and an error card', () => {
+    const cancel = replayFixture('cancel-turn')
+    const cancelFooters = cancel.blocks.filter((block) => block.kind === 'footer')
+    expect(cancelFooters.map((block) => (block.kind === 'footer' ? block.reason : ''))).toEqual(['cancelled', 'stop'])
+    expect(cancel.blocks.filter((block) => block.kind === 'assistant').every((block) => block.kind === 'assistant' && !block.streaming)).toBe(true)
+
+    const error = replayFixture('error-turn')
+    const errorBlock = error.blocks.find((block) => block.kind === 'error')
+    expect(errorBlock?.kind).toBe('error')
+    if (errorBlock?.kind === 'error') expect(errorBlock.description).toContain('mock upstream said no')
+    const footers = error.blocks.filter((block) => block.kind === 'footer')
+    expect(footers).toHaveLength(2)
+    expect(footers[0]?.kind === 'footer' && footers[0].reason.startsWith('error:')).toBe(true)
+    expect(footers[1]?.kind === 'footer' && footers[1].reason).toBe('stop')
+  })
+})
+
+describe('view policy', () => {
+  it('Focus overrides Verbose to Quiet', () => {
+    expect(effectiveVerbosity({ verbose: 'verbose', focus: false })).toBe('verbose')
+    expect(effectiveVerbosity({ verbose: 'verbose', focus: true })).toBe('quiet')
+    expect(effectiveVerbosity({ verbose: 'standard', focus: true })).toBe('quiet')
+  })
+
+  it('hides usage rows below Verbose, tool cards in Focus, and compaction in Quiet', () => {
+    const usageInfo = { kind: 'info', id: 'i1', turnId: 't1', tone: 'usage', message: '1 in · 2 out' } as const
+    const noticeInfo = { kind: 'info', id: 'i2', turnId: 't1', tone: 'cap', message: 'cap' } as const
+    expect(isBlockHidden(usageInfo, { verbose: 'standard', focus: false })).toBe(true)
+    expect(isBlockHidden(usageInfo, { verbose: 'verbose', focus: false })).toBe(false)
+    expect(isBlockHidden(noticeInfo, { verbose: 'standard', focus: false })).toBe(false)
+    expect(isBlockHidden(noticeInfo, { verbose: 'quiet', focus: false })).toBe(true)
+
+    const tool = { kind: 'tool', id: 'x', turnId: 't1', callId: 'c', name: 'grep', label: 'Grep', state: 'ok' } as const
+    expect(isBlockHidden(tool, { verbose: 'standard', focus: false })).toBe(false)
+    expect(isBlockHidden(tool, { verbose: 'standard', focus: true })).toBe(true)
+
+    const compaction = { kind: 'compaction', id: 'c1', turnId: 't1', summaryPreview: '', droppedMessages: 3 } as const
+    expect(isBlockHidden(compaction, { verbose: 'standard', focus: false })).toBe(false)
+    expect(isBlockHidden(compaction, { verbose: 'quiet', focus: false })).toBe(true)
+
+    const pendingApproval = {
+      kind: 'approval',
+      id: 'a',
+      turnId: 't1',
+      requestId: 'r',
+      toolName: 'run_shell',
+      detail: '',
+      reason: ''
+    } as const
+    const settledApproval = { ...pendingApproval, decision: 'once' } as const
+    expect(isBlockHidden(pendingApproval, { verbose: 'standard', focus: true })).toBe(false)
+    expect(isBlockHidden(settledApproval, { verbose: 'standard', focus: true })).toBe(true)
+  })
+})
+
+describe('markdown, highlighting, diffs', () => {
+  it('parses headings, lists, tables, quotes and inline marks', () => {
+    const blocks = parseMarkdown(
+      [
+        '## Summary',
+        '',
+        'A *small* change with `code` and **bold** and [docs](https://example.com).',
+        '',
+        '- one',
+        '- two',
+        '  - nested',
+        '',
+        '| file | state |',
+        '| --- | --- |',
+        '| a.txt | new |',
+        '',
+        '> quoted',
+        '',
+        '---'
+      ].join('\n')
+    )
+    expect(blocks.map((block) => block.type)).toEqual(['heading', 'paragraph', 'list', 'table', 'blockquote', 'hr'])
+    const paragraph = blocks[1]
+    if (paragraph?.type !== 'paragraph') throw new Error('expected paragraph')
+    expect(paragraph.inlines.map((inline) => inline.type)).toEqual(['text', 'em', 'text', 'code', 'text', 'strong', 'text', 'link', 'text'])
+    const list = blocks[2]
+    if (list?.type !== 'list') throw new Error('expected list')
+    expect(list.items).toHaveLength(2)
+    expect(list.items[1]?.map((block) => block.type)).toEqual(['paragraph', 'list'])
+    const table = blocks[3]
+    if (table?.type !== 'table') throw new Error('expected table')
+    expect(table.head).toEqual(['file', 'state'])
+    expect(table.rows).toEqual([['a.txt', 'new']])
+  })
+
+  it('keeps an unterminated fence as a code block while streaming', () => {
+    const blocks = parseMarkdown('```ts\nconst a = 1')
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0]).toEqual({ type: 'code', lang: 'ts', text: 'const a = 1' })
+  })
+
+  it('renders prose to HTML with authored classes', () => {
+    const html = renderToStaticMarkup(createElement(Markdown, { text: 'Hello **world** with `x`' }))
+    expect(html).toContain('<strong><span>world</span></strong>')
+    expect(html).toContain('vc-md__code')
+    expect(html).toContain('vc-md')
+  })
+
+  it('tokenises code into keyword, string, number, comment and fn kinds', () => {
+    const tokens = highlight('// note\nconst answer = compute("x", 42)', 'ts')
+    const kinds = new Map(tokens.map((token) => [token.text, token.kind]))
+    expect(kinds.get('// note')).toBe('comment')
+    expect(kinds.get('const')).toBe('keyword')
+    expect(kinds.get('compute')).toBe('fn')
+    expect(kinds.get('"x"')).toBe('string')
+    expect(kinds.get('42')).toBe('number')
+  })
+
+  it('classifies unified diff lines and counts additions/deletions', () => {
+    const diff = ['--- a/file.txt', '+++ b/file.txt', '@@ -1,2 +1,2 @@', ' keep', '-old', '+new', '+added'].join('\n')
+    const lines = parseUnifiedDiff(diff)
+    expect(lines.map((line) => line.kind)).toEqual(['file', 'file', 'hunk', 'ctx', 'del', 'add', 'add'])
+    expect(diffStats(diff)).toEqual({ additions: 2, deletions: 1 })
+    expect(parseUnifiedDiff('')).toEqual([])
+  })
+
+  it('formats durations and tokens for the instrument', () => {
+    expect(formatDuration(700)).toBe('0.7 s')
+    expect(formatDuration(3200)).toBe('3.2 s')
+    expect(formatDuration(72_000)).toBe('1m 12s')
+    expect(formatDuration(undefined)).toBeUndefined()
+    expect(formatTokens(842)).toBe('842')
+    expect(formatTokens(12_400)).toBe('12.4k')
+  })
+})
+
+describe('transcript renderer (SSR)', () => {
+  const state = replayFixture('tool-turn')
+
+  it('Standard shows the tool card collapsed and hides usage rows', () => {
+    const html = render(state, { verbose: 'standard', focus: false })
+    expect(html).toContain('data-verbosity="standard"')
+    expect(html).toContain('vc-tool vc-tool--ok')
+    expect(html).toContain('List directory…')
+    expect(html).not.toContain('vc-tool__body')
+    expect(html).not.toContain('data-tone="usage"')
+    expect(html).toContain('Done')
+    expect(html).toContain('data-testid="turn-tokens"')
+  })
+
+  it('Verbose opens the tool body and shows usage rows and durations', () => {
+    const html = render(state, { verbose: 'verbose', focus: false })
+    expect(html).toContain('vc-tool__body')
+    expect(html).toContain('Arguments')
+    expect(html).toContain('hello.txt')
+    expect(html).toContain('data-tone="usage"')
+    expect(html).toContain('140 in · 17 out')
+  })
+
+  it('Quiet renders tool rows as one-line receipts', () => {
+    const html = render(state, { verbose: 'quiet', focus: false })
+    expect(html).toContain('data-verbosity="quiet"')
+    expect(html).toContain('vc-tool-receipt')
+    expect(html).toContain('List directory…')
+    expect(html).not.toContain('vc-tool ')
+    expect(html).not.toContain('data-tone="usage"')
+  })
+
+  it('Focus folds tool rows to the state line: prose column only, no cards or receipts', () => {
+    const html = render(state, { verbose: 'verbose', focus: true })
+    expect(html).toContain('data-verbosity="quiet"')
+    expect(html).toContain('data-focus="on"')
+    expect(html).not.toContain('data-block="tool"')
+    expect(html).not.toContain('data-tone="usage"')
+    expect(html).toContain('The folder contains hello.txt.')
+  })
+
+  it('renders the streaming caret only while prose is streaming', () => {
+    let streaming = emptyTranscript()
+    streaming = applyEvent(streaming, { type: 'turn.started', turnId: 't1' }, 0)
+    streaming = applyEvent(streaming, { type: 'text.delta', text: 'Partial' }, 10)
+    expect(render(streaming, { verbose: 'standard', focus: false })).toContain('vc-prose--streaming')
+    streaming = applyEvent(
+      streaming,
+      { type: 'message.assistant', id: 'a1', content: 'Partial', toolCalls: [], timestamp: '2026-12-28T10:00:00Z' },
+      20
+    )
+    streaming = applyEvent(streaming, { type: 'turn.finished', reason: 'stop' }, 30)
+    const html = render(streaming, { verbose: 'standard', focus: false })
+    expect(html).not.toContain('vc-prose--streaming')
+  })
+
+  it('renders pending approvals with decision buttons and settled ones as receipts', () => {
+    const pending = applyEvent(emptyTranscript(), {
+      type: 'approval.requested',
+      id: 'req-9',
+      toolName: 'run_shell',
+      reason: 'Ask mode requires approval',
+      command: 'rm -rf build',
+      detail: 'rm -rf build',
+      permissionRequestAlreadyEvaluated: false
+    })
+    const pendingHtml = render(pending, { verbose: 'standard', focus: false })
+    expect(pendingHtml).toContain('data-pending="true"')
+    expect(pendingHtml).toContain('Allow once')
+    expect(pendingHtml).toContain('Always allow')
+    expect(pendingHtml).toContain('rm -rf build')
+    const settledHtml = render(decideApproval(pending, 'req-9', 'once'), { verbose: 'standard', focus: false })
+    expect(settledHtml).toContain('data-pending="false"')
+    expect(settledHtml).not.toContain('Allow once')
+
+    const approvalTurn = render(replayFixture('approval-turn'), { verbose: 'quiet', focus: false })
+    expect(approvalTurn).toContain('vc-approval-receipt')
+    expect(approvalTurn).toContain('Denied · run_shell')
+  })
+
+  it('renders question options and marks the chosen answer', () => {
+    const html = render(replayFixture('question-turn'), { verbose: 'standard', focus: false })
+    expect(html).toContain('data-answered="true"')
+    expect(html).toContain('is-chosen')
+    expect(html).toContain('Blue')
+  })
+
+  it('renders the interrupted and failed turns with the right footer states', () => {
+    const cancel = render(replayFixture('cancel-turn'), { verbose: 'standard', focus: false })
+    expect(cancel).toContain('Interrupted')
+    const failed = render(replayFixture('error-turn'), { verbose: 'standard', focus: false })
+    expect(failed).toContain('vc-error')
+    expect(failed).toContain('Turn failed')
+    expect(failed).toContain('mock upstream said no')
+  })
+})

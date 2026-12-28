@@ -4,14 +4,24 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "strict": true,
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "jsx": "react-jsx",
     "esModuleInterop": true,
     "skipLibCheck": true,
     "resolveJsonModule": true,
-    "types": ["node"],
+    "types": [
+      "node"
+    ],
     "baseUrl": ".",
-    "paths": { "@modules/*": ["src/modules/*"] },
+    "paths": {
+      "@modules/*": [
+        "src/modules/*"
+      ]
+    },
     "composite": true
   },
   "include": [
@@ -21,6 +31,7 @@
     "src/preload/**/*",
     "src/modules/design-system/**/*",
     "src/modules/protocol/**/*",
-    "tests/**/*"
+    "tests/**/*",
+    "src/modules/transcript/**/*"
   ]
 }

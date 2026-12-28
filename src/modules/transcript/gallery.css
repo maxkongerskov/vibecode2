@@ -1,0 +1,48 @@
+/* Transcript gallery shell (#/gallery) — the Phase 3 gate surface. */
+
+.vc-gallery {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--vc-canvas);
+  color: var(--vc-ink);
+  font-family: var(--vc-font-ui);
+  font-size: var(--vc-text-ui);
+  line-height: var(--vc-leading-ui);
+}
+
+.vc-gallery__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--vc-space-2);
+  padding: 10px var(--vc-space-4) 10px 88px;
+  border-bottom: var(--vc-hairline-width) solid var(--vc-hairline);
+  background: var(--vc-surface);
+  -webkit-app-region: drag;
+}
+
+.vc-gallery__title {
+  margin-right: var(--vc-space-3);
+  font-family: var(--vc-font-prose);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--vc-ink);
+}
+
+.vc-gallery__fixtures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vc-gallery__spacer {
+  flex: 1 1 auto;
+}
+
+.vc-gallery__stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}

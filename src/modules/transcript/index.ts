@@ -1,0 +1,39 @@
+// transcript — renderer-only (protocol types + design-system primitives). Turns protocol
+// EventMessage streams into the block model and renders them at the chosen verbosity.
+
+import './transcript.css'
+import './gallery.css'
+
+export {
+  answerQuestion,
+  applyEvent,
+  decideApproval,
+  effectiveVerbosity,
+  emptyTranscript,
+  isBlockHidden,
+  replayEvents,
+  type ApprovalBlock,
+  type AssistantBlock,
+  type BlockBase,
+  type BuildGuardBlock,
+  type CompactionBlock,
+  type DiffBlockModel,
+  type ErrorBlock,
+  type FooterBlock,
+  type InfoBlock,
+  type QuestionBlock,
+  type ThinkingBlock,
+  type ToolBlock,
+  type ToolState,
+  type TranscriptBlock,
+  type TranscriptState,
+  type UserBlock,
+  type Verbosity,
+  type ViewOptions
+} from './blocks'
+export { CodeBlock, DiffBlock, type CodeBlockProps, type DiffBlockProps } from './CodeBlock'
+export { formatClock, formatDuration, formatSeconds, formatTokens, prettyArguments, summarizeToolArgs } from './format'
+export { diffStats, highlight, parseUnifiedDiff, type DiffLine, type DiffLineKind, type Token, type TokenKind } from './highlight'
+export { Markdown, parseInline, parseMarkdown, type Inline, type MarkdownProps, type MdBlock } from './markdown'
+export { Gallery, type GalleryFixture, type GalleryProps } from './gallery'
+export { Transcript, type TranscriptActions, type TranscriptProps } from './views'

@@ -22,7 +22,8 @@
     "protocol:check": "node scripts/codegen-protocol.mjs --check",
     "sidecar:build": "swift build --package-path sidecar",
     "smoke": "electron-vite build && VIBECODE2_SMOKE=1 electron .",
-    "smoke:kitchen": "electron-vite build && VIBECODE2_SMOKE=kitchen electron ."
+    "smoke:kitchen": "electron-vite build && VIBECODE2_SMOKE=kitchen electron .",
+    "smoke:gallery": "electron-vite build && VIBECODE2_SMOKE=gallery electron ."
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
