@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { KitchenSink } from '@modules/design-system'
+import { InstrumentStage } from '@modules/instrument'
 import { Gallery, type Verbosity } from '@modules/transcript'
 import { galleryFixtures } from './gallery-fixtures'
 
@@ -17,14 +18,17 @@ function readVerbosity(value: string | null): Verbosity | undefined {
   return value === 'quiet' || value === 'standard' || value === 'verbose' ? value : undefined
 }
 
-// Gate routes: #/kitchen (Phase 2 primitives) and #/gallery (Phase 3 transcript).
-// Phase 6 replaces the empty stage with the app shell.
+// Gate routes: #/kitchen (Phase 2 primitives), #/gallery (Phase 3 transcript),
+// #/instrument (Phase 4 HUD + state line). Phase 6 replaces the empty stage with the
+// app shell.
 export function App() {
   const route = useHashRoute()
   const [path, query = ''] = route.split('?')
+  const params = new URLSearchParams(query)
+
   if (path === 'kitchen') return <KitchenSink />
+
   if (path === 'gallery') {
-    const params = new URLSearchParams(query)
     return (
       <Gallery
         fixtures={galleryFixtures}
@@ -34,5 +38,32 @@ export function App() {
       />
     )
   }
+
+  if (path === 'instrument') {
+    const atParam = params.get('at')
+    const fixture = params.get('fixture') ?? undefined
+    const initial =
+      fixture !== undefined && atParam !== null
+        ? {
+            fixture,
+            at: Number(atParam) || 0,
+            cancel: params.get('cancel') === '1',
+            stepMs: Number(params.get('step')) || undefined
+          }
+        : undefined
+    return (
+      <InstrumentStage
+        fixtures={galleryFixtures}
+        model="mock-coder-7b · 8K"
+        contextLength={8192}
+        initial={initial}
+        initialFixture={fixture}
+        paceMs={Number(params.get('pace')) || undefined}
+        verbose={readVerbosity(params.get('verbose'))}
+        focus={params.get('focus') === 'on'}
+      />
+    )
+  }
+
   return <div className="vc-titlebar-drag" aria-hidden="true" />
 }

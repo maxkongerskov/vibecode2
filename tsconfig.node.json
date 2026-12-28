@@ -32,6 +32,7 @@
     "src/modules/design-system/**/*",
     "src/modules/protocol/**/*",
     "tests/**/*",
-    "src/modules/transcript/**/*"
+    "src/modules/transcript/**/*",
+    "src/modules/instrument/**/*"
   ]
 }

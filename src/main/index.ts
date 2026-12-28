@@ -6,8 +6,9 @@ import { join } from 'node:path'
 app.setName('VibeCode2')
 
 const smokeMode = process.env.VIBECODE2_SMOKE
-const isSmoke = smokeMode === '1' || smokeMode === 'kitchen' || smokeMode === 'gallery'
-const smokeRoute: string | undefined = smokeMode === 'kitchen' ? 'kitchen' : smokeMode === 'gallery' ? 'gallery' : undefined
+const isSmoke = smokeMode === '1' || smokeMode === 'kitchen' || smokeMode === 'gallery' || smokeMode === 'instrument'
+const smokeRoute: string | undefined =
+  smokeMode === 'kitchen' ? 'kitchen' : smokeMode === 'gallery' ? 'gallery' : smokeMode === 'instrument' ? 'instrument' : undefined
 
 /**
  * Window background comes from the design tokens, not a second hard-coded colour:
@@ -231,11 +232,183 @@ async function runGallerySmoke(win: BrowserWindow): Promise<void> {
   }
 }
 
+/** Phase-4 gate, run by `npm run smoke:instrument`: replay recorded turns through the
+ *  instrument, prove HUD counters equal the fixture's usage numbers, cancel mid-stream
+ *  through the live Replay/Stop path → Interrupted with a frozen timer and no caret. */
+async function runInstrumentSmoke(win: BrowserWindow): Promise<void> {
+  try {
+    const outDir = process.env.VIBECODE2_SMOKE_OUT ?? join(process.cwd(), 'docs/evidence')
+    await mkdir(outDir, { recursive: true })
+
+    const goto = async (query: string, theme: 'light' | 'dark'): Promise<void> => {
+      nativeTheme.themeSource = theme
+      await win.webContents.executeJavaScript(`(async () => { location.hash = '#/instrument?${query}' })()`)
+      const loaded = new Promise<void>((resolve) => win.webContents.once('did-finish-load', () => resolve()))
+      win.webContents.reload()
+      await loaded
+      await win.webContents.executeJavaScript(`(async () => {
+        await document.fonts.ready
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+        // Let entry animations (state-word crossfade, odometer digit roll) settle so the
+        // readout and the screenshot show the resting frame; looping cues (pulse, caret) stay.
+        const finite = document.getAnimations().filter((a) => {
+          const timing = a.effect && a.effect.getComputedTiming()
+          return timing && timing.iterations !== Infinity
+        })
+        await Promise.race([
+          Promise.all(finite.map((a) => a.finished.catch(() => undefined))),
+          new Promise((r) => setTimeout(r, 600))
+        ])
+        await new Promise((r) => requestAnimationFrame(r))
+      })()`)
+    }
+
+    // The readout the gate asserts on: HUD segments as text, state line, caret count.
+    const probeJs = `(() => {
+      const text = (selector) => { const node = document.querySelector(selector); return node ? node.textContent.replace(/\\s+/g, ' ').trim() : null }
+      const stage = document.querySelector('[data-testid="instrument-stage"]')
+      const footer = document.querySelector('[data-block="footer"]')
+      return {
+        phase: stage ? stage.getAttribute('data-phase') : null,
+        mode: stage ? stage.getAttribute('data-mode') : null,
+        transport: stage ? stage.getAttribute('data-transport') : null,
+        total: text('[data-testid="hud-total"]'),
+        in: text('[data-testid="hud-in"]'),
+        out: text('[data-testid="hud-out"]'),
+        rate: text('[data-testid="hud-rate"]'),
+        ctx: text('[data-testid="hud-context"]'),
+        word: text('.vc-stateline__word'),
+        detail: text('.vc-stateline__detail'),
+        timer: text('[data-testid="state-timer"]'),
+        caret: document.querySelectorAll('.vc-prose--streaming').length,
+        provisional: document.querySelectorAll('.vc-hud__est').length,
+        footerReason: footer ? footer.getAttribute('data-reason') : null,
+        footerRate: text('[data-testid="turn-rate"]'),
+        model: text('.vc-turn-footer__model'),
+        bodyBackground: getComputedStyle(document.body).backgroundColor
+      }
+    })()`
+    const probe = async (): Promise<Record<string, unknown>> => (await win.webContents.executeJavaScript(probeJs)) as Record<string, unknown>
+
+    const shots: { file: string; query: string; theme: 'light' | 'dark' }[] = [
+      { file: 'phase-4-instrument-writing-light.png', query: 'fixture=text-turn&at=5&step=1000', theme: 'light' },
+      { file: 'phase-4-instrument-done-dark.png', query: 'fixture=tool-turn&at=16&step=1000', theme: 'dark' },
+      { file: 'phase-4-instrument-interrupted-light.png', query: 'fixture=cancel-turn&at=5&cancel=1&step=1000', theme: 'light' },
+      { file: 'phase-4-instrument-waiting-dark.png', query: 'fixture=approval-turn&at=7&step=1000', theme: 'dark' }
+    ]
+    const report: Record<string, unknown>[] = []
+    for (const shot of shots) {
+      await goto(shot.query, shot.theme)
+      if (shot.file.includes('interrupted')) {
+        // Snapshot timer is frozen at the cancel stamp: it must not move in real time.
+        const before = await probe()
+        await new Promise((resolve) => setTimeout(resolve, 1100))
+        const after = await probe()
+        report.push({ file: shot.file, frozen: before.timer === after.timer, ...after })
+        await win.webContents.executeJavaScript(`(async () => { await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))) })()`)
+      } else {
+        report.push({ file: shot.file, ...(await probe()) })
+      }
+      const image = await win.webContents.capturePage()
+      await writeFile(join(outDir, shot.file), image.toPNG())
+    }
+
+    // Live path 1: Replay a whole fixture on the wall clock → counters equal its usage.
+    await goto('fixture=text-turn&pace=120', 'light')
+    await win.webContents.executeJavaScript(`document.querySelector('[data-testid="stage-replay"]').click()`)
+    const liveDone = (await win.webContents.executeJavaScript(`(async () => {
+      const deadline = Date.now() + 6000
+      while (Date.now() < deadline) {
+        const stage = document.querySelector('[data-testid="instrument-stage"]')
+        if (stage && stage.getAttribute('data-phase') === 'done') return true
+        await new Promise((r) => setTimeout(r, 40))
+      }
+      return false
+    })()`)) as boolean
+    const liveReplay = await probe()
+
+    // Live path 2: Replay, Stop mid-stream → Interrupted, caret gone, timer frozen.
+    await goto('fixture=text-turn&pace=280', 'light')
+    await win.webContents.executeJavaScript(`document.querySelector('[data-testid="stage-replay"]').click()`)
+    const reachedWriting = (await win.webContents.executeJavaScript(`(async () => {
+      const deadline = Date.now() + 6000
+      while (Date.now() < deadline) {
+        const stage = document.querySelector('[data-testid="instrument-stage"]')
+        if (stage && stage.getAttribute('data-phase') === 'writing') return true
+        await new Promise((r) => setTimeout(r, 30))
+      }
+      return false
+    })()`)) as boolean
+    const writingLive = await probe()
+    await win.webContents.executeJavaScript(`document.querySelector('[data-testid="stage-stop"]').click()`)
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    const cancelled = await probe()
+    await new Promise((resolve) => setTimeout(resolve, 1100))
+    const cancelledLater = await probe()
+
+    const byFile = (needle: string) => report.find((entry) => String(entry.file).includes(needle))
+    const writing = byFile('writing-light')
+    const done = byFile('done-dark')
+    const interrupted = byFile('interrupted-light')
+    const waiting = byFile('waiting-dark')
+
+    const ok =
+      writing?.phase === 'writing' &&
+      writing.caret === 1 &&
+      writing.provisional === 1 &&
+      writing.timer === '00:04' &&
+      done?.phase === 'done' &&
+      done.total === 'Σ157' &&
+      done.in === '↑140' &&
+      done.out === '↓17' &&
+      done.ctx === 'ctx 1%' &&
+      done.rate === '6 tok/s' &&
+      done.timer === '00:15' &&
+      done.footerRate === '5.7 tok/s' &&
+      done.model === 'mock-coder-7b · 8K' &&
+      done.bodyBackground === 'rgb(20, 19, 17)' &&
+      interrupted?.phase === 'interrupted' &&
+      interrupted.caret === 0 &&
+      interrupted.footerReason === 'cancelled' &&
+      interrupted.timer === '00:04' &&
+      interrupted.frozen === true &&
+      waiting?.phase === 'waiting' &&
+      waiting.word === 'Waiting for you' &&
+      waiting.timer === '00:06' &&
+      liveDone === true &&
+      liveReplay.phase === 'done' &&
+      liveReplay.total === 'Σ49' &&
+      liveReplay.in === '↑42' &&
+      liveReplay.out === '↓7' &&
+      reachedWriting === true &&
+      writingLive.caret === 1 &&
+      cancelled.phase === 'interrupted' &&
+      cancelled.caret === 0 &&
+      cancelled.timer === cancelledLater.timer &&
+      cancelled.footerReason === 'cancelled'
+
+    console.log(`VIBECODE2_SMOKE instrument ${JSON.stringify({ shots: report, liveReplay, writingLive, cancelled, cancelledLater })}`)
+    console.log(`VIBECODE2_SMOKE ${ok ? 'PASS' : 'FAIL'} ${outDir}/phase-4-instrument-*.png`)
+    app.exit(ok ? 0 : 1)
+  } catch (error) {
+    console.error('VIBECODE2_SMOKE FAIL', error)
+    app.exit(1)
+  }
+}
+
 void app.whenReady().then(() => {
   const win = createWindow()
   if (isSmoke) {
     win.webContents.once('did-finish-load', () => {
-      void (smokeMode === 'kitchen' ? runKitchenSmoke(win) : smokeMode === 'gallery' ? runGallerySmoke(win) : runSmoke(win))
+      void (
+        smokeMode === 'kitchen'
+          ? runKitchenSmoke(win)
+          : smokeMode === 'gallery'
+            ? runGallerySmoke(win)
+            : smokeMode === 'instrument'
+              ? runInstrumentSmoke(win)
+              : runSmoke(win)
+      )
     })
   }
 

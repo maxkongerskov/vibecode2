@@ -104,6 +104,8 @@ export interface FooterBlock extends BlockBase {
   durationMs?: number
   promptTokens: number
   completionTokens: number
+  /** completion tokens ÷ stream seconds (first delta → turn end); absent without deltas/timing. */
+  tokPerSecond?: number
   model?: string
 }
 
@@ -145,6 +147,10 @@ export interface TranscriptState {
   toolSeq: number
   promptTokens: number
   completionTokens: number
+  /** Arrival stamp of the turn's first streamed delta (text or thinking). */
+  firstDeltaAtMs: number | null
+  /** Arrival stamp of the most recent delta. */
+  lastDeltaAtMs: number | null
   /** True between turn.started and turn.finished. */
   running: boolean
 }
@@ -162,6 +168,8 @@ export function emptyTranscript(): TranscriptState {
     toolSeq: 0,
     promptTokens: 0,
     completionTokens: 0,
+    firstDeltaAtMs: null,
+    lastDeltaAtMs: null,
     running: false
   }
 }
@@ -202,6 +210,15 @@ function sealStreaming(state: TranscriptState, blocks: TranscriptBlock[]): Trans
   })
 }
 
+function withDeltaStamp(state: TranscriptState, nowMs: number | undefined): TranscriptState {
+  if (nowMs === undefined) return state
+  return {
+    ...state,
+    firstDeltaAtMs: state.firstDeltaAtMs ?? nowMs,
+    lastDeltaAtMs: nowMs
+  }
+}
+
 /** Fold one protocol event into the transcript. `nowMs` is the client arrival stamp. */
 export function applyEvent(state: TranscriptState, event: EventMessage, nowMs?: number): TranscriptState {
   switch (event.type) {
@@ -219,6 +236,8 @@ export function applyEvent(state: TranscriptState, event: EventMessage, nowMs?: 
         toolSeq: 0,
         promptTokens: 0,
         completionTokens: 0,
+        firstDeltaAtMs: null,
+        lastDeltaAtMs: null,
         running: true
       }
     }
@@ -236,51 +255,53 @@ export function applyEvent(state: TranscriptState, event: EventMessage, nowMs?: 
 
     case 'thinking.delta': {
       if (!event.text) return state
-      if (state.activeThinkingId) {
-        const id = state.activeThinkingId
+      const timed = withDeltaStamp(state, nowMs)
+      if (timed.activeThinkingId) {
+        const id = timed.activeThinkingId
         return {
-          ...state,
-          blocks: patch<ThinkingBlock>(state.blocks, id, (b) => ({ ...b, content: b.content + event.text }))
+          ...timed,
+          blocks: patch<ThinkingBlock>(timed.blocks, id, (b) => ({ ...b, content: b.content + event.text }))
         }
       }
-      const id = `${state.turnKey}-th${state.thinkingSeq + 1}`
+      const id = `${timed.turnKey}-th${timed.thinkingSeq + 1}`
       const block: ThinkingBlock = {
         kind: 'thinking',
         id,
-        turnId: state.activeTurnId ?? state.turnKey,
+        turnId: timed.activeTurnId ?? timed.turnKey,
         content: event.text,
         streaming: true
       }
       return {
-        ...state,
-        thinkingSeq: state.thinkingSeq + 1,
+        ...timed,
+        thinkingSeq: timed.thinkingSeq + 1,
         activeThinkingId: id,
-        blocks: [...state.blocks, block]
+        blocks: [...timed.blocks, block]
       }
     }
 
     case 'text.delta': {
       if (!event.text) return state
-      if (state.activeAssistantId) {
-        const id = state.activeAssistantId
+      const timed = withDeltaStamp(state, nowMs)
+      if (timed.activeAssistantId) {
+        const id = timed.activeAssistantId
         return {
-          ...state,
-          blocks: patch<AssistantBlock>(state.blocks, id, (b) => ({ ...b, content: b.content + event.text }))
+          ...timed,
+          blocks: patch<AssistantBlock>(timed.blocks, id, (b) => ({ ...b, content: b.content + event.text }))
         }
       }
-      const id = `${state.turnKey}-a${state.assistantSeq + 1}`
+      const id = `${timed.turnKey}-a${timed.assistantSeq + 1}`
       const block: AssistantBlock = {
         kind: 'assistant',
         id,
-        turnId: state.activeTurnId ?? state.turnKey,
+        turnId: timed.activeTurnId ?? timed.turnKey,
         content: event.text,
         streaming: true
       }
       return {
-        ...state,
-        assistantSeq: state.assistantSeq + 1,
+        ...timed,
+        assistantSeq: timed.assistantSeq + 1,
         activeAssistantId: id,
-        blocks: [...state.blocks, block]
+        blocks: [...timed.blocks, block]
       }
     }
 
@@ -612,6 +633,12 @@ export function applyEvent(state: TranscriptState, event: EventMessage, nowMs?: 
         state.turnStartedAtMs !== undefined && state.turnStartedAtMs !== null && nowMs !== undefined
           ? Math.max(0, nowMs - state.turnStartedAtMs)
           : undefined
+      const streamMs = state.firstDeltaAtMs !== null && nowMs !== undefined ? nowMs - state.firstDeltaAtMs : undefined
+      const perSecondBase = streamMs !== undefined && streamMs > 0 ? streamMs : durationMs
+      const tokPerSecond =
+        perSecondBase !== undefined && perSecondBase > 0
+          ? Math.round((state.completionTokens / (perSecondBase / 1000)) * 10) / 10
+          : undefined
       const footer: FooterBlock = {
         kind: 'footer',
         id: `${state.turnKey}-footer`,
@@ -619,7 +646,8 @@ export function applyEvent(state: TranscriptState, event: EventMessage, nowMs?: 
         reason: event.reason,
         durationMs,
         promptTokens: state.promptTokens,
-        completionTokens: state.completionTokens
+        completionTokens: state.completionTokens,
+        ...(tokPerSecond !== undefined && state.completionTokens > 0 ? { tokPerSecond } : {})
       }
       return {
         ...state,

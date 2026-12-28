@@ -34,6 +34,8 @@ export interface TranscriptActions {
 export interface TranscriptProps extends TranscriptActions {
   state: TranscriptState
   view: ViewOptions
+  /** Model name printed in each turn footer when the block itself carries none. */
+  modelName?: string
   /** Rendered when there are no blocks yet. */
   empty?: ReactNode
 }
@@ -405,10 +407,19 @@ function reasonMeta(reason: string): { label: string; tone: BadgeTone } {
   return { label: reason, tone: 'neutral' }
 }
 
-const TurnFooterView = memo(function TurnFooterView({ block, verbosity }: { block: FooterBlock; verbosity: Verbosity }) {
+const TurnFooterView = memo(function TurnFooterView({
+  block,
+  verbosity,
+  modelName
+}: {
+  block: FooterBlock
+  verbosity: Verbosity
+  modelName?: string
+}) {
   const meta = reasonMeta(block.reason)
   const duration = formatDuration(block.durationMs)
   const total = block.promptTokens + block.completionTokens
+  const model = block.model ?? modelName
   return (
     <div className="vc-turn-footer" data-block="footer" data-reason={block.reason}>
       <Badge tone={meta.tone}>{meta.label}</Badge>
@@ -418,10 +429,13 @@ const TurnFooterView = memo(function TurnFooterView({ block, verbosity }: { bloc
           <span data-testid="turn-tokens">
             {verbosity === 'verbose'
               ? `${formatTokens(block.promptTokens)} in · ${formatTokens(block.completionTokens)} out`
-              : `${formatTokens(total)} tokens`}
+              : `${formatTokens(block.promptTokens)}↑ ${formatTokens(block.completionTokens)}↓`}
           </span>
         ) : null}
-        {block.model ? <span className="vc-turn-footer__model">{block.model}</span> : null}
+        {block.tokPerSecond !== undefined ? (
+          <span data-testid="turn-rate">{block.tokPerSecond} tok/s</span>
+        ) : null}
+        {model ? <span className="vc-turn-footer__model">{model}</span> : null}
       </span>
     </div>
   )
@@ -452,7 +466,8 @@ const DiffView = memo(function DiffView({ block }: { block: Extract<TranscriptBl
 function renderBlock(
   block: TranscriptBlock,
   verbosity: Verbosity,
-  actions: TranscriptActions
+  actions: TranscriptActions,
+  modelName?: string
 ): ReactNode {
   switch (block.kind) {
     case 'user':
@@ -474,7 +489,7 @@ function renderBlock(
     case 'info':
       return <InfoRowView key={block.id} block={block} verbosity={verbosity} />
     case 'footer':
-      return <TurnFooterView key={block.id} block={block} verbosity={verbosity} />
+      return <TurnFooterView key={block.id} block={block} verbosity={verbosity} modelName={modelName} />
     case 'error':
       return <ErrorView key={block.id} block={block} />
     case 'diff':
@@ -486,7 +501,7 @@ function renderBlock(
  * The transcript column. Blocks stay in the model regardless of verbosity; the view
  * option only decides which rows render, so switching Verbose/Focus never loses data.
  */
-export function Transcript({ state, view, empty, onAnswer, onDecideApproval }: TranscriptProps) {
+export function Transcript({ state, view, empty, modelName, onAnswer, onDecideApproval }: TranscriptProps) {
   const verbosity = effectiveVerbosity(view)
   const actions: TranscriptActions = { onAnswer, onDecideApproval }
   if (state.blocks.length === 0) {
@@ -501,7 +516,7 @@ export function Transcript({ state, view, empty, onAnswer, onDecideApproval }: T
   return (
     <div className="vc-transcript" data-testid="transcript" data-verbosity={verbosity} data-focus={view.focus ? 'on' : 'off'}>
       <div className="vc-transcript__inner">
-        {state.blocks.map((block) => (isBlockHidden(block, view) ? null : renderBlock(block, verbosity, actions)))}
+        {state.blocks.map((block) => (isBlockHidden(block, view) ? null : renderBlock(block, verbosity, actions, modelName)))}
       </div>
     </div>
   )
