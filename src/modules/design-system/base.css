@@ -1,0 +1,38 @@
+/* DOM binding — where tokens meet the document. Nothing else lives here. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--vc-canvas);
+  color: var(--vc-ink);
+  font-family: var(--vc-font-ui);
+  font-size: var(--vc-text-ui);
+  line-height: var(--vc-leading-ui);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+}
+
+/* Counters, HUD and code are always tabular (DIRECTION §4). */
+.vc-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Drag strip under the hidden-inset title bar (Phase 3 dresses it). */
+.vc-titlebar-drag {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: var(--vc-titlebar-height);
+  -webkit-app-region: drag;
+}

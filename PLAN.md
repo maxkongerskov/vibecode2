@@ -1,0 +1,184 @@
+# VibeCode2 — Build plan
+
+Direction and design authority: [DIRECTION.md](./DIRECTION.md). Engine assets:
+[ASSETS.md](./ASSETS.md). Owner: Max. Lead Agent developer: Claude.
+
+**One line:** Electron + TypeScript client, React for the surface, `AgentCore` as a
+versioned Swift sidecar, local models only.
+
+**Architecture (decided 2026-12-28): modular monolith.**
+
+- One repo, one Electron app, one Swift sidecar binary. No services, no plugin runtime.
+  Electron already gives three hard boundaries — renderer, main, sidecar — and the
+  modularity is inside them.
+- TS code lives in `src/modules/<name>/` with a single public `index.ts`; a module never
+  imports another module's internals. Enforced by lint (`eslint` `no-restricted-paths` or
+  `dependency-cruiser`) from day one, not by convention.
+- Modules: `protocol` (schema + generated TS/Swift types), `engine-bridge` (spawn, NDJSON,
+  approvals round-trip), `session` (store, persistence, resume), `transcript` (blocks +
+  renderer), `instrument` (event-derived state machine, timer, token odometer), `composer`,
+  `modes`, `projects` (worktrees), `approvals`, `settings`, `design-system` (tokens +
+  primitives). Main-only and renderer-only modules are marked; only `protocol` and
+  `design-system` are shared.
+- Cross-module communication: store actions + protocol events, never direct calls into
+  another module's state. Module size stays small — the VibeCoder lesson is a 2,911-line
+  `ChatViewModel`.
+- The Swift sidecar is a thin adapter over `AgentCore` (which is already a modular SPM
+  package); we do not restructure it.
+
+**Tech choices (locked unless Max reopens):**
+
+- Electron (main process) + TypeScript; renderer React 19 + Vite; state in one small store
+  (Zustand or reducer); no UI kit — Radix primitives only where a11y needs them (menus,
+  dialogs), everything else our own components on our tokens.
+- Motion via the Motion library (framer-motion successor) with the tokens in DIRECTION §4.
+- Transcript rendered in DOM from structured blocks; `marked`-class incremental parser or
+  our own tokenizer feeding a stable node tree (no full re-parse flicker).
+- Sidecar: new executable `vibecode2-headless` added beside `VibeCoderCLILib`, linking a
+  **pinned** `AgentCore` package. NDJSON on stdio; approvals/questions travel back as
+  NDJSON lines. Electron main spawns it; renderer talks only to main over IPC.
+- Persistence: `~/Library/Application Support/VibeCode2/` (conversations, settings,
+  per-project mode memory). Optional one-time import from VibeCoder's folder.
+
+**Working rules (inherited from VibeCoder's discipline, kept):**
+
+- Evidence discipline: every landed phase gets a dated proof row — command + result.
+- The design authority is DIRECTION.md; tokens change only by logged amendment.
+- Never loosen a permission gate without an evidence row.
+- No cloud models. No cloud telemetry in the app (no Sentry, no analytics SDK).
+- The sidecar never edits VibeCoder's tree; it is a pinned build.
+
+---
+
+## Phase 0 — Name, repo, skeleton (½ day)
+
+- Collision check: GitHub, npm, app store, bundle ID (e.g. `dev.max.vibecode2` — confirm;
+  signing uses SHA-1 identity, not the non-ASCII name).
+- `git init` in `~/Projects/VibeCode2`, MIT licence, README with purpose + tagline.
+- `package.json`: Electron + TS + Vite + React scaffold; `npm run dev` opens an empty
+  window with the tokens loaded.
+- **Gate:** window opens; `tokens.css` is the single source of colour/type/motion; zero
+  lorem UI shipped.
+
+## Phase 1 — The contract (1–2 days) ← start here
+
+- Define `protocol/v0`: NDJSON lines, request/response + event types mapped from
+  `AgentEvent` (systems, text/thinking deltas, tool lifecycle, build guard, approvals,
+  question, compaction, usage, finished/error), plus `session.start`, `user.message`,
+  `approval.decision`, `cancel`, `mode.set`, `model.set`.
+- Write the TS types and the Swift encoder from one schema file; generate both (or keep a
+  shared JSON schema + tiny codegen).
+- Sidecar entry `vibecode2-headless`: reads NDJSON, runs `AgentCore` turn with the
+  configured backend/model/effort, streams events, blocks on approvals until a decision
+  line arrives.
+- Fixtures: record real event streams from `AgentCoreTests` + a mock OpenAI server; store
+  under `fixtures/transcripts/` — these drive the renderer tests forever.
+- **Gate:** round-trip test: TS client ↔ Swift sidecar ↔ mock backend produces a complete
+  turn; fixture files replay deterministically.
+
+## Phase 2 — Design tokens + primitives (1 day)
+
+- `tokens.css` implements DIRECTION §4: palette (light/dark), type scale with the three
+  faces, spacing, radii, motion tokens, `tabular-nums` utility.
+- Primitives: Button (primary/ghost/danger), Chip (with dropdown), IconButton, Tooltip,
+  Input, Divider, Card, Sheet, Toast — each with states idle/hover/focus/active/disabled
+  and reduced-motion behaviour.
+- **Gate:** a "kitchen sink" screen shows every primitive in both themes; motion review
+  against the token table.
+
+## Phase 3 — Transcript renderer (the vertical slice; 3–4 days)
+
+- Block model: UserRow, Assistant prose (incremental markdown), ThinkingBlock, ToolCard
+  (name, args summary, duration, outcome, expand for output), DiffBlock, CodeBlock,
+  BuildGuardNotice, CompactionDivider, QuestionCard, ApprovalReceipt, TurnFooter,
+  InfoRow.
+- Stable append: streaming text appends into existing nodes without relayout jitter;
+  code fences, tables, and lists settle correctly; caret breathes while streaming.
+- Feed it the Phase-1 fixtures. Component tests for each block + screenshot review.
+- **Gate:** the fixture gallery looks right in light and dark, Standard and Verbose,
+  Focus on/off — this is the "does it feel like Claude Desktop but ours" decision.
+
+## Phase 4 — The instrument (1–2 days)
+
+- Event-derived state machine (DIRECTION §5); timer; token odometer; tok/s; context meter
+  from `usage` + `ModelContextLengthResolver`; turn footer.
+- HUD pill in the title bar; state line above composer.
+- **Gate:** replay fixtures → live counters match the fixture's usage numbers; cancel
+  mid-stream → Interrupted, timer stops, no stray caret.
+
+## Phase 5 — Composer + modes (1–2 days)
+
+- Composer: multiline input, Return send / Shift-Return newline, ⌘. stop, queue bar,
+  attachment + mention affordances (wired to AgentCore paths later).
+- Mode chips: Think (ThinkingEffort; hidden for unknown models), Verbose
+  Quiet/Standard/Verbose, Focus toggle, Permission chip (plan/build/edit/yolo). Per-project
+  memory, defaults per DIRECTION §6.
+- Model picker: list from the active backend's `/v1/models` (Ollama, Unsloth Studio,
+  LM Studio, EXO, oMLX, custom `/v1`); connection test; context length + thinking
+  capability shown.
+- **Gate:** change any chip → the next turn's events reflect it (effort in request,
+  permission enforcement in sidecar; Verbose/Focus change rendering only).
+
+## Phase 6 — Sessions, sidebar, projects (2 days)
+
+- Sidebar: Chats, Projects, Models; search; recents; rename/duplicate/export/delete;
+  command palette (⌘K); Settings entry.
+- Projects: bind a folder; worktree chip; isolate-in-worktree default; review sheet
+  (merge/discard, diff).
+- Persistence in VibeCode2's own store; resume/session reload from stored transcript.
+- **Gate:** create → chat → quit → relaunch → transcript and modes restored; worktree
+  created on a git project, review sheet shows the diff.
+
+## Phase 7 — Approvals and safety (2 days)
+
+- In-thread approval row for shell/patch/question; permission sheet; receipts fade after
+  settle; rule editor (allow/deny grammar from AgentCore); recently-blocked view.
+- Plan mode enforcement surfaces (read-only badge; plan card).
+- **Gate:** ask-first flow blocks the turn until decision; deny produces the engine's
+  refusal, not a crash; plan-only cannot mutate (dispatch-level test).
+
+## Phase 8 — Settings, tools, hooks, skills (1–2 days)
+
+- Settings: Connection (backends, test), Models, Permissions, Hooks, Skills, MCP, Memory,
+  Appearance (theme, font size), Shortcuts. Few, grouped, clean.
+- Tool visibility: which tools are offered per session (AgentCore `ToolOffer`).
+- **Gate:** toggling hooks/skills from the UI is reflected in the sidecar session.
+
+## Phase 9 — Browser sidecar (later; policy-gated)
+
+- agent-browser as a separate sidecar (CDP, isolated profile, a11y-tree snapshots).
+- Policy in the app: verb split (read/navigate auto; purchase/send/delete/credentials
+  gated), domain allow-list, logged outbound calls.
+- **Gate:** a scripted browse and a scripted refusal; page text can never trigger a
+  gated action without an explicit approval row.
+
+## Phase 10 — Packaging (later)
+
+- Bundle the sidecar binary; sign by SHA-1 identity; notarise; DMG; update channel (no
+  Sparkle dependency in the app if Electron's own updater suffices).
+- **Gate:** clean-machine install, first run connects to Ollama / Studio, one live turn.
+
+---
+
+## Order and cut
+
+Start: **Phase 0 → 1 → 2 → 3**. Phase 3 is the truth test — if the transcript slice
+doesn't look and feel right, stop and fix the design before Phase 4.
+
+Deferred unless reopened: computer-use; Local API server (Xcode Intelligence proxy); notes
+and scheduled tasks surfaces; MCP UI beyond a list; multi-window; cloud anything.
+
+## Roles
+
+- **Max** — direction, final calls on the open decisions in DIRECTION §10, acceptance of
+  each gate.
+- **Lead Agent developer (Claude)** — owns DIRECTION/PLAN/protocol, builds the slices,
+  reviews against the gate, keeps evidence rows.
+- Sub-agents, if used, work from this plan with a single owner per file set.
+
+## Progress log
+
+| Date | Phase | Status | Evidence |
+|---|---|---|---|
+| 2026-12-28 | — | Direction + plan written | DIRECTION.md, PLAN.md, ASSETS.md |
+| 2026-12-28 | 0 | Name check, repo moved to `~/Projects/VibeCode2`, `git init -b main`, MIT, README, Electron 45 + electron-vite 6 + Vite 8 + React 19 + TS 5.9 scaffold, ESLint module-boundary rules, `tokens.css` + bundled OFL faces (Newsreader, Instrument Sans, Geist Mono + italics) | Name: npm `vibecode2` 404 (free); GitHub/App Store: only small unaffiliated repos, no product. `npm run check` → tsc node + web clean, eslint clean, vitest 4/4. `npm run smoke` → `VIBECODE2_SMOKE PASS`, probe `visibleText:""`, `bridgePlatform:"darwin"`, three faces `fontsLoaded:true`, body bg `rgb(20,19,17)` (dark canvas token); evidence `docs/evidence/phase-0-window.png` (2560×1640). Bundle ID `dev.max.vibecode2` reserved for Phase 10 config (not yet set). |

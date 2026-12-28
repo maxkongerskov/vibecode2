@@ -1,0 +1,42 @@
+{
+  "name": "vibecode2",
+  "productName": "VibeCode2",
+  "version": "0.0.1",
+  "description": "A calm desktop coding agent for local models — Electron + TypeScript shell over VibeCoder's AgentCore sidecar.",
+  "private": true,
+  "main": "./out/main/index.js",
+  "author": "Max Køngerskov",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "lint": "eslint src tests",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run lint && npm run test",
+    "smoke": "electron-vite build && VIBECODE2_SMOKE=1 electron ."
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@fontsource-variable/geist-mono": "6.0.1",
+    "@fontsource-variable/instrument-sans": "6.0.0",
+    "@fontsource-variable/newsreader": "6.0.1",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "electron": "45.8.2",
+    "electron-vite": "6.0.0",
+    "eslint": "10.17.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.77.0",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
+  }
+}

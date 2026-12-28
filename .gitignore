@@ -1,0 +1,17 @@
+# Dependencies and build output
+node_modules/
+out/
+dist/
+build/
+*.tsbuildinfo
+*.log
+.DS_Store
+
+# Local env
+.env
+.env.*
+
+# Swift sidecar build products (Phase 1+)
+swift/.build/
+swift/*/.build/
+.DS_Store
