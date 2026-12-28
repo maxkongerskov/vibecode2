@@ -1,0 +1,14 @@
+{"turnId":"<uuid:1>","type":"turn.started"}
+{"content":"Think forever","id":"<uuid:2>","timestamp":"<timestamp>","type":"message.user"}
+{"iteration":1,"type":"iteration.started"}
+{"iteration":1,"type":"step.started"}
+{"text":"Partial thought…","type":"text.delta"}
+{"content":"Partial thought…","id":"<uuid:3>","timestamp":"<timestamp>","toolCalls":[],"type":"message.assistant"}
+{"reason":"cancelled","type":"turn.finished"}
+{"turnId":"<uuid:4>","type":"turn.started"}
+{"content":"Are you there?","id":"<uuid:5>","timestamp":"<timestamp>","type":"message.user"}
+{"iteration":1,"type":"iteration.started"}
+{"iteration":1,"type":"step.started"}
+{"text":"Back online.","type":"text.delta"}
+{"content":"Back online.","id":"<uuid:6>","timestamp":"<timestamp>","toolCalls":[],"type":"message.assistant"}
+{"reason":"stop","type":"turn.finished"}

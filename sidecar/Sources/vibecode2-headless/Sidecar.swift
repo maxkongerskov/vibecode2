@@ -1,0 +1,510 @@
+import AgentCore
+import Foundation
+import VibeCode2Protocol
+
+/// Protocol/v0 driver. Reads one client line at a time, writes replies and events to
+/// stdout through the Outbox, and runs at most one turn at a time on a pinned
+/// AgentCore loop. All diagnostics go to stderr.
+actor Sidecar {
+    static let version = "0.0.1"
+    /// The AgentCore revision this sidecar was pinned to when built.
+    static let engineRevision = "16d8a8c477183bda35e50c14e6dc450b4191d52d"
+
+    private struct LiveSession: Sendable {
+        let id: String
+        let projectRoot: URL
+        var settings: AppSettings
+        let modelSettings: ModelSettingsStore
+        let scratchDirectory: URL
+        var backend: ProtocolV0.BackendConfig
+        var model: ProtocolV0.ModelSpec
+        var permission: ProtocolV0.ExecutionMode
+        var effort: ProtocolV0.ThinkingEffort?
+        var conversation: Conversation
+    }
+
+    private var session: LiveSession?
+    private var activeTask: Task<Void, Never>?
+    private var activeTurnId: String?
+    private let desk = InteractionDesk()
+    private let outbox = Outbox()
+
+    // MARK: - stdio loop
+
+    func runStdio() async {
+        for await line in Self.stdinLines() {
+            if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
+            await handle(line: line)
+        }
+        await shutdown()
+    }
+
+    /// A blocking `readLine` must never run on a Swift-concurrency cooperative thread:
+    /// it would pin the only worker thread this process has and stall every turn Task
+    /// spawned while the loop is waiting for the next client line.
+    private static func stdinLines() -> AsyncStream<String> {
+        AsyncStream { continuation in
+            let thread = Thread {
+                while let line = readLine(strippingNewline: true) {
+                    continuation.yield(line)
+                }
+                continuation.finish()
+            }
+            thread.name = "vibecode2-stdin"
+            thread.start()
+        }
+    }
+
+    private func shutdown() async {
+        if let task = activeTask {
+            task.cancel()
+            await desk.cancelAll()
+            await task.value
+        }
+        if let live = session {
+            try? FileManager.default.removeItem(at: live.scratchDirectory)
+            session = nil
+        }
+    }
+
+    // MARK: - line dispatch
+
+    private func handle(line: String) async {
+        let data = Data(line.utf8)
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            sendError(nil, .bad_json, "line is not a JSON object")
+            return
+        }
+        let replyTo = object["id"] as? Int
+        let message: ProtocolV0.ClientMessage
+        do {
+            message = try ProtocolV0.ClientMessage.decode(from: data)
+        } catch let error as ProtocolV0.WireError {
+            switch error {
+            case .missingType:
+                sendError(replyTo, .bad_request, error.description)
+            case .unknownMessageType(let type):
+                sendError(replyTo, .unknown_type, "unknown client message type \(type)")
+            }
+            return
+        } catch {
+            sendError(replyTo, .bad_request, "invalid \(object["type"] as? String ?? "message"): \(error)")
+            return
+        }
+
+        switch message {
+        case .hello(let request):
+            handleHello(request, replyTo: replyTo)
+        case .sessionStart(let request):
+            await handleSessionStart(request, replyTo: replyTo)
+        case .userMessage(let request):
+            await handleUserMessage(request, replyTo: replyTo)
+        case .approvalDecision(let request):
+            await handleApprovalDecision(request, replyTo: replyTo)
+        case .questionAnswer(let request):
+            await handleQuestionAnswer(request, replyTo: replyTo)
+        case .cancel(let request):
+            await handleCancel(request, replyTo: replyTo)
+        case .modeSet(let request):
+            handleModeSet(request, replyTo: replyTo)
+        case .modelSet(let request):
+            handleModelSet(request, replyTo: replyTo)
+        case .sessionClose(let request):
+            await handleSessionClose(request, replyTo: replyTo)
+        }
+    }
+
+    private func sendError(_ replyTo: Int?, _ code: ProtocolV0.ErrorCode, _ message: String) {
+        outbox.send(ProtocolV0.ErrorReply(replyTo: replyTo, code: code, message: message))
+    }
+
+    private func ack(_ replyTo: Int?) {
+        outbox.send(ProtocolV0.AckReply(replyTo: replyTo ?? 0))
+    }
+
+    /// Returns the live session on success; sends the matching error and returns nil otherwise.
+    private func requireSession(_ sessionId: String, replyTo: Int?) -> LiveSession? {
+        guard let live = session else {
+            sendError(replyTo, .session_required, "no session is open; send session.start first")
+            return nil
+        }
+        guard live.id == sessionId else {
+            sendError(replyTo, .session_mismatch, "session id \(sessionId) does not match the open session")
+            return nil
+        }
+        return live
+    }
+
+    // MARK: - handshake
+
+    private func handleHello(_ request: ProtocolV0.HelloRequest, replyTo: Int?) {
+        guard request.protocolVersion == ProtocolV0.protocolVersion else {
+            sendError(
+                replyTo,
+                .wrong_version,
+                "protocol v\(request.protocolVersion) is not supported; this sidecar speaks v\(ProtocolV0.protocolVersion)")
+            return
+        }
+        outbox.send(ProtocolV0.ReadyReply(
+            replyTo: replyTo ?? 0,
+            protocolVersion: ProtocolV0.protocolVersion,
+            sidecarVersion: Self.version,
+            engine: "AgentCore",
+            engineRevision: Self.engineRevision))
+    }
+
+    // MARK: - session lifecycle
+
+    private func handleSessionStart(_ request: ProtocolV0.SessionStartRequest, replyTo: Int?) async {
+        guard session == nil else {
+            sendError(replyTo, .session_active, "a session is already open; close it first")
+            return
+        }
+        guard !request.sessionId.isEmpty else {
+            sendError(replyTo, .bad_request, "sessionId must not be empty")
+            return
+        }
+        if let problem = Self.backendProblem(request.backend) {
+            sendError(replyTo, problem.code, problem.message)
+            return
+        }
+        let modelId = request.model.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !modelId.isEmpty else {
+            sendError(replyTo, .bad_request, "model.id must not be empty")
+            return
+        }
+        guard (request.projectRoot as NSString).isAbsolutePath else {
+            sendError(replyTo, .bad_request, "projectRoot must be an absolute path")
+            return
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: request.projectRoot, isDirectory: &isDirectory),
+              isDirectory.boolValue else {
+            sendError(replyTo, .bad_request, "projectRoot is not an existing directory: \(request.projectRoot)")
+            return
+        }
+
+        let rootURL = URL(fileURLWithPath: request.projectRoot).standardizedFileURL
+        let scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vibecode2-headless-\(ProcessInfo.processInfo.processIdentifier)-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        } catch {
+            sendError(replyTo, .internal, "could not create scratch directory: \(error.localizedDescription)")
+            return
+        }
+
+        // Defaults only: the sidecar never reads VibeCoder's persisted AppSettings.
+        var settings = AppSettings()
+        settings.backend = Self.agentBackend(request.backend.kind)
+        // AgentCore's "Recommended" tool offer leaves ask_user off by default.
+        // Protocol/v0 exposes question.asked / question.answer, so the sidecar
+        // turns it on for every session.
+        settings.toolEnabled["ask_user"] = true
+
+        var model = request.model
+        model.id = modelId
+        let conversation = Conversation(
+            title: "VibeCode2 session",
+            modelID: modelId,
+            projectRoot: rootURL,
+            worktreeOptOut: true)
+
+        session = LiveSession(
+            id: request.sessionId,
+            projectRoot: rootURL,
+            settings: settings,
+            modelSettings: ModelSettingsStore(directoryURL: scratch),
+            scratchDirectory: scratch,
+            backend: request.backend,
+            model: model,
+            permission: request.permission,
+            effort: request.effort,
+            conversation: conversation)
+
+        let thinkingSupported = ThinkingModelScanner.detect(modelId: modelId) != nil
+        outbox.send(ProtocolV0.SessionStartedReply(
+            replyTo: replyTo ?? 0,
+            sessionId: request.sessionId,
+            thinkingSupported: thinkingSupported))
+    }
+
+    private func handleSessionClose(_ request: ProtocolV0.SessionCloseRequest, replyTo: Int?) async {
+        guard requireSession(request.sessionId, replyTo: replyTo) != nil else { return }
+        if let task = activeTask {
+            task.cancel()
+            await desk.cancelAll()
+            await task.value
+        }
+        activeTask = nil
+        activeTurnId = nil
+        if let live = session {
+            try? FileManager.default.removeItem(at: live.scratchDirectory)
+        }
+        session = nil
+        ack(replyTo)
+    }
+
+    // MARK: - settings for the next turn
+
+    private func handleModeSet(_ request: ProtocolV0.ModeSetRequest, replyTo: Int?) {
+        guard requireSession(request.sessionId, replyTo: replyTo) != nil else { return }
+        guard request.permission != nil || request.effort != nil else {
+            sendError(replyTo, .bad_request, "mode.set needs permission, effort, or both")
+            return
+        }
+        if let permission = request.permission {
+            session?.permission = permission
+        }
+        if let effort = request.effort {
+            session?.effort = effort
+        }
+        ack(replyTo)
+    }
+
+    private func handleModelSet(_ request: ProtocolV0.ModelSetRequest, replyTo: Int?) {
+        guard requireSession(request.sessionId, replyTo: replyTo) != nil else { return }
+        guard request.model != nil || request.backend != nil else {
+            sendError(replyTo, .bad_request, "model.set needs model, backend, or both")
+            return
+        }
+        if let backend = request.backend, let problem = Self.backendProblem(backend) {
+            sendError(replyTo, problem.code, problem.message)
+            return
+        }
+        if let model = request.model {
+            let modelId = model.id.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !modelId.isEmpty else {
+                sendError(replyTo, .bad_request, "model.id must not be empty")
+                return
+            }
+            var normalized = model
+            normalized.id = modelId
+            session?.model = normalized
+            session?.conversation.modelID = modelId
+        }
+        if let backend = request.backend {
+            session?.backend = backend
+            session?.settings.backend = Self.agentBackend(backend.kind)
+        }
+        ack(replyTo)
+    }
+
+    // MARK: - turns
+
+    private func handleUserMessage(_ request: ProtocolV0.UserMessageRequest, replyTo: Int?) async {
+        guard let live = requireSession(request.sessionId, replyTo: replyTo) else { return }
+        guard activeTask == nil else {
+            sendError(replyTo, .turn_active, "a turn is already running; cancel it or wait for turn.finished")
+            return
+        }
+        guard !request.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            sendError(replyTo, .bad_request, "text must not be empty")
+            return
+        }
+
+        let turnId = UUID().uuidString
+        outbox.send(ProtocolV0.TurnAcceptedReply(replyTo: replyTo ?? 0, turnId: turnId))
+        activeTurnId = turnId
+        let task = Task {
+            await self.runTurn(turnId: turnId, text: request.text, snapshot: live)
+        }
+        activeTask = task
+    }
+
+    private func handleCancel(_ request: ProtocolV0.CancelRequest, replyTo: Int?) async {
+        guard requireSession(request.sessionId, replyTo: replyTo) != nil else { return }
+        guard let task = activeTask else {
+            sendError(replyTo, .no_turn, "no turn is active")
+            return
+        }
+        task.cancel()
+        await desk.cancelAll()
+        await task.value
+        ack(replyTo)
+    }
+
+    private func handleApprovalDecision(_ request: ProtocolV0.ApprovalDecisionRequest, replyTo: Int?) async {
+        guard requireSession(request.sessionId, replyTo: replyTo) != nil else { return }
+        guard let id = UUID(uuidString: request.requestId) else {
+            sendError(replyTo, .bad_request, "requestId is not a UUID: \(request.requestId)")
+            return
+        }
+        let decision = ShellApprovalDecision(rawValue: request.decision.rawValue) ?? .deny
+        guard await desk.decide(id, decision) else {
+            sendError(replyTo, .invalid_state, "no pending approval with id \(request.requestId)")
+            return
+        }
+        ack(replyTo)
+    }
+
+    private func handleQuestionAnswer(_ request: ProtocolV0.QuestionAnswerRequest, replyTo: Int?) async {
+        guard requireSession(request.sessionId, replyTo: replyTo) != nil else { return }
+        guard let id = UUID(uuidString: request.requestId) else {
+            sendError(replyTo, .bad_request, "requestId is not a UUID: \(request.requestId)")
+            return
+        }
+        guard await desk.answer(id, request.answer) else {
+            sendError(replyTo, .invalid_state, "no pending question with id \(request.requestId)")
+            return
+        }
+        ack(replyTo)
+    }
+
+    private func runTurn(turnId: String, text: String, snapshot: LiveSession) async {
+        let emitter = EventEmitter(turnId: turnId, outbox: outbox)
+        emitter.emit(ProtocolV0.TurnStartedEvent(turnId: turnId))
+        var nextConversation: Conversation?
+        var cancelled = false
+        var failure: String?
+        do {
+            nextConversation = try await execute(text: text, snapshot: snapshot, emitter: emitter)
+        } catch is CancellationError {
+            cancelled = true
+        } catch {
+            failure = error.localizedDescription
+        }
+
+        // Ordering contract: clear active-turn state (and store the updated conversation)
+        // before turn.finished leaves the process. A client that sends the next
+        // user.message the instant it sees turn.finished must never race turn_active.
+        let recorded = emitter.finishedReason
+        finishTurn(turnId: turnId, conversation: nextConversation)
+        if let recorded {
+            emitter.emit(ProtocolV0.TurnFinishedEvent(reason: recorded))
+        } else if cancelled {
+            emitter.emit(ProtocolV0.TurnFinishedEvent(reason: "cancelled"))
+        } else {
+            // Setup failure or a loop that returned/threw without a terminal event.
+            let description = failure ?? "turn ended without a terminal event"
+            emitter.emit(ProtocolV0.TurnErrorEvent(description: description))
+            emitter.emit(ProtocolV0.TurnFinishedEvent(reason: "error: \(description)"))
+        }
+    }
+
+    /// Actor-isolated state update only — no awaits, so no other client line can interleave
+    /// between clearing the active turn and emitting turn.finished.
+    private func finishTurn(turnId: String, conversation: Conversation?) {
+        if activeTurnId == turnId {
+            activeTask = nil
+            activeTurnId = nil
+        }
+        if let conversation, session != nil {
+            session?.conversation = conversation
+        }
+    }
+
+    private func execute(text: String, snapshot: LiveSession, emitter: EventEmitter) async throws -> Conversation {
+        // Session start validated custom baseURL; model.set validates it again.
+        let baseURL = URL(string: snapshot.backend.baseURL ?? "") ?? URL(string: "http://127.0.0.1:1234/v1")!
+        let backend = OpenAICompatibleBackend(baseURL: baseURL)
+        let model = Self.modelDescriptor(snapshot.model, backend: snapshot.backend)
+        let permission = Self.agentPermission(snapshot.permission)
+        let safeMode = permission.enablesSafeMode
+            ? snapshot.settings.safeModeConfig(projectRoots: [snapshot.projectRoot])
+            : nil
+
+        let desk = self.desk
+        let coordinator = ShellApprovalCoordinator(
+            review: { request in await desk.waitForApproval(request.id) },
+            onEvent: { event in emitter.emit(approvalEvent: event) })
+        let questionReviewer = UserQuestionReviewer(ask: { question in
+            emitter.emit(ProtocolV0.QuestionAskedEvent(
+                id: question.id.uuidString,
+                question: question.question,
+                options: question.options))
+            return await desk.waitForAnswer(question.id)
+        })
+        // Patch review over the wire arrives with the patch UI; until then build/plan
+        // reject patches (the loop surfaces the rejection) and edit/yolo accept.
+        let acceptPatches = snapshot.permission == .edit || snapshot.permission == .yolo
+        let patchReviewer = PatchReviewer(review: { _ in
+            acceptPatches ? PatchDecision.acceptAll : PatchDecision.rejectAll
+        })
+        let thinking: ThinkingRequestConfig? = {
+            guard let requested = snapshot.effort,
+                  let capability = ThinkingModelScanner.detect(modelId: snapshot.model.id) else { return nil }
+            let effort = ThinkingEffort(rawValue: requested.rawValue) ?? .medium
+            return ThinkingRequestConfig(capability: capability, effort: effort)
+        }()
+        let prepared = await AgentRunBootstrap.prepareChatRun(
+            workerModel: model,
+            settings: snapshot.settings,
+            store: snapshot.modelSettings,
+            xcodeMCPLive: false,
+            headless: false,
+            safeMode: safeMode,
+            patchReviewer: patchReviewer,
+            userQuestionReviewer: questionReviewer,
+            shellApprovalCoordinator: coordinator,
+            orchestratorBrief: nil,
+            thinking: thinking,
+            executionMode: permission)
+        await ToolRegistry.shared.registerBuiltins()
+
+        let config = prepared.config
+        let sampling = prepared.sampling
+        let conversation = snapshot.conversation
+        let work = Task {
+            let loop = AgentLoop(backend: backend, model: model, config: config)
+            return try await loop.run(
+                userMessage: text,
+                conversation: conversation,
+                sampling: sampling
+            ) { loopEvent in
+                emitter.emit(loopEvent: loopEvent)
+            }
+        }
+        return try await withTaskCancellationHandler {
+            try await work.value
+        } onCancel: {
+            work.cancel()
+        }
+    }
+
+    // MARK: - mappings
+
+    private static func agentBackend(_ kind: ProtocolV0.BackendKind) -> BackendIdentifier {
+        switch kind {
+        case .ollama: return .ollama
+        case .unslothStudio: return .unslothStudio
+        case .lmStudio: return .lmStudio
+        case .exo: return .exo
+        case .omlx: return .omlx
+        case .custom: return .custom
+        }
+    }
+
+    private static func agentPermission(_ permission: ProtocolV0.ExecutionMode) -> ExecutionMode {
+        ExecutionMode(rawValue: permission.rawValue) ?? .build
+    }
+
+    private static func modelDescriptor(_ spec: ProtocolV0.ModelSpec, backend: ProtocolV0.BackendConfig) -> ModelDescriptor {
+        ModelDescriptor(
+            id: spec.id,
+            displayName: spec.displayName ?? spec.id,
+            backend: agentBackend(backend.kind),
+            supportsTools: spec.supportsTools ?? true,
+            contextLength: spec.contextLength,
+            parameterCountB: spec.parameterCountB)
+    }
+
+    /// Which backend kinds this sidecar can actually drive today. VibeCode2 is
+    /// local-only, so nothing names a hosted endpoint here.
+    private static func backendProblem(_ config: ProtocolV0.BackendConfig) -> (code: ProtocolV0.ErrorCode, message: String)? {
+        switch config.kind {
+        case .custom:
+            guard let raw = config.baseURL, !raw.isEmpty else {
+                return (.bad_request, "custom backend requires baseURL (http://127.0.0.1:<port>/v1)")
+            }
+            guard let url = URL(string: raw),
+                  let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+                  let host = url.host, !host.isEmpty else {
+                return (.bad_request, "custom backend baseURL must be an http(s) URL: \(raw)")
+            }
+            return nil
+        case .ollama, .unslothStudio, .lmStudio, .exo, .omlx:
+            return (.unsupported_backend, "backend kind \(config.kind.rawValue) is not wired in this sidecar yet (Phase 5); use custom")
+        }
+    }
+}

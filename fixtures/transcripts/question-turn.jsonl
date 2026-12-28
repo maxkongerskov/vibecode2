@@ -1,0 +1,15 @@
+{"turnId":"<uuid:1>","type":"turn.started"}
+{"content":"Ask me something","id":"<uuid:2>","timestamp":"<timestamp>","type":"message.user"}
+{"iteration":1,"type":"iteration.started"}
+{"iteration":1,"type":"step.started"}
+{"content":"","id":"<uuid:3>","timestamp":"<timestamp>","toolCalls":[{"arguments":"{\"question\":\"Which colour?\",\"options\":[\"Red\",\"Blue\"]}","id":"call_ask","name":"ask_user"}],"type":"message.assistant"}
+{"id":"call_ask","label":"Waiting for your answer…","name":"ask_user","type":"tool.started"}
+{"id":"<uuid:4>","options":["Red","Blue"],"question":"Which colour?","type":"question.asked"}
+{"id":"call_ask","isError":false,"label":"Waiting for your answer…","name":"ask_user","type":"tool.finished"}
+{"invocation":{"arguments":"{\"question\":\"Which colour?\",\"options\":[\"Red\",\"Blue\"]}","id":"call_ask","name":"ask_user"},"result":{"content":"Blue","isError":false,"mutatedPaths":[]},"type":"tool.result"}
+{"iteration":1,"type":"step.finished"}
+{"iteration":2,"type":"iteration.started"}
+{"iteration":2,"type":"step.started"}
+{"text":"Going with Blue.","type":"text.delta"}
+{"content":"Going with Blue.","id":"<uuid:5>","timestamp":"<timestamp>","toolCalls":[],"type":"message.assistant"}
+{"reason":"stop","type":"turn.finished"}

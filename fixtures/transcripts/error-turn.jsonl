@@ -1,0 +1,13 @@
+{"turnId":"<uuid:1>","type":"turn.started"}
+{"content":"Trigger an error","id":"<uuid:2>","timestamp":"<timestamp>","type":"message.user"}
+{"iteration":1,"type":"iteration.started"}
+{"iteration":1,"type":"step.started"}
+{"description":"Transport: HTTP 400: {\"error\":{\"message\":\"mock upstream said no\"}}","type":"turn.error"}
+{"reason":"error: Transport: HTTP 400: {\"error\":{\"message\":\"mock upstream said no\"}}","type":"turn.finished"}
+{"turnId":"<uuid:3>","type":"turn.started"}
+{"content":"Try again","id":"<uuid:4>","timestamp":"<timestamp>","type":"message.user"}
+{"iteration":1,"type":"iteration.started"}
+{"iteration":1,"type":"step.started"}
+{"text":"Recovered.","type":"text.delta"}
+{"content":"Recovered.","id":"<uuid:5>","timestamp":"<timestamp>","toolCalls":[],"type":"message.assistant"}
+{"reason":"stop","type":"turn.finished"}

@@ -1,0 +1,354 @@
+{
+  "protocol": "v0",
+  "protocolVersion": 0,
+  "summary": "VibeCode2 sidecar wire contract. NDJSON over stdio: one JSON object per line, UTF-8, no BOM. Client requests carry a numeric id and receive exactly one reply with the same replyTo. Events have no replyTo and are ordered.",
+  "enums": {
+    "ThinkingEffort": [
+      "off",
+      "low",
+      "medium",
+      "high",
+      "max"
+    ],
+    "ExecutionMode": [
+      "plan",
+      "build",
+      "edit",
+      "yolo"
+    ],
+    "ApprovalDecision": [
+      "once",
+      "always",
+      "never",
+      "deny"
+    ],
+    "BackendKind": [
+      "ollama",
+      "unslothStudio",
+      "lmStudio",
+      "exo",
+      "omlx",
+      "custom"
+    ],
+    "ErrorCode": [
+      "bad_json",
+      "unknown_type",
+      "wrong_version",
+      "bad_request",
+      "session_required",
+      "session_active",
+      "session_mismatch",
+      "turn_active",
+      "no_turn",
+      "unsupported_backend",
+      "invalid_state",
+      "internal"
+    ]
+  },
+  "records": {
+    "BackendConfig": {
+      "kind": "BackendKind",
+      "baseURL?": "string"
+    },
+    "ModelSpec": {
+      "id": "string",
+      "displayName?": "string",
+      "contextLength?": "int",
+      "parameterCountB?": "number",
+      "supportsTools?": "bool"
+    },
+    "ToolCall": {
+      "id": "string",
+      "name": "string",
+      "arguments": "string"
+    },
+    "ToolResult": {
+      "content": "string",
+      "isError": "bool",
+      "mutatedPaths": "[string]"
+    }
+  },
+  "client": {
+    "hello": {
+      "note": "First line of every session. Sidecar answers ready and does not require it for other requests.",
+      "fields": {
+        "client": "string",
+        "clientVersion": "string",
+        "protocolVersion": "int"
+      }
+    },
+    "session.start": {
+      "note": "One open session per sidecar process. projectRoot must be an absolute directory path.",
+      "fields": {
+        "sessionId": "string",
+        "projectRoot": "string",
+        "backend": "BackendConfig",
+        "model": "ModelSpec",
+        "permission": "ExecutionMode",
+        "effort?": "ThinkingEffort"
+      }
+    },
+    "user.message": {
+      "note": "Starts a turn. The turn.accepted reply precedes the first event.",
+      "fields": {
+        "sessionId": "string",
+        "text": "string"
+      }
+    },
+    "approval.decision": {
+      "fields": {
+        "sessionId": "string",
+        "requestId": "string",
+        "decision": "ApprovalDecision"
+      }
+    },
+    "question.answer": {
+      "fields": {
+        "sessionId": "string",
+        "requestId": "string",
+        "answer": "string"
+      }
+    },
+    "cancel": {
+      "fields": {
+        "sessionId": "string"
+      }
+    },
+    "mode.set": {
+      "note": "Applies to the next turn. Changing effort takes a model whose ThinkingCapability is recognised; otherwise effort is ignored.",
+      "fields": {
+        "sessionId": "string",
+        "permission?": "ExecutionMode",
+        "effort?": "ThinkingEffort"
+      }
+    },
+    "model.set": {
+      "note": "Applies to the next turn.",
+      "fields": {
+        "sessionId": "string",
+        "model?": "ModelSpec",
+        "backend?": "BackendConfig"
+      }
+    },
+    "session.close": {
+      "fields": {
+        "sessionId": "string"
+      }
+    }
+  },
+  "replies": {
+    "ready": {
+      "fields": {
+        "replyTo": "int",
+        "protocolVersion": "int",
+        "sidecarVersion": "string",
+        "engine": "string",
+        "engineRevision": "string"
+      }
+    },
+    "session.started": {
+      "fields": {
+        "replyTo": "int",
+        "sessionId": "string",
+        "thinkingSupported": "bool"
+      }
+    },
+    "turn.accepted": {
+      "fields": {
+        "replyTo": "int",
+        "turnId": "string"
+      }
+    },
+    "ack": {
+      "fields": {
+        "replyTo": "int"
+      }
+    },
+    "error": {
+      "fields": {
+        "replyTo?": "int",
+        "code": "ErrorCode",
+        "message": "string"
+      }
+    }
+  },
+  "events": {
+    "turn.started": {
+      "fields": {
+        "turnId": "string"
+      }
+    },
+    "iteration.started": {
+      "fields": {
+        "iteration": "int"
+      }
+    },
+    "step.started": {
+      "fields": {
+        "iteration": "int"
+      }
+    },
+    "step.finished": {
+      "fields": {
+        "iteration": "int",
+        "summary?": "string"
+      }
+    },
+    "message.user": {
+      "fields": {
+        "id": "string",
+        "content": "string",
+        "timestamp": "string"
+      }
+    },
+    "text.delta": {
+      "fields": {
+        "text": "string"
+      }
+    },
+    "thinking.delta": {
+      "fields": {
+        "text": "string"
+      }
+    },
+    "message.assistant": {
+      "fields": {
+        "id": "string",
+        "content": "string",
+        "reasoningContent?": "string",
+        "toolCalls": "[ToolCall]",
+        "timestamp": "string",
+        "workDurationSeconds?": "int",
+        "thinkingDurationSeconds?": "int"
+      }
+    },
+    "tool.started": {
+      "fields": {
+        "id": "string",
+        "name": "string",
+        "label": "string"
+      }
+    },
+    "tool.updated": {
+      "note": "Reserved: AgentEvent.toolUpdated exists but the current loop does not emit it on the LoopEvent stream.",
+      "fields": {
+        "id": "string",
+        "output": "string"
+      }
+    },
+    "tool.finished": {
+      "fields": {
+        "id": "string",
+        "name": "string",
+        "label": "string",
+        "isError": "bool"
+      }
+    },
+    "tool.result": {
+      "fields": {
+        "invocation": "ToolCall",
+        "result": "ToolResult"
+      }
+    },
+    "build.passed": {
+      "fields": {}
+    },
+    "build.failed": {
+      "fields": {
+        "log": "string"
+      }
+    },
+    "build.skipped": {
+      "fields": {
+        "reason": "string"
+      }
+    },
+    "stalled": {
+      "fields": {
+        "repeatedSignature": "string"
+      }
+    },
+    "iteration.cap_hit": {
+      "fields": {
+        "cap": "int"
+      }
+    },
+    "turn.finished": {
+      "fields": {
+        "reason": "string"
+      }
+    },
+    "turn.error": {
+      "fields": {
+        "description": "string"
+      }
+    },
+    "question.asked": {
+      "note": "id is the AgentQuestion id the reviewer received; answer it with question.answer using the same id.",
+      "fields": {
+        "id": "string",
+        "question": "string",
+        "options": "[string]"
+      }
+    },
+    "approval.requested": {
+      "note": "id is ShellApprovalRequest.id. Answer with approval.decision using the same id.",
+      "fields": {
+        "id": "string",
+        "toolName": "string",
+        "reason": "string",
+        "command?": "string",
+        "detail": "string",
+        "projectRoot?": "string",
+        "worktreeRoot?": "string",
+        "permissionRequestAlreadyEvaluated": "bool"
+      }
+    },
+    "approval.settled": {
+      "fields": {
+        "id": "string",
+        "decision": "ApprovalDecision"
+      }
+    },
+    "context.compacted": {
+      "fields": {
+        "summaryPreview": "string",
+        "droppedMessages": "int"
+      }
+    },
+    "usage": {
+      "fields": {
+        "promptTokens": "int",
+        "completionTokens": "int"
+      }
+    },
+    "hunk.recorded": {
+      "fields": {
+        "hunkId": "string",
+        "path": "string"
+      }
+    },
+    "info": {
+      "fields": {
+        "message": "string"
+      }
+    },
+    "background.job.completed": {
+      "fields": {
+        "taskId": "string",
+        "kind": "string",
+        "status": "string",
+        "summary": "string",
+        "conversationId?": "string"
+      }
+    },
+    "tool.allowlist_stripped": {
+      "fields": {
+        "context": "string",
+        "summary": "string",
+        "strippedUnknown": "[string]",
+        "strippedBanned": "[string]"
+      }
+    }
+  }
+}

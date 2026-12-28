@@ -18,6 +18,7 @@
     "src/main/**/*",
     "src/preload/**/*",
     "src/modules/design-system/**/*",
+    "src/modules/protocol/**/*",
     "tests/**/*"
   ]
 }

@@ -17,7 +17,10 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "lint": "eslint src tests",
     "test": "vitest run",
-    "check": "npm run typecheck && npm run lint && npm run test",
+    "check": "npm run protocol:check && npm run typecheck && npm run lint && npm run test",
+    "protocol:gen": "node scripts/codegen-protocol.mjs",
+    "protocol:check": "node scripts/codegen-protocol.mjs --check",
+    "sidecar:build": "swift build --package-path sidecar",
     "smoke": "electron-vite build && VIBECODE2_SMOKE=1 electron ."
   },
   "devDependencies": {

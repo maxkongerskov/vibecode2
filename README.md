@@ -10,8 +10,12 @@ telemetry.
 
 ## Status
 
-**Phase 0 — skeleton.** The window opens empty with the design tokens loaded. Nothing
-user-facing ships yet.
+**Phase 1 — the contract.** `protocol/v0` is defined once in `protocol/v0/protocol.json`
+and generated into TypeScript (`src/modules/protocol/generated.ts`) and Swift
+(`sidecar/Sources/VibeCode2Protocol/Generated.swift`). The `vibecode2-headless` sidecar
+drives the pinned `AgentCore` loop over NDJSON, and the round-trip gate (TS client ↔ sidecar
+↔ mock OpenAI-compatible backend) passes with deterministic fixtures under
+`fixtures/transcripts/`. The window is still the empty Phase-0 shell.
 
 ## Documents
 
@@ -23,10 +27,19 @@ user-facing ships yet.
 
 ```bash
 npm install
-npm run dev      # opens the Phase-0 window with tokens loaded
-npm run check    # typecheck + lint + tests
-npm run smoke    # build, open window, capture evidence, quit
+npm run dev            # opens the window with tokens loaded
+npm run sidecar:build  # compiles sidecar/.build/debug/vibecode2-headless
+npm run check          # protocol drift check + typecheck + lint + tests
+npm run smoke          # build, open window, capture evidence, quit
 ```
 
-Requires Node 22+ on macOS. The engine sidecar (Phase 1+) additionally needs Xcode and a
-Swift toolchain.
+Requires Node 22+ on macOS. The sidecar additionally needs Xcode and a Swift toolchain.
+`sidecar/Package.swift` pins AgentCore by Git revision; to build against a local VibeCoder
+checkout instead, set `VIBECODE2_AGENTCORE_PATH=/path/to/VibeCoder` for `sidecar:build`.
+Round-trip tests spawn the built binary; rebuild after changing sidecar sources.
+
+Re-record transcript fixtures after an intended protocol change:
+
+```bash
+VIBECODE2_UPDATE_FIXTURES=1 npx vitest run tests/sidecar-roundtrip.test.ts
+```

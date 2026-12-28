@@ -1,0 +1,16 @@
+{"turnId":"<uuid:1>","type":"turn.started"}
+{"content":"What is in this folder?","id":"<uuid:2>","timestamp":"<timestamp>","type":"message.user"}
+{"iteration":1,"type":"iteration.started"}
+{"iteration":1,"type":"step.started"}
+{"completionTokens":8,"promptTokens":60,"type":"usage"}
+{"content":"","id":"<uuid:3>","timestamp":"<timestamp>","toolCalls":[{"arguments":"{\"path\":\".\"}","id":"call_list","name":"list_directory"}],"type":"message.assistant"}
+{"id":"call_list","label":"List directory…","name":"list_directory","type":"tool.started"}
+{"id":"call_list","isError":false,"label":"List directory…","name":"list_directory","type":"tool.finished"}
+{"invocation":{"arguments":"{\"path\":\".\"}","id":"call_list","name":"list_directory"},"result":{"content":"VC_LIST\t<sub:1>\nfile\t31\thello.txt\t1767225600","isError":false,"mutatedPaths":[]},"type":"tool.result"}
+{"iteration":1,"type":"step.finished"}
+{"iteration":2,"type":"iteration.started"}
+{"iteration":2,"type":"step.started"}
+{"text":"The folder contains hello.txt.","type":"text.delta"}
+{"completionTokens":9,"promptTokens":80,"type":"usage"}
+{"content":"The folder contains hello.txt.","id":"<uuid:4>","timestamp":"<timestamp>","toolCalls":[],"type":"message.assistant"}
+{"reason":"stop","type":"turn.finished"}

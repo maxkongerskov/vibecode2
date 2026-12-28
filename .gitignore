@@ -11,7 +11,7 @@ build/
 .env
 .env.*
 
-# Swift sidecar build products (Phase 1+)
-swift/.build/
-swift/*/.build/
+# Swift sidecar build products
+sidecar/.build/
+sidecar/.swiftpm/
 .DS_Store

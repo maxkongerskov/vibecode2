@@ -18,3 +18,4 @@ Rules, enforced from day one by `eslint.config.mjs` (`no-restricted-imports`):
 | Module | Side | Landed | What it owns |
 |---|---|---|---|
 | `design-system` | shared | Phase 0 | `tokens.css`, `base.css`, bundled faces; primitives arrive in Phase 2 |
+| `protocol` | shared | Phase 1 | `protocol/v0` generated TS types (from `protocol/v0/protocol.json`), `validateMessage`, NDJSON encode/decode; the single contract between renderer, main, and the Swift sidecar |
