@@ -1,0 +1,189 @@
+// Model discovery for the local backends (Ollama, Unsloth Studio, LM Studio, EXO, oMLX,
+// custom /v1). Lists the active backend's /v1/models and resolves context length from
+// advertised metadata with AgentCore's ModelContextLengthResolver rules — never invents
+// a window when the server and the catalog both say nothing.
+
+export interface BackendDefaults {
+  kind: 'ollama' | 'unslothStudio' | 'lmStudio' | 'exo' | 'omlx' | 'custom'
+  label: string
+  /** Default OpenAI-compatible base URL (includes /v1); custom has none. */
+  baseURL?: string
+}
+
+/** Default ports mirror AgentCore's backends (Ollama 11434, Studio 8888, LM Studio 1234, EXO 52415, oMLX 8080). */
+export const BACKENDS: BackendDefaults[] = [
+  { kind: 'ollama', label: 'Ollama', baseURL: 'http://127.0.0.1:11434/v1' },
+  { kind: 'unslothStudio', label: 'Unsloth Studio', baseURL: 'http://127.0.0.1:8888/v1' },
+  { kind: 'lmStudio', label: 'LM Studio', baseURL: 'http://127.0.0.1:1234/v1' },
+  { kind: 'exo', label: 'EXO', baseURL: 'http://127.0.0.1:52415/v1' },
+  { kind: 'omlx', label: 'oMLX', baseURL: 'http://127.0.0.1:8080/v1' },
+  { kind: 'custom', label: 'Custom' }
+]
+
+export interface ProbedModel {
+  id: string
+  displayName?: string
+  /** Resolved context window: API-advertised metadata first, then the catalog table, else absent. */
+  contextLength?: number
+  parameterCountB?: number
+  supportsTools?: boolean
+}
+
+export interface ModelsProbe {
+  ok: boolean
+  /** Normalized base URL actually probed (or the raw input when it was invalid). */
+  baseURL: string
+  models: ProbedModel[]
+  latencyMs: number
+  probedAt: number
+  error?: string
+}
+
+export interface ProbeOptions {
+  timeoutMs?: number
+  fetchImpl?: typeof fetch
+}
+
+/**
+ * Normalize a user-entered base URL: allow http/https only, strip query/hash/trailing
+ * slashes, append /v1 when missing (the protocol's BackendConfig.baseURL includes /v1).
+ */
+export function normalizeBaseURL(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  let parsed: URL
+  try {
+    parsed = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`)
+  } catch {
+    return null
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+  if (!parsed.hostname) return null
+  let path = parsed.pathname.replace(/\/+$/, '')
+  if (!/\/v1$/i.test(path)) path = `${path}/v1`
+  return `${parsed.protocol}//${parsed.host}${path}`
+}
+
+export function modelsEndpoint(baseURL: string): string {
+  return `${baseURL.replace(/\/+$/, '')}/models`
+}
+
+function advertisedMax(...candidates: Array<number | undefined>): number | undefined {
+  let best: number | undefined
+  for (const candidate of candidates) {
+    if (candidate === undefined || !Number.isFinite(candidate) || candidate <= 0) continue
+    const n = Math.trunc(candidate)
+    if (n <= 0) continue
+    best = best === undefined ? n : Math.max(best, n)
+  }
+  return best
+}
+
+function intField(record: Record<string, unknown>, keys: string[]): number | undefined {
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return Math.trunc(value)
+    if (typeof value === 'string' && /^\d+$/.test(value) && Number(value) > 0) return Number(value)
+  }
+  return undefined
+}
+
+/** Extract the advertised window from a /v1/models item (mirrors ModelContextLengthResolver.fromAPIItem). */
+export function advertisedContextLength(item: Record<string, unknown>): number | undefined {
+  const direct = advertisedMax(
+    intField(item, ['native_context_length', 'nativeContextLength']),
+    intField(item, ['max_context_length', 'maxContextLength']),
+    intField(item, ['context_length', 'contextLength']),
+    intField(item, ['max_model_len', 'maxModelLen'])
+  )
+  if (direct !== undefined) return direct
+  const meta = item['metadata']
+  if (meta && typeof meta === 'object' && !Array.isArray(meta)) {
+    return advertisedContextLength(meta as Record<string, unknown>)
+  }
+  return undefined
+}
+
+/** Known catalog windows for a few ids that omit /v1/models metadata (never invents others). */
+export function knownContextLength(modelId: string): number | undefined {
+  const id = modelId.toLowerCase()
+  if (id.includes('glm-5.2') || id.includes('glm-5.1') || id.includes('glm-5')) return 256_000
+  if (id.includes('qwen3-coder-next') || id.includes('qwen3.6')) return 262_144
+  if (id.includes('gpt-oss-120b') || id.includes('gpt-oss')) return 131_072
+  if (id.includes('minimax-m2') || id.includes('minimax-m3')) return 196_608
+  return undefined
+}
+
+/** API-advertised value first; catalog known only when the server sent nothing. */
+export function resolveContextLength(modelId: string, apiValue: number | undefined): number | undefined {
+  if (apiValue !== undefined && apiValue > 0) return apiValue
+  return knownContextLength(modelId)
+}
+
+/** Parse a /v1/models JSON body into model records. Accepts `{ data: [...] }` or an array. */
+export function parseModelsResponse(json: unknown): ProbedModel[] {
+  const list = Array.isArray(json)
+    ? json
+    : json && typeof json === 'object' && Array.isArray((json as { data?: unknown }).data)
+      ? ((json as { data: unknown[] }).data ?? [])
+      : []
+  const seen = new Set<string>()
+  const models: ProbedModel[] = []
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue
+    const item = entry as Record<string, unknown>
+    const rawId = item['id']
+    if (typeof rawId !== 'string') continue
+    const id = rawId.trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    const name = item['name'] ?? item['display_name'] ?? item['displayName']
+    const contextLength = resolveContextLength(id, advertisedContextLength(item))
+    const params = intField(item, ['parameter_count_b', 'parameterCountB', 'params_b'])
+    const tools = item['supports_tools'] ?? item['supportsTools']
+    const model: ProbedModel = { id }
+    if (typeof name === 'string' && name.trim() && name.trim() !== id) model.displayName = name.trim()
+    if (contextLength !== undefined) model.contextLength = contextLength
+    if (params !== undefined) model.parameterCountB = params
+    if (typeof tools === 'boolean') model.supportsTools = tools
+    models.push(model)
+  }
+  return models.sort((a, b) => a.id.localeCompare(b.id))
+}
+
+function describeError(error: unknown): string {
+  if (error instanceof Error) {
+    if (error.name === 'TimeoutError' || error.name === 'AbortError') return 'timed out'
+    const cause = (error as Error & { cause?: { code?: string } }).cause
+    if (cause?.code) return cause.code
+    return error.message
+  }
+  return String(error)
+}
+
+/** Connection test: GET {baseURL}/models with a short timeout; never throws. */
+export async function probeModels(rawBaseURL: string, options: ProbeOptions = {}): Promise<ModelsProbe> {
+  const probedAt = Date.now()
+  const baseURL = normalizeBaseURL(rawBaseURL)
+  if (!baseURL) {
+    return { ok: false, baseURL: rawBaseURL, models: [], latencyMs: 0, probedAt, error: 'Base URL must be an http(s) URL' }
+  }
+  const fetchImpl = options.fetchImpl ?? fetch
+  const timeoutMs = options.timeoutMs ?? 2500
+  const started = Date.now()
+  try {
+    const response = await fetchImpl(modelsEndpoint(baseURL), {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(timeoutMs)
+    })
+    const latencyMs = Date.now() - started
+    if (!response.ok) {
+      return { ok: false, baseURL, models: [], latencyMs, probedAt, error: `HTTP ${response.status}` }
+    }
+    const json = (await response.json()) as unknown
+    return { ok: true, baseURL, models: parseModelsResponse(json), latencyMs, probedAt }
+  } catch (error) {
+    return { ok: false, baseURL, models: [], latencyMs: Date.now() - started, probedAt, error: describeError(error) }
+  }
+}

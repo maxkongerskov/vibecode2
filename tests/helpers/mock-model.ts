@@ -40,7 +40,10 @@ export interface MockRequest {
 export interface MockModel {
   /** Base URL including /v1 — pass verbatim as backend.baseURL. */
   url: string
+  /** POST /v1/chat/completions requests, in order. */
   requests: MockRequest[]
+  /** How many GET /v1/models probes the server has answered. */
+  readonly modelProbes: number
   close(): Promise<void>
 }
 
@@ -95,6 +98,7 @@ export async function startMockModel(modelId: string, script: MockReply[]): Prom
   const requests: MockRequest[] = []
   const sockets = new Set<Socket>()
   let nextReply = 0
+  let modelProbes = 0
 
   const writeSse = (res: ServerResponse, payload: unknown): void => {
     res.write(`data: ${JSON.stringify(payload)}\n\n`)
@@ -104,6 +108,7 @@ export async function startMockModel(modelId: string, script: MockReply[]): Prom
     void (async () => {
       const path = req.url ?? ''
       if (req.method === 'GET' && path === '/v1/models') {
+        modelProbes += 1
         res.writeHead(200, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ object: 'list', data: [{ id: modelId, object: 'model', created: 0, owned_by: 'mock' }] }))
         return
@@ -162,6 +167,9 @@ export async function startMockModel(modelId: string, script: MockReply[]): Prom
   return {
     url: `http://127.0.0.1:${port}/v1`,
     requests,
+    get modelProbes() {
+      return modelProbes
+    },
     close: () =>
       new Promise<void>((resolve) => {
         for (const socket of sockets) socket.destroy()

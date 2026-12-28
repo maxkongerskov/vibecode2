@@ -24,7 +24,8 @@
     "smoke": "electron-vite build && VIBECODE2_SMOKE=1 electron .",
     "smoke:kitchen": "electron-vite build && VIBECODE2_SMOKE=kitchen electron .",
     "smoke:gallery": "electron-vite build && VIBECODE2_SMOKE=gallery electron .",
-    "smoke:instrument": "electron-vite build && VIBECODE2_SMOKE=instrument electron ."
+    "smoke:instrument": "electron-vite build && VIBECODE2_SMOKE=instrument electron .",
+    "smoke:modes": "electron-vite build && VIBECODE2_SMOKE=modes electron ."
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

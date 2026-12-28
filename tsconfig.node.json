@@ -33,6 +33,10 @@
     "src/modules/protocol/**/*",
     "tests/**/*",
     "src/modules/transcript/**/*",
-    "src/modules/instrument/**/*"
+    "src/modules/instrument/**/*",
+    "src/modules/modes/**/*",
+    "src/modules/composer/**/*",
+    "src/modules/session/**/*",
+    "src/modules/engine-bridge/**/*"
   ]
 }

@@ -1,0 +1,519 @@
+// DeskController — the live session store. One controller per open desk: it probes the
+// local backend, starts the sidecar session with the composer's modes, folds protocol
+// events into the transcript and instrument, and turns composer actions into engine
+// commands. Pure reducers (transcript, instrument, modes) do the state math; this class
+// only orchestrates and keeps the latest snapshot for useSyncExternalStore.
+import type {
+  ApprovalDecision,
+  BackendConfig,
+  EventMessage,
+  ModelSpec,
+  ServerMessage,
+  ThinkingEffort
+} from '@modules/protocol'
+import { kindOf } from '@modules/protocol'
+import {
+  applyInstrumentEvent,
+  beginSend,
+  configureInstrument,
+  createInstrument,
+  isInstrumentActive,
+  requestCancel,
+  type InstrumentState
+} from '@modules/instrument'
+import { answerQuestion, applyEvent, decideApproval, emptyTranscript, type TranscriptState } from '@modules/transcript'
+import {
+  DEFAULT_MODES,
+  applyModePatch,
+  detectThinking,
+  effortForModel,
+  loadModes,
+  modePatch,
+  saveModes,
+  sessionModeFields,
+  type AppliedModes,
+  type ModesState,
+  type ModeStorage,
+  type ThinkingCapability
+} from '@modules/modes'
+import type {
+  DeskBridge,
+  DeskCommand,
+  DeskCommandResult,
+  DeskExitInfo,
+  DeskProbedModel,
+  DeskStartInput,
+  DeskStartResult
+} from './bridge'
+import { windowBridge } from './bridge'
+import { backendBaseURL, defaultBaseURL } from './defaults'
+
+export interface DeskModel extends DeskProbedModel {
+  thinking: ThinkingCapability | null
+}
+
+export interface DeskConnection {
+  state: 'probing' | 'ok' | 'error'
+  latencyMs?: number
+  error?: string
+}
+
+export type DeskStatus = 'idle' | 'connecting' | 'ready' | 'error'
+
+export interface DeskState {
+  status: DeskStatus
+  /** Why the session could not open, or why the engine stopped. */
+  error: string | null
+  sessionId: string | null
+  projectRoot: string
+  backend: BackendConfig | null
+  connection: DeskConnection
+  models: DeskModel[]
+  activeModelId: string | null
+  /** What the sidecar reported for this model at session.start. */
+  thinkingSupported: boolean
+  /** The composer's choices (Think, Verbose, Focus, Permission) — remembered per project. */
+  modes: ModesState
+  /** What the engine last acknowledged (mode.set / session.start). */
+  appliedModes: AppliedModes
+  transcript: TranscriptState
+  instrument: InstrumentState
+  /** A follow-up typed while a turn is running. */
+  queued: string | null
+  /** Last rejected command (send/cancel/approval); cleared by the next send. */
+  lastError: string | null
+}
+
+export interface DeskConnectInput {
+  projectRoot: string
+  backend: BackendConfig
+  modelId?: string
+  /** Start from fresh defaults instead of the stored per-project modes (smoke/tests). */
+  resetModes?: boolean
+  /** Explicit modes override (tests). */
+  modes?: ModesState
+}
+
+export interface DeskControllerOptions {
+  /** undefined → window bridge (null outside Electron); null → no engine. */
+  bridge?: DeskBridge | null
+  storage?: ModeStorage | null
+  now?: () => number
+  sessionId?: () => string
+}
+
+export interface DeskSendResult {
+  ok: boolean
+  queued?: boolean
+  error?: string
+}
+
+export function initialDeskState(): DeskState {
+  return {
+    status: 'idle',
+    error: null,
+    sessionId: null,
+    projectRoot: '',
+    backend: null,
+    connection: { state: 'probing' },
+    models: [],
+    activeModelId: null,
+    thinkingSupported: false,
+    modes: { ...DEFAULT_MODES },
+    appliedModes: { permission: DEFAULT_MODES.permission, effort: null },
+    transcript: emptyTranscript(),
+    instrument: createInstrument(),
+    queued: null,
+    lastError: null
+  }
+}
+
+export function enrichModels(models: DeskProbedModel[]): DeskModel[] {
+  return models.map((model) => ({ ...model, thinking: detectThinking(model.id) }))
+}
+
+export function activeModel(state: DeskState): DeskModel | null {
+  if (state.activeModelId === null) return null
+  return state.models.find((model) => model.id === state.activeModelId) ?? null
+}
+
+export function capabilityOf(state: DeskState): ThinkingCapability | null {
+  return activeModel(state)?.thinking ?? null
+}
+
+/** Display name for the title bar and turn footers. */
+export function modelLabel(model: { id: string; displayName?: string }): string {
+  return model.displayName ?? model.id
+}
+
+export function modelSpec(model: DeskModel): ModelSpec {
+  const spec: ModelSpec = { id: model.id }
+  if (model.displayName) spec.displayName = model.displayName
+  if (model.contextLength !== undefined) spec.contextLength = model.contextLength
+  if (model.parameterCountB !== undefined) spec.parameterCountB = model.parameterCountB
+  if (model.supportsTools !== undefined) spec.supportsTools = model.supportsTools
+  return spec
+}
+
+function sameModes(a: ModesState, b: ModesState): boolean {
+  return a.think === b.think && a.verbose === b.verbose && a.focus === b.focus && a.permission === b.permission
+}
+
+function newSessionId(): string {
+  const random = globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+  return `desk-${random}`
+}
+
+function connectionFrom(probe: { ok: boolean; latencyMs?: number; error?: string }): DeskConnection {
+  if (!probe.ok) return { state: 'error', error: probe.error ?? 'Unreachable' }
+  return probe.latencyMs !== undefined ? { state: 'ok', latencyMs: probe.latencyMs } : { state: 'ok' }
+}
+
+export class DeskController {
+  private state: DeskState = initialDeskState()
+  private readonly listeners = new Set<() => void>()
+  private readonly bridge: DeskBridge | null
+  private readonly storage: ModeStorage | null
+  private readonly now: () => number
+  private readonly makeSessionId: () => string
+  private attached = false
+  private unsubscribers: Array<() => void> = []
+  private commandChain: Promise<void> = Promise.resolve()
+  private connectKey: string | null = null
+  private connectPromise: Promise<boolean> | null = null
+
+  constructor(options: DeskControllerOptions = {}) {
+    this.bridge = options.bridge === undefined ? windowBridge() : options.bridge
+    this.storage = options.storage ?? null
+    this.now = options.now ?? (() => Date.now())
+    this.makeSessionId = options.sessionId ?? newSessionId
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  getSnapshot = (): DeskState => this.state
+
+  private set(patch: Partial<DeskState>): void {
+    this.state = { ...this.state, ...patch }
+    for (const listener of [...this.listeners]) listener()
+  }
+
+  /**
+   * Serialize engine commands that change modes/models so rapid chip clicks reach the
+   * sidecar in order. Each task runs once and resolves even if a command fails.
+   */
+  private enqueue(task: () => Promise<void>): Promise<void> {
+    const run = this.commandChain.then(task, task)
+    this.commandChain = run.catch(() => undefined)
+    return run
+  }
+
+  private attach(): void {
+    if (this.attached || !this.bridge) return
+    this.attached = true
+    this.unsubscribers.push(this.bridge.onEvent((message) => this.handleEvent(message)))
+    this.unsubscribers.push(this.bridge.onExit((info) => this.handleExit(info)))
+  }
+
+  /** Unsubscribe from engine events (the session itself is closed separately). */
+  dispose(): void {
+    for (const unsubscribe of this.unsubscribers) unsubscribe()
+    this.unsubscribers = []
+    this.attached = false
+  }
+
+  /** Close the engine session and stop listening. */
+  async close(): Promise<void> {
+    await this.enqueue(async () => {
+      if (this.bridge && this.state.status === 'ready') {
+        await this.bridge.command({ type: 'close' })
+      }
+    })
+    this.dispose()
+    this.connectKey = null
+    this.connectPromise = null
+    this.set({ status: 'idle', sessionId: null, queued: null })
+  }
+
+  private async command(command: DeskCommand): Promise<DeskCommandResult> {
+    if (!this.bridge) return { ok: false, code: 'transport', message: 'No engine bridge' }
+    return this.bridge.command(command)
+  }
+
+  /* ── Connect / disconnect ─────────────────────────────────────────────────── */
+
+  async connect(input: DeskConnectInput): Promise<boolean> {
+    if (!this.bridge) {
+      this.set({ status: 'error', error: 'The engine bridge is unavailable — reopen VibeCode2 from the app window.' })
+      return false
+    }
+    const key = JSON.stringify([
+      input.projectRoot,
+      input.backend.kind,
+      input.backend.baseURL ?? null,
+      input.modelId ?? null,
+      input.resetModes === true,
+      input.modes ?? null
+    ])
+    if (this.connectKey === key && this.connectPromise && (this.state.status === 'ready' || this.state.status === 'connecting')) {
+      return this.connectPromise
+    }
+    // Reconnect: close the session we already opened before starting another.
+    if (this.state.status === 'ready' && this.state.sessionId !== null) {
+      await this.enqueue(async () => {
+        await this.command({ type: 'close' })
+      })
+    }
+    this.attach()
+    this.connectKey = key
+    const promise = this.runConnect(input)
+    this.connectPromise = promise
+    return promise
+  }
+
+  private async runConnect(input: DeskConnectInput): Promise<boolean> {
+    const bridge = this.bridge
+    if (!bridge) return false
+    const stored = input.modes ?? (input.resetModes ? { ...DEFAULT_MODES } : loadModes(this.storage, input.projectRoot))
+    const sessionId = this.makeSessionId()
+    const rawURL = input.backend.baseURL ?? defaultBaseURL(input.backend.kind) ?? backendBaseURL(input.backend)
+    this.set({
+      status: 'connecting',
+      error: null,
+      sessionId: null,
+      projectRoot: input.projectRoot,
+      backend: input.backend,
+      connection: { state: 'probing' },
+      models: [],
+      activeModelId: null,
+      thinkingSupported: false,
+      modes: stored,
+      appliedModes: { permission: stored.permission, effort: null },
+      transcript: emptyTranscript(),
+      instrument: createInstrument(),
+      queued: null,
+      lastError: null
+    })
+    if (input.resetModes) saveModes(this.storage, input.projectRoot, stored)
+
+    const probe = await bridge.probe(rawURL)
+    const models = enrichModels(probe.models)
+    const resolvedBackend: BackendConfig = probe.ok && probe.baseURL ? { ...input.backend, baseURL: probe.baseURL } : input.backend
+    this.set({ models, connection: connectionFrom(probe), backend: resolvedBackend })
+
+    const wanted = input.modelId?.trim() || null
+    const chosenId =
+      wanted && models.some((model) => model.id === wanted)
+        ? wanted
+        : wanted && models.length === 0
+          ? wanted
+          : models[0]?.id ?? wanted ?? null
+    if (!chosenId) {
+      this.set({
+        status: 'error',
+        error: probe.ok ? 'The backend reported no models' : `Cannot reach ${rawURL}${probe.error ? ` — ${probe.error}` : ''}`
+      })
+      return false
+    }
+    const model: DeskModel = models.find((entry) => entry.id === chosenId) ?? { id: chosenId, thinking: detectThinking(chosenId) }
+    const capability = model.thinking
+    const modeFields = sessionModeFields(stored, capability)
+    const instrument = configureInstrument(createInstrument(), {
+      contextLength: model.contextLength ?? null,
+      model: modelLabel(model)
+    })
+    const startInput: DeskStartInput = {
+      sessionId,
+      projectRoot: input.projectRoot,
+      backend: { ...resolvedBackend, baseURL: resolvedBackend.baseURL ?? rawURL },
+      model: modelSpec(model),
+      permission: modeFields.permission,
+      ...(modeFields.effort !== undefined ? { effort: modeFields.effort } : {})
+    }
+    const started: DeskStartResult = await bridge.start(startInput)
+    if (!started.ok) {
+      this.set({
+        status: 'error',
+        error: started.message ?? started.code ?? 'Could not start the session',
+        instrument
+      })
+      return false
+    }
+    this.set({
+      status: 'ready',
+      error: null,
+      sessionId: started.sessionId ?? sessionId,
+      activeModelId: model.id,
+      thinkingSupported: started.thinkingSupported ?? capability !== null,
+      instrument,
+      appliedModes: { permission: modeFields.permission, effort: modeFields.effort ?? null }
+    })
+    return true
+  }
+
+  /* ── Model picker / connection test ───────────────────────────────────────── */
+
+  /** Re-probe the active backend's /v1/models (the connection test). */
+  async refreshModels(): Promise<void> {
+    const bridge = this.bridge
+    const backend = this.state.backend
+    if (!bridge || !backend) return
+    const rawURL = backend.baseURL ?? defaultBaseURL(backend.kind) ?? backendBaseURL(backend)
+    this.set({ connection: { state: 'probing' } })
+    const probe = await bridge.probe(rawURL)
+    const models = enrichModels(probe.models)
+    const previousActive = this.state.activeModelId
+    this.set({
+      models,
+      connection: connectionFrom(probe),
+      ...(probe.ok && probe.baseURL ? { backend: { ...backend, baseURL: probe.baseURL } } : {})
+    })
+    if (this.state.status === 'ready' && models.length > 0 && !models.some((model) => model.id === previousActive)) {
+      await this.chooseModel(models[0]?.id ?? '')
+    }
+  }
+
+  /** Pick another model from the active backend: model.set, then re-clamp Think. */
+  async chooseModel(id: string): Promise<void> {
+    const bridge = this.bridge
+    if (!bridge || this.state.status !== 'ready' || !id || id === this.state.activeModelId) return
+    const model = this.state.models.find((entry) => entry.id === id)
+    if (!model) return
+    const previous = this.state.activeModelId
+    this.set({
+      activeModelId: id,
+      instrument: configureInstrument(this.state.instrument, {
+        contextLength: model.contextLength ?? null,
+        model: modelLabel(model)
+      })
+    })
+    await this.enqueue(async () => {
+      const result = await this.command({ type: 'model.set', model: modelSpec(model) })
+      if (!result.ok) {
+        this.set({ activeModelId: previous, lastError: result.message ?? result.code ?? 'Could not switch model' })
+        return
+      }
+      // Think effort follows the new model's family: clamp to what it can encode.
+      const effort = effortForModel(this.state.modes.think, model.thinking)
+      if (effort !== null && effort !== this.state.appliedModes.effort) {
+        await this.pushEffort(effort)
+      }
+    })
+  }
+
+  private async pushEffort(effort: ThinkingEffort): Promise<void> {
+    const result = await this.command({ type: 'mode.set', effort })
+    if (result.ok) {
+      this.set({ appliedModes: applyModePatch(this.state.appliedModes, { effort }) })
+    } else {
+      this.set({ lastError: result.message ?? result.code ?? 'Could not set thinking effort' })
+    }
+  }
+
+  /* ── Modes ─────────────────────────────────────────────────────────────────── */
+
+  /**
+   * A chip changed. Verbose/Focus are presentation-only (state + storage, no engine
+   * command). Think/Permission diff against what the engine last acknowledged and send
+   * one mode.set — which the sidecar applies to the next turn.
+   */
+  updateModes(next: ModesState): void {
+    if (sameModes(this.state.modes, next)) return
+    this.set({ modes: next })
+    saveModes(this.storage, this.state.projectRoot, next)
+    if (this.state.status !== 'ready' || !this.bridge) return
+    const capability = capabilityOf(this.state)
+    const patch = modePatch(this.state.appliedModes, next, capability)
+    if (!patch) return
+    void this.enqueue(async () => {
+      if (this.state.status !== 'ready') return
+      const result = await this.command({ type: 'mode.set', ...patch })
+      if (result.ok) {
+        this.set({ appliedModes: applyModePatch(this.state.appliedModes, patch) })
+      } else {
+        this.set({ lastError: result.message ?? result.code ?? 'Could not change mode' })
+      }
+    })
+  }
+
+  /* ── Turns ─────────────────────────────────────────────────────────────────── */
+
+  async send(text: string): Promise<DeskSendResult> {
+    const trimmed = text.trim()
+    if (!trimmed) return { ok: false, error: 'Nothing to send' }
+    if (!this.bridge || this.state.status !== 'ready') return { ok: false, error: 'No session is open' }
+    if (isInstrumentActive(this.state.instrument)) {
+      if (this.state.queued !== null) return { ok: false, error: 'A follow-up is already queued' }
+      this.set({ queued: trimmed })
+      return { ok: true, queued: true }
+    }
+    const stamp = this.now()
+    this.set({ instrument: beginSend(this.state.instrument, stamp), lastError: null })
+    const result = await this.command({ type: 'user.message', text: trimmed })
+    if (!result.ok) {
+      const message = result.message ?? result.code ?? 'Could not send the message'
+      const instrument = applyInstrumentEvent(this.state.instrument, { type: 'turn.error', description: message }, this.now())
+      this.set({ instrument, lastError: message })
+      return { ok: false, error: message }
+    }
+    return { ok: true }
+  }
+
+  clearQueue(): void {
+    if (this.state.queued !== null) this.set({ queued: null })
+  }
+
+  async stop(): Promise<void> {
+    if (!this.bridge || this.state.status !== 'ready' || !isInstrumentActive(this.state.instrument)) return
+    const stamp = this.now()
+    // Freeze the timer at the click; the engine's turn.finished ("cancelled") confirms.
+    this.set({ instrument: requestCancel(this.state.instrument, stamp) })
+    const result = await this.command({ type: 'cancel' })
+    if (!result.ok) this.set({ lastError: result.message ?? result.code ?? 'Could not stop the turn' })
+  }
+
+  async approve(requestId: string, decision: ApprovalDecision): Promise<void> {
+    if (!this.bridge || this.state.status !== 'ready') return
+    this.set({ transcript: decideApproval(this.state.transcript, requestId, decision) })
+    const result = await this.command({ type: 'approval.decision', requestId, decision })
+    if (!result.ok) this.set({ lastError: result.message ?? result.code ?? 'Could not send the approval' })
+  }
+
+  async answer(questionId: string, answer: string): Promise<void> {
+    if (!this.bridge || this.state.status !== 'ready') return
+    this.set({ transcript: answerQuestion(this.state.transcript, questionId, answer) })
+    const result = await this.command({ type: 'question.answer', requestId: questionId, answer })
+    if (!result.ok) this.set({ lastError: result.message ?? result.code ?? 'Could not send the answer' })
+  }
+
+  private drainQueue(): void {
+    const next = this.state.queued
+    if (next === null || this.state.status !== 'ready' || isInstrumentActive(this.state.instrument)) return
+    this.set({ queued: null })
+    void this.send(next)
+  }
+
+  /* ── Engine callbacks ──────────────────────────────────────────────────────── */
+
+  private handleEvent(message: ServerMessage): void {
+    if (kindOf(message) !== 'event') return
+    const event = message as EventMessage
+    const stamp = this.now()
+    const transcript = applyEvent(this.state.transcript, event, stamp)
+    const instrument = applyInstrumentEvent(this.state.instrument, event, stamp)
+    if (transcript === this.state.transcript && instrument === this.state.instrument) return
+    this.set({ transcript, instrument })
+    if (event.type === 'turn.finished') this.drainQueue()
+  }
+
+  private handleExit(info: DeskExitInfo): void {
+    if (this.state.status !== 'ready') return
+    const detail = info.reason ?? `code ${info.code ?? 'null'}${info.signal ? `, signal ${info.signal}` : ''}`
+    this.set({ status: 'error', error: `The engine stopped unexpectedly (${detail})` })
+  }
+}

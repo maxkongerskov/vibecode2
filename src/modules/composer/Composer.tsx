@@ -1,0 +1,299 @@
+// Composer (DIRECTION §6–7): multiline input, Return send / Shift-Return newline,
+// ⌘. stop, queue bar for a follow-up typed mid-turn, attachment + mention affordances,
+// and the mode chips left of Send: Model, Think, Verbose, Focus, Permission.
+// Verbose and Focus are presentation-only; Think and Permission reach the engine.
+import { useEffect, useRef, type KeyboardEvent } from 'react'
+import { Button, Chip, IconButton, type ChipItem, type IconName } from '@modules/design-system'
+import {
+  PERMISSION_OPTIONS,
+  THINK_CHIP_VALUES,
+  THINK_LABELS,
+  VERBOSE_OPTIONS,
+  effortForModel,
+  permissionLabel,
+  setPermission,
+  setThink,
+  setVerbose,
+  thinkOptionValues,
+  toggleFocus,
+  verboseLabel,
+  type ModesState,
+  type ThinkingCapability
+} from '@modules/modes'
+
+export interface ComposerModel {
+  id: string
+  displayName?: string
+  contextLength?: number
+  thinking: ThinkingCapability | null
+}
+
+export interface ConnectionView {
+  state: 'probing' | 'ok' | 'error'
+  latencyMs?: number
+  error?: string
+}
+
+export interface ComposerProps {
+  value: string
+  onChange(value: string): void
+  /** Send the draft (not called while busy — that path uses onQueue). */
+  onSubmit(text: string): void
+  /** Queue a follow-up while a turn is running. */
+  onQueue?(text: string): void
+  queued?: string | null
+  onClearQueue?(): void
+  busy: boolean
+  onStop?(): void
+  modes: ModesState
+  onModesChange(next: ModesState): void
+  capability: ThinkingCapability | null
+  models: ComposerModel[]
+  activeModelId: string | null
+  onPickModel?(id: string): void
+  connection?: ConnectionView | null
+  onTestConnection?(): void
+  onAttach?(): void
+  onMention?(): void
+  placeholder?: string
+  disabled?: boolean
+  /** Show the Model chip (fixture-only stages hide it). */
+  showModel?: boolean
+  className?: string
+}
+
+/** "8K context" / "128K context" / "Context unknown" — never invents a window. */
+export function contextLabel(contextLength: number | undefined | null): string {
+  if (contextLength === undefined || contextLength === null || contextLength <= 0) return 'Context unknown'
+  if (contextLength % 1_048_576 === 0) return `${contextLength / 1_048_576}M context`
+  if (contextLength % 1024 === 0) return `${contextLength / 1024}K context`
+  return `${contextLength} context`
+}
+
+/** One-line capability summary for the model menu: context window + thinking. */
+export function modelDescription(model: ComposerModel): string {
+  const thinking = model.thinking ? model.thinking.label : 'No thinking'
+  return `${contextLabel(model.contextLength)} · ${thinking}`
+}
+
+function connectionText(connection: ConnectionView | null | undefined, modelCount: number): string {
+  if (!connection || connection.state === 'probing') return 'Connecting…'
+  if (connection.state === 'error') return `Unreachable${connection.error ? ` · ${connection.error}` : ''}`
+  const models = `${modelCount} ${modelCount === 1 ? 'model' : 'models'}`
+  return connection.latencyMs !== undefined ? `Connected · ${models} · ${connection.latencyMs} ms` : `Connected · ${models}`
+}
+
+export function Composer({
+  value,
+  onChange,
+  onSubmit,
+  onQueue,
+  queued = null,
+  onClearQueue,
+  busy,
+  onStop,
+  modes,
+  onModesChange,
+  capability,
+  models,
+  activeModelId,
+  onPickModel,
+  connection = null,
+  onTestConnection,
+  onAttach,
+  onMention,
+  placeholder = 'Ask, plan, or paste a diff…',
+  disabled = false,
+  showModel = true,
+  className
+}: ComposerProps) {
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const trimmed = value.trim()
+  const activeModel = models.find((model) => model.id === activeModelId) ?? null
+
+  // Auto-grow the textarea up to six lines (layout effect-free: runs after each edit).
+  useEffect(() => {
+    const node = inputRef.current
+    if (!node) return
+    node.style.height = 'auto'
+    node.style.height = `${Math.min(node.scrollHeight, 168)}px`
+  }, [value])
+
+  // ⌘. stops the active turn from anywhere in the window (DIRECTION §6 / Phase 5).
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.metaKey && event.key === '.' && busy && onStop) {
+        event.preventDefault()
+        onStop()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [busy, onStop])
+
+  const submitDraft = () => {
+    if (disabled || !trimmed) return
+    if (busy) {
+      onQueue?.(trimmed)
+      return
+    }
+    onSubmit(trimmed)
+  }
+
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Return sends (or queues while a turn runs); Shift-Return inserts a newline.
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault()
+      submitDraft()
+    }
+  }
+
+  const thinkLevels = thinkOptionValues(capability)
+  const effectiveThink = effortForModel(modes.think, capability) ?? modes.think
+
+  const modelItems: ChipItem[] = models.map((model) => ({
+    id: model.id,
+    label: model.displayName ?? model.id,
+    description: modelDescription(model),
+    selected: model.id === activeModelId,
+    onSelect: () => onPickModel?.(model.id)
+  }))
+  const thinkItems: ChipItem[] = thinkLevels.map((level) => ({
+    id: level,
+    label: THINK_LABELS[level],
+    selected: level === effectiveThink,
+    onSelect: () => onModesChange(setThink(modes, level))
+  }))
+  const verboseItems: ChipItem[] = VERBOSE_OPTIONS.map((option) => ({
+    id: option.value,
+    label: option.label,
+    description: option.description,
+    selected: option.value === modes.verbose,
+    onSelect: () => onModesChange(setVerbose(modes, option.value))
+  }))
+  const permissionItems: ChipItem[] = PERMISSION_OPTIONS.map((option) => ({
+    id: option.value,
+    label: option.label,
+    description: option.description,
+    selected: option.value === modes.permission,
+    onSelect: () => onModesChange(setPermission(modes, option.value))
+  }))
+
+  const attachAffordance: IconName = 'paperclip'
+
+  return (
+    <div className={className ? `vc-composer-wrap ${className}` : 'vc-composer-wrap'}>
+      {queued !== null ? (
+        <div className="vc-queue" data-testid="queue-bar">
+          <span className="vc-queue__label">Queued</span>
+          <span className="vc-queue__text" title={queued}>
+            {queued}
+          </span>
+          {onClearQueue ? <IconButton icon="close" label="Remove queued message" size="sm" onClick={onClearQueue} /> : null}
+        </div>
+      ) : null}
+      <div className="vc-composer" data-testid="composer" data-busy={busy ? 'true' : 'false'}>
+        <textarea
+          ref={inputRef}
+          className="vc-composer__input"
+          data-testid="composer-input"
+          rows={1}
+          value={value}
+          disabled={disabled}
+          placeholder={placeholder}
+          aria-label="Message"
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={onKeyDown}
+        />
+        <div className="vc-composer__bar">
+          <div className="vc-composer__chips">
+            {showModel ? (
+              <Chip
+                icon="cpu"
+                label="Model"
+                value={activeModel ? activeModel.displayName ?? activeModel.id : 'None'}
+                items={modelItems}
+                menuTitle="Models from the local backend"
+                ariaLabel="Model"
+                up
+                disabled={models.length === 0}
+              />
+            ) : null}
+            {capability && thinkLevels.length > 0 ? (
+              <Chip
+                label="Think"
+                value={THINK_CHIP_VALUES[effectiveThink]}
+                items={thinkItems}
+                menuTitle={`${capability.label} effort`}
+                ariaLabel="Think"
+                up
+                tone={effectiveThink === 'off' ? 'default' : 'accent'}
+              />
+            ) : null}
+            <Chip
+              label="Verbose"
+              value={verboseLabel(modes.verbose)}
+              items={verboseItems}
+              menuTitle="What the transcript shows"
+              ariaLabel="Verbose"
+              up
+            />
+            <Chip icon="focus" label="Focus" active={modes.focus} onClick={() => onModesChange(toggleFocus(modes))} ariaLabel="Focus" />
+            <Chip
+              label="Permission"
+              value={permissionLabel(modes.permission)}
+              items={permissionItems}
+              menuTitle="What the agent may do without asking"
+              ariaLabel="Permission"
+              up
+              tone={modes.permission === 'yolo' ? 'warn' : 'default'}
+            />
+          </div>
+          <div className="vc-composer__actions">
+            <IconButton
+              icon={attachAffordance}
+              label={onAttach ? 'Attach a file' : 'Attach a file — arrives with project files'}
+              size="sm"
+              disabled={!onAttach}
+              onClick={onAttach}
+            />
+            <IconButton
+              icon="at"
+              label={onMention ? 'Mention a file' : 'Mention a file — arrives with project files'}
+              size="sm"
+              disabled={!onMention}
+              onClick={onMention}
+            />
+            {busy ? (
+              <Button variant="danger" size="sm" icon="stop" onClick={onStop} disabled={!onStop} data-testid="composer-stop">
+                Stop
+              </Button>
+            ) : (
+              <Button variant="primary" size="sm" icon="arrow-up" onClick={submitDraft} disabled={disabled || trimmed.length === 0} data-testid="composer-send">
+                Send
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+      {showModel && connection ? (
+        <div className="vc-composer__conn" data-testid="connection-status" data-state={connection.state} role="status">
+          <span className="vc-composer__conn-dot" aria-hidden="true" />
+          <span className="vc-composer__conn-text">{connectionText(connection, models.length)}</span>
+          {onTestConnection ? (
+            <Button
+              size="sm"
+              variant="quiet"
+              icon="refresh"
+              onClick={onTestConnection}
+              disabled={connection.state === 'probing'}
+              data-testid="connection-test"
+            >
+              Test connection
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}

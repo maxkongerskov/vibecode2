@@ -1,6 +1,16 @@
-export interface VibeBridge {
-  readonly platform: string
-}
+import type { VibeBridge } from './api'
+
+export type {
+  EngineBridge,
+  EngineCommandResultView,
+  EngineCommandView,
+  EngineExitInfo,
+  EngineStartInputView,
+  EngineStartResultView,
+  ModelsProbeView,
+  ProbedModelView,
+  VibeBridge
+} from './api'
 
 declare global {
   interface Window {

@@ -1,0 +1,105 @@
+/* Desk layout (DIRECTION §7, the window before Phase 6 adds the sidebar).
+   Tokens only — no raw colours (guarded by tests/design-system.test.ts). */
+
+.vc-desk {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--vc-canvas);
+  color: var(--vc-ink);
+  font-family: var(--vc-font-ui);
+  font-size: var(--vc-text-ui);
+  line-height: var(--vc-leading-ui);
+}
+
+.vc-desk__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--vc-space-3);
+  height: var(--vc-titlebar-height);
+  padding: 0 14px 0 88px;
+  border-bottom: var(--vc-hairline-width) solid var(--vc-hairline);
+  background: var(--vc-surface);
+  -webkit-app-region: drag;
+}
+
+.vc-desk__title {
+  font-family: var(--vc-font-prose);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--vc-ink);
+  white-space: nowrap;
+}
+
+.vc-desk__model {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--vc-font-mono);
+  font-size: 11px;
+  color: var(--vc-muted);
+}
+
+.vc-desk__backend {
+  flex: none;
+  padding: 1px 6px;
+  border: var(--vc-hairline-width) solid var(--vc-hairline);
+  border-radius: var(--vc-radius-control);
+  font-family: var(--vc-font-mono);
+  font-size: 10.5px;
+  color: var(--vc-muted);
+  white-space: nowrap;
+}
+
+.vc-desk__spacer {
+  flex: 1 1 auto;
+}
+
+.vc-desk__main {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.vc-desk__error {
+  flex: none;
+  margin: var(--vc-space-4) auto 0;
+  padding: 8px 12px;
+  max-width: 760px;
+  width: calc(100% - 2 * var(--vc-space-6));
+  border: var(--vc-hairline-width) solid color-mix(in srgb, var(--vc-err) 45%, var(--vc-hairline));
+  border-radius: var(--vc-radius-control);
+  background: var(--vc-err-soft);
+  color: var(--vc-err);
+  font-family: var(--vc-font-ui);
+  font-size: 12.5px;
+}
+
+.vc-desk__dock {
+  flex: none;
+  width: 100%;
+  max-width: 808px;
+  margin: 0 auto;
+  padding: 0 var(--vc-space-6) var(--vc-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vc-desk__notice {
+  padding: 5px 10px;
+  border: var(--vc-hairline-width) solid var(--vc-hairline);
+  border-radius: var(--vc-radius-control);
+  background: var(--vc-warn-soft);
+  color: var(--vc-warn);
+  font-family: var(--vc-font-ui);
+  font-size: 12px;
+}
+
+.vc-desk__hint {
+  font-family: var(--vc-font-mono);
+  font-size: 10.5px;
+  color: var(--vc-muted);
+  text-align: right;
+}

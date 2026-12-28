@@ -146,7 +146,8 @@ describe('sidecar protocol conformance', () => {
       expect(await sessionStart(3, { projectRoot: join(tmpdir(), 'vibecode2-does-not-exist-0000') })).toMatchObject({
         code: 'bad_request'
       })
-      expect(await sessionStart(4, { backend: { kind: 'ollama' } })).toMatchObject({ code: 'unsupported_backend' })
+      // Named local backends are wired (Phase 5); a baseURL, when given, must still be http(s).
+      expect(await sessionStart(4, { backend: { kind: 'ollama', baseURL: 'ftp://127.0.0.1:11434/v1' } })).toMatchObject({ code: 'bad_request' })
       expect(await sessionStart(5, { backend: { kind: 'custom' } })).toMatchObject({ code: 'bad_request' })
       expect(await sessionStart(6, { model: { id: '   ' } })).toMatchObject({ code: 'bad_request' })
 
@@ -182,10 +183,16 @@ describe('sidecar protocol conformance', () => {
       ).toMatchObject({ type: 'ack' })
       expect(
         await client.request(
-          { type: 'model.set', id: 7, sessionId: SESSION, backend: { kind: 'lmStudio' } },
+          { type: 'model.set', id: 7, sessionId: SESSION, backend: { kind: 'lmStudio', baseURL: 'ftp://127.0.0.1:1234/v1' } },
           (m) => m.type === 'error' && m.replyTo === 7
         )
-      ).toMatchObject({ code: 'unsupported_backend' })
+      ).toMatchObject({ code: 'bad_request' })
+      expect(
+        await client.request(
+          { type: 'model.set', id: 71, sessionId: SESSION, backend: { kind: 'lmStudio' } },
+          (m) => m.type === 'ack' && m.replyTo === 71
+        )
+      ).toMatchObject({ type: 'ack' })
       expect(
         await client.request({ type: 'cancel', id: 8, sessionId: SESSION }, (m) => m.type === 'error' && m.replyTo === 8)
       ).toMatchObject({ code: 'no_turn' })

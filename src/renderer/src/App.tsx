@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { KitchenSink } from '@modules/design-system'
 import { InstrumentStage } from '@modules/instrument'
+import { DeskView, parseDeskQuery } from '@modules/session'
 import { Gallery, type Verbosity } from '@modules/transcript'
 import { galleryFixtures } from './gallery-fixtures'
 
@@ -19,8 +20,8 @@ function readVerbosity(value: string | null): Verbosity | undefined {
 }
 
 // Gate routes: #/kitchen (Phase 2 primitives), #/gallery (Phase 3 transcript),
-// #/instrument (Phase 4 HUD + state line). Phase 6 replaces the empty stage with the
-// app shell.
+// #/instrument (Phase 4 HUD + state line), #/desk (Phase 5 composer + modes + model
+// picker over the live sidecar). Phase 6 replaces the empty stage with the app shell.
 export function App() {
   const route = useHashRoute()
   const [path, query = ''] = route.split('?')
@@ -63,6 +64,20 @@ export function App() {
         focus={params.get('focus') === 'on'}
       />
     )
+  }
+
+  if (path === 'desk') {
+    const config = parseDeskQuery(params)
+    if (config) {
+      return (
+        <DeskView
+          projectRoot={config.projectRoot}
+          backend={config.backend}
+          modelId={config.modelId}
+          resetModes={config.resetModes}
+        />
+      )
+    }
   }
 
   return <div className="vc-titlebar-drag" aria-hidden="true" />

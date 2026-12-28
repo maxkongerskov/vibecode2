@@ -1,0 +1,157 @@
+// Phase 5: local-backend model discovery (main-side engine-bridge). Context length comes
+// from the server's metadata first, then only the known catalog — never invented.
+import { describe, expect, it } from 'vitest'
+import {
+  BACKENDS,
+  advertisedContextLength,
+  knownContextLength,
+  modelsEndpoint,
+  normalizeBaseURL,
+  parseModelsResponse,
+  probeModels,
+  resolveContextLength
+} from '@modules/engine-bridge'
+import { BACKEND_CHOICES } from '@modules/session'
+import { startMockModel } from './helpers/mock-model'
+
+describe('backend catalog', () => {
+  it('offers every local backend with its AgentCore default port', () => {
+    expect(BACKENDS.map((b) => [b.kind, b.baseURL])).toEqual([
+      ['ollama', 'http://127.0.0.1:11434/v1'],
+      ['unslothStudio', 'http://127.0.0.1:8888/v1'],
+      ['lmStudio', 'http://127.0.0.1:1234/v1'],
+      ['exo', 'http://127.0.0.1:52415/v1'],
+      ['omlx', 'http://127.0.0.1:8080/v1'],
+      ['custom', undefined]
+    ])
+  })
+
+  it('keeps the renderer copy in step with main’s BACKENDS table', () => {
+    expect(BACKEND_CHOICES).toEqual(BACKENDS)
+  })
+})
+
+describe('normalizeBaseURL', () => {
+  it('accepts http(s), adds /v1 once, strips trailing slashes and query noise', () => {
+    expect(normalizeBaseURL('http://127.0.0.1:11434')).toBe('http://127.0.0.1:11434/v1')
+    expect(normalizeBaseURL('http://127.0.0.1:11434/')).toBe('http://127.0.0.1:11434/v1')
+    expect(normalizeBaseURL('http://127.0.0.1:11434/v1/')).toBe('http://127.0.0.1:11434/v1')
+    expect(normalizeBaseURL('http://127.0.0.1:11434/V1')).toBe('http://127.0.0.1:11434/V1')
+    expect(normalizeBaseURL('https://box.local:8888/api')).toBe('https://box.local:8888/api/v1')
+    expect(normalizeBaseURL('127.0.0.1:1234')).toBe('http://127.0.0.1:1234/v1')
+    expect(modelsEndpoint('http://127.0.0.1:11434/v1')).toBe('http://127.0.0.1:11434/v1/models')
+  })
+
+  it('rejects anything that is not an http(s) URL', () => {
+    expect(normalizeBaseURL('')).toBeNull()
+    expect(normalizeBaseURL('   ')).toBeNull()
+    expect(normalizeBaseURL('ftp://127.0.0.1:11434/v1')).toBeNull()
+    expect(normalizeBaseURL('file:///etc/passwd')).toBeNull()
+    expect(normalizeBaseURL('http://')).toBeNull()
+  })
+})
+
+describe('context length resolution', () => {
+  it('reads the advertised metadata keys, including a nested metadata object', () => {
+    expect(advertisedContextLength({ context_length: 8192 })).toBe(8192)
+    expect(advertisedContextLength({ max_model_len: '32768' })).toBe(32_768)
+    expect(advertisedContextLength({ native_context_length: 4096, max_context_length: 16_384 })).toBe(16_384)
+    expect(advertisedContextLength({ metadata: { context_length: 65_536 } })).toBe(65_536)
+    expect(advertisedContextLength({ maxContextLength: 12_000 })).toBe(12_000)
+    expect(advertisedContextLength({ context_length: 0, max_model_len: -5 })).toBeUndefined()
+    expect(advertisedContextLength({})).toBeUndefined()
+  })
+
+  it('knows a few catalog windows and never invents others', () => {
+    expect(knownContextLength('glm-5.2')).toBe(256_000)
+    expect(knownContextLength('Qwen3-Coder-Next')).toBe(262_144)
+    expect(knownContextLength('gpt-oss-120b')).toBe(131_072)
+    expect(knownContextLength('MiniMax-M2')).toBe(196_608)
+    expect(knownContextLength('mock-model')).toBeUndefined()
+    expect(knownContextLength('llama-1m')).toBeUndefined() // no 1M invented
+  })
+
+  it('prefers the server value over the catalog', () => {
+    expect(resolveContextLength('glm-5.2', 32_768)).toBe(32_768)
+    expect(resolveContextLength('glm-5.2', undefined)).toBe(256_000)
+    expect(resolveContextLength('mock-model', 8192)).toBe(8192)
+    expect(resolveContextLength('mock-model', undefined)).toBeUndefined()
+  })
+})
+
+describe('parseModelsResponse', () => {
+  it('accepts { data } and bare arrays, dedupes, sorts, and resolves context', () => {
+    const models = parseModelsResponse({
+      object: 'list',
+      data: [
+        { id: 'zeta', context_length: 8192 },
+        { id: 'alpha', metadata: { max_context_length: 32_768 } },
+        { id: ' alpha ' },
+        { id: 'name-differs', name: 'Friendly Name' },
+        { id: '', object: 'model' },
+        { notAnId: true },
+        'garbage'
+      ]
+    })
+    expect(models).toEqual([
+      { id: 'alpha', contextLength: 32_768 },
+      { id: 'name-differs', displayName: 'Friendly Name' },
+      { id: 'zeta', contextLength: 8192 }
+    ])
+    expect(parseModelsResponse([{ id: 'b' }, { id: 'a' }])).toEqual([{ id: 'a' }, { id: 'b' }])
+    expect(parseModelsResponse({ object: 'list' })).toEqual([])
+    expect(parseModelsResponse(null)).toEqual([])
+  })
+})
+
+describe('probeModels (connection test)', () => {
+  it('lists a real local /v1/models endpoint', async () => {
+    const mock = await startMockModel('qwen3-8b', [])
+    try {
+      const probe = await probeModels(mock.url)
+      expect(probe.ok).toBe(true)
+      expect(probe.baseURL).toBe(mock.url)
+      expect(probe.models.map((m) => m.id)).toEqual(['qwen3-8b'])
+      expect(probe.latencyMs).toBeGreaterThanOrEqual(0)
+      expect(probe.error).toBeUndefined()
+    } finally {
+      await mock.close()
+    }
+  })
+
+  it('normalizes a bare host:port before probing', async () => {
+    const mock = await startMockModel('qwen3-8b', [])
+    try {
+      const withoutV1 = mock.url.replace(/\/v1$/, '')
+      const probe = await probeModels(withoutV1)
+      expect(probe.ok).toBe(true)
+      expect(probe.baseURL).toBe(mock.url)
+    } finally {
+      await mock.close()
+    }
+  })
+
+  it('reports unreachable servers and HTTP errors without throwing', async () => {
+    const badURL = await probeModels('ftp://nope/v1')
+    expect(badURL).toMatchObject({ ok: false, error: 'Base URL must be an http(s) URL' })
+
+    const refused = await probeModels('http://127.0.0.1:1/v1', { timeoutMs: 150 })
+    expect(refused.ok).toBe(false)
+    expect(refused.models).toEqual([])
+    expect(typeof refused.error).toBe('string')
+
+    const httpError = await probeModels('http://127.0.0.1:9/v1', {
+      timeoutMs: 200,
+      fetchImpl: (async () => new Response('nope', { status: 503 })) as typeof fetch
+    })
+    expect(httpError).toMatchObject({ ok: false, error: 'HTTP 503' })
+
+    const timeout = await probeModels('http://127.0.0.1:9/v1', {
+      timeoutMs: 50,
+      fetchImpl: (async () => {
+        throw Object.assign(new Error('aborted'), { name: 'TimeoutError' })
+      }) as typeof fetch
+    })
+    expect(timeout).toMatchObject({ ok: false, error: 'timed out' })
+  })
+})

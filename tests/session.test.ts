@@ -1,0 +1,574 @@
+// Phase 5: DeskController orchestrates probe → session.start → events → transcript +
+// instrument and maps composer actions to engine commands. A fake bridge stands in for
+// IPC so the store is tested deterministically; the real sidecar is exercised in
+// engine-bridge.test.ts.
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import type { BackendConfig, EventMessage, ServerMessage } from '@modules/protocol'
+import {
+  CUSTOM_BASE_URL_DEFAULT,
+  DeskController,
+  DeskView,
+  activeModel,
+  backendBaseURL,
+  backendLabel,
+  capabilityOf,
+  parseDeskQuery,
+  type DeskBridge,
+  type DeskCommand,
+  type DeskCommandResult,
+  type DeskExitInfo,
+  type DeskProbe,
+  type DeskProbedModel,
+  type DeskStartInput,
+  type DeskStartResult
+} from '@modules/session'
+import { DEFAULT_MODES, type ModeStorage, type ModesState } from '@modules/modes'
+
+const PROJECT = '/Users/max/Projects/alpha'
+
+function event<T extends EventMessage['type']>(type: T, fields: Record<string, unknown> = {}): EventMessage {
+  return { type, ...fields } as unknown as EventMessage
+}
+
+function memoryStorage(initial: Record<string, string> = {}): ModeStorage & { data: Map<string, string> } {
+  const data = new Map(Object.entries(initial))
+  return {
+    data,
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => {
+      data.set(key, value)
+    }
+  }
+}
+
+const QWEN: DeskProbedModel = { id: 'qwen3-8b', contextLength: 32_768 }
+const PLAIN: DeskProbedModel = { id: 'mock-model' }
+
+class FakeBridge implements DeskBridge {
+  probes: string[] = []
+  starts: DeskStartInput[] = []
+  commands: DeskCommand[] = []
+  probeResult: (url: string) => DeskProbe = (url) => ({ ok: true, baseURL: url, models: [QWEN, PLAIN], latencyMs: 9, probedAt: 0 })
+  startResult: (input: DeskStartInput) => DeskStartResult = (input) => ({ ok: true, sessionId: input.sessionId, thinkingSupported: input.model.id !== PLAIN.id })
+  commandResult: (command: DeskCommand) => DeskCommandResult = (command) =>
+    command.type === 'user.message' ? { ok: true, turnId: 'turn-1' } : { ok: true }
+  private readonly eventListeners = new Set<(message: ServerMessage) => void>()
+  private readonly exitListeners = new Set<(info: DeskExitInfo) => void>()
+
+  probe(baseURL: string): Promise<DeskProbe> {
+    this.probes.push(baseURL)
+    return Promise.resolve(this.probeResult(baseURL))
+  }
+
+  start(input: DeskStartInput): Promise<DeskStartResult> {
+    this.starts.push(input)
+    return Promise.resolve(this.startResult(input))
+  }
+
+  command(command: DeskCommand): Promise<DeskCommandResult> {
+    this.commands.push(command)
+    return Promise.resolve(this.commandResult(command))
+  }
+
+  onEvent(listener: (message: ServerMessage) => void): () => void {
+    this.eventListeners.add(listener)
+    return () => this.eventListeners.delete(listener)
+  }
+
+  onExit(listener: (info: DeskExitInfo) => void): () => void {
+    this.exitListeners.add(listener)
+    return () => this.exitListeners.delete(listener)
+  }
+
+  emit(...events: EventMessage[]): void {
+    for (const message of events) for (const listener of [...this.eventListeners]) listener(message)
+  }
+
+  exit(info: DeskExitInfo): void {
+    for (const listener of [...this.exitListeners]) listener(info)
+  }
+
+  ofType(type: DeskCommand['type']): DeskCommand[] {
+    return this.commands.filter((command) => command.type === type)
+  }
+}
+
+const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+function makeController(bridge: FakeBridge, storage: ModeStorage | null = null, clock?: () => number): DeskController {
+  let counter = 0
+  return new DeskController({
+    bridge,
+    storage,
+    ...(clock ? { now: clock } : {}),
+    sessionId: () => `desk-test-${(counter += 1)}`
+  })
+}
+
+const CUSTOM: BackendConfig = { kind: 'custom', baseURL: 'http://127.0.0.1:1234/v1' }
+
+describe('backend defaults and the desk route', () => {
+  it('resolves the default URL per backend and labels them', () => {
+    expect(backendBaseURL({ kind: 'ollama' })).toBe('http://127.0.0.1:11434/v1')
+    expect(backendBaseURL({ kind: 'unslothStudio' })).toBe('http://127.0.0.1:8888/v1')
+    expect(backendBaseURL({ kind: 'exo' })).toBe('http://127.0.0.1:52415/v1')
+    expect(backendBaseURL({ kind: 'custom' })).toBe(CUSTOM_BASE_URL_DEFAULT)
+    expect(backendBaseURL({ kind: 'custom', baseURL: 'http://127.0.0.1:9999/v1' })).toBe('http://127.0.0.1:9999/v1')
+    expect(backendLabel('unslothStudio')).toBe('Unsloth Studio')
+  })
+
+  it('parses #/desk query params and requires an absolute project folder', () => {
+    const params = new URLSearchParams(
+      'backend=lmStudio&url=http%3A%2F%2F127.0.0.1%3A5555%2Fv1&project=%2FUsers%2Fmax%2FProjects%2Falpha&model=qwen3-8b&reset=1'
+    )
+    expect(parseDeskQuery(params)).toEqual({
+      backend: { kind: 'lmStudio', baseURL: 'http://127.0.0.1:5555/v1' },
+      projectRoot: PROJECT,
+      modelId: 'qwen3-8b',
+      resetModes: true
+    })
+    expect(parseDeskQuery(new URLSearchParams('project=relative'))).toBeNull()
+    expect(parseDeskQuery(new URLSearchParams(''))).toBeNull()
+    expect(parseDeskQuery(new URLSearchParams('backend=ollama&project=/p'))).toEqual({
+      backend: { kind: 'ollama', baseURL: 'http://127.0.0.1:11434/v1' },
+      projectRoot: '/p',
+      resetModes: false
+    })
+    expect(parseDeskQuery(new URLSearchParams('backend=unknown&project=/p'))?.backend).toEqual({
+      kind: 'custom',
+      baseURL: CUSTOM_BASE_URL_DEFAULT
+    })
+  })
+})
+
+describe('DeskController connect', () => {
+  it('probes the backend, starts the session with the composer modes, and lands ready', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    expect(await controller.connect({ projectRoot: PROJECT, backend: { kind: 'ollama' }, resetModes: true })).toBe(true)
+    expect(bridge.probes).toEqual(['http://127.0.0.1:11434/v1'])
+    expect(bridge.starts).toHaveLength(1)
+    expect(bridge.starts[0]).toMatchObject({
+      sessionId: 'desk-test-1',
+      projectRoot: PROJECT,
+      backend: { kind: 'ollama', baseURL: 'http://127.0.0.1:11434/v1' },
+      model: { id: 'qwen3-8b', contextLength: 32_768 },
+      permission: 'build',
+      effort: 'medium'
+    })
+    const state = controller.getSnapshot()
+    expect(state.status).toBe('ready')
+    expect(state.activeModelId).toBe('qwen3-8b')
+    expect(state.thinkingSupported).toBe(true)
+    expect(state.appliedModes).toEqual({ permission: 'build', effort: 'medium' })
+    expect(state.instrument.contextLength).toBe(32_768)
+    expect(state.instrument.model).toBe('qwen3-8b')
+    expect(state.connection).toEqual({ state: 'ok', latencyMs: 9 })
+    expect(activeModel(state)?.thinking).not.toBeNull()
+    controller.dispose()
+  })
+
+  it('restores the stored per-project modes and sends them to session.start', async () => {
+    const stored: ModesState = { think: 'high', verbose: 'verbose', focus: true, permission: 'edit' }
+    const storage = memoryStorage({ [`vibecode2.modes:${PROJECT}`]: JSON.stringify(stored) })
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge, storage)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM })
+    expect(bridge.starts[0]).toMatchObject({ permission: 'edit', effort: 'high' })
+    expect(controller.getSnapshot().modes).toEqual(stored)
+    expect(controller.getSnapshot().appliedModes).toEqual({ permission: 'edit', effort: 'high' })
+    controller.dispose()
+  })
+
+  it('starts from fresh defaults with resetModes and overwrites stored choices', async () => {
+    const storage = memoryStorage({ [`vibecode2.modes:${PROJECT}`]: JSON.stringify({ ...DEFAULT_MODES, permission: 'yolo' }) })
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge, storage)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    expect(controller.getSnapshot().modes).toEqual(DEFAULT_MODES)
+    expect(JSON.parse(storage.data.get(`vibecode2.modes:${PROJECT}`) ?? '{}')).toEqual(DEFAULT_MODES)
+    controller.dispose()
+  })
+
+  it('sends no effort for an unrecognised model — the Think chip is hidden', async () => {
+    const bridge = new FakeBridge()
+    bridge.probeResult = (url) => ({ ok: true, baseURL: url, models: [PLAIN], latencyMs: 3, probedAt: 0 })
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, modelId: 'mock-model', resetModes: true })
+    expect(bridge.starts[0]?.effort).toBeUndefined()
+    expect(controller.getSnapshot().thinkingSupported).toBe(false)
+    expect(capabilityOf(controller.getSnapshot())).toBeNull()
+    controller.dispose()
+  })
+
+  it('honours an explicit model choice from the route', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, modelId: 'mock-model', resetModes: true })
+    expect(bridge.starts[0]?.model.id).toBe('mock-model')
+    expect(controller.getSnapshot().activeModelId).toBe('mock-model')
+    controller.dispose()
+  })
+
+  it('surfaces an unreachable backend as status error without starting a session', async () => {
+    const bridge = new FakeBridge()
+    bridge.probeResult = (url) => ({ ok: false, baseURL: url, models: [], latencyMs: 0, probedAt: 0, error: 'ECONNREFUSED' })
+    const controller = makeController(bridge)
+    expect(await controller.connect({ projectRoot: PROJECT, backend: CUSTOM })).toBe(false)
+    expect(bridge.starts).toHaveLength(0)
+    expect(controller.getSnapshot().status).toBe('error')
+    expect(controller.getSnapshot().error).toContain('ECONNREFUSED')
+    controller.dispose()
+  })
+
+  it('surfaces a rejected session.start and still lets the route carry an explicit model', async () => {
+    const bridge = new FakeBridge()
+    bridge.probeResult = (url) => ({ ok: false, baseURL: url, models: [], latencyMs: 0, probedAt: 0, error: 'timed out' })
+    bridge.startResult = () => ({ ok: false, code: 'unsupported_backend', message: 'no such backend' })
+    const controller = makeController(bridge)
+    expect(await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, modelId: 'mock-model' })).toBe(false)
+    expect(bridge.starts[0]?.model.id).toBe('mock-model')
+    expect(controller.getSnapshot().status).toBe('error')
+    expect(controller.getSnapshot().error).toBe('no such backend')
+    controller.dispose()
+  })
+
+  it('is idempotent for the same connect while ready, and reports a missing bridge', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    const first = controller.connect({ projectRoot: PROJECT, backend: CUSTOM })
+    const second = controller.connect({ projectRoot: PROJECT, backend: CUSTOM })
+    expect(await first).toBe(true)
+    expect(await second).toBe(true)
+    expect(bridge.starts).toHaveLength(1)
+
+    const noEngine = new DeskController({ bridge: null })
+    expect(await noEngine.connect({ projectRoot: PROJECT, backend: CUSTOM })).toBe(false)
+    expect(noEngine.getSnapshot().error).toContain('engine bridge is unavailable')
+  })
+
+  it('marks the desk errored when the engine exits mid-session', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM })
+    bridge.exit({ code: 1, signal: null })
+    expect(controller.getSnapshot().status).toBe('error')
+    expect(controller.getSnapshot().error).toContain('engine stopped unexpectedly')
+    controller.dispose()
+  })
+})
+
+describe('DeskController modes', () => {
+  it('Verbose and Focus change storage + state only — never an engine command', async () => {
+    const storage = memoryStorage()
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge, storage)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    const before = controller.getSnapshot().modes
+
+    controller.updateModes({ ...before, verbose: 'verbose' })
+    controller.updateModes({ ...controller.getSnapshot().modes, focus: true })
+    await flush()
+    expect(bridge.commands).toHaveLength(0)
+    expect(controller.getSnapshot().modes).toMatchObject({ verbose: 'verbose', focus: true })
+    expect(JSON.parse(storage.data.get(`vibecode2.modes:${PROJECT}`) ?? '{}')).toMatchObject({
+      verbose: 'verbose',
+      focus: true
+    })
+    controller.dispose()
+  })
+
+  it('Think and Permission send one mode.set with only the engine-level diff', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+
+    controller.updateModes({ ...controller.getSnapshot().modes, think: 'high' })
+    await flush()
+    expect(bridge.ofType('mode.set')).toEqual([{ type: 'mode.set', effort: 'high' }])
+    expect(controller.getSnapshot().appliedModes).toEqual({ permission: 'build', effort: 'high' })
+
+    controller.updateModes({ ...controller.getSnapshot().modes, permission: 'plan', verbose: 'quiet' })
+    await flush()
+    expect(bridge.ofType('mode.set')).toEqual([
+      { type: 'mode.set', effort: 'high' },
+      { type: 'mode.set', permission: 'plan' }
+    ])
+    expect(controller.getSnapshot().appliedModes).toEqual({ permission: 'plan', effort: 'high' })
+    controller.dispose()
+  })
+
+  it('clamps Think per family and ignores unsupported changes for unknown models', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    // max is not encodable for qwen3 → clamps to medium, which the engine already has.
+    controller.updateModes({ ...controller.getSnapshot().modes, think: 'max' })
+    await flush()
+    expect(bridge.ofType('mode.set')).toHaveLength(0)
+
+    const glmBridge = new FakeBridge()
+    glmBridge.probeResult = (url) => ({
+      ok: true,
+      baseURL: url,
+      models: [{ id: 'glm-5', contextLength: 256_000 }],
+      latencyMs: 1,
+      probedAt: 0
+    })
+    const glmController = makeController(glmBridge)
+    await glmController.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    expect(glmBridge.starts[0]?.effort).toBe('high') // medium clamped to GLM's default high
+    glmController.updateModes({ ...glmController.getSnapshot().modes, think: 'max' })
+    await flush()
+    expect(glmBridge.ofType('mode.set')).toEqual([{ type: 'mode.set', effort: 'max' }])
+
+    const plainBridge = new FakeBridge()
+    plainBridge.probeResult = (url) => ({ ok: true, baseURL: url, models: [PLAIN], latencyMs: 1, probedAt: 0 })
+    const plainController = makeController(plainBridge)
+    await plainController.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    plainController.updateModes({ ...plainController.getSnapshot().modes, think: 'high' })
+    await flush()
+    expect(plainBridge.ofType('mode.set')).toHaveLength(0)
+    plainController.updateModes({ ...plainController.getSnapshot().modes, permission: 'edit' })
+    await flush()
+    expect(plainBridge.ofType('mode.set')).toEqual([{ type: 'mode.set', permission: 'edit' }])
+
+    controller.dispose()
+    glmController.dispose()
+    plainController.dispose()
+  })
+
+  it('surfaces a rejected mode.set as lastError and keeps the applied modes', async () => {
+    const bridge = new FakeBridge()
+    bridge.commandResult = (command) => (command.type === 'mode.set' ? { ok: false, code: 'bad_request', message: 'nope' } : { ok: true })
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    controller.updateModes({ ...controller.getSnapshot().modes, permission: 'yolo' })
+    await flush()
+    expect(controller.getSnapshot().appliedModes.permission).toBe('build')
+    expect(controller.getSnapshot().lastError).toBe('nope')
+    controller.dispose()
+  })
+})
+
+describe('DeskController turns', () => {
+  it('send → user.message, then events drive the transcript and instrument to done', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+
+    expect(await controller.send('  hello  ')).toEqual({ ok: true })
+    expect(bridge.commands).toEqual([{ type: 'user.message', text: 'hello' }])
+    expect(controller.getSnapshot().instrument.phase).toBe('sending')
+
+    bridge.emit(
+      event('turn.started', { turnId: 'turn-1' }),
+      event('message.user', { id: 'u1', content: 'hello', timestamp: '2026-12-28T10:00:00Z' }),
+      event('iteration.started', { iteration: 0 }),
+      event('text.delta', { text: 'Hi there' }),
+      event('message.assistant', { id: 'a1', content: 'Hi there', toolCalls: [], timestamp: '2026-12-28T10:00:01Z' }),
+      event('usage', { promptTokens: 42, completionTokens: 7 }),
+      event('turn.finished', { reason: 'completed' })
+    )
+    const state = controller.getSnapshot()
+    expect(state.instrument.phase).toBe('done')
+    expect(state.transcript.blocks.some((block) => block.kind === 'user')).toBe(true)
+    expect(state.transcript.blocks.some((block) => block.kind === 'assistant')).toBe(true)
+    expect(state.transcript.running).toBe(false)
+    controller.dispose()
+  })
+
+  it('queues one follow-up while busy, rejects a second, and drains it after turn.finished', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+
+    await controller.send('first')
+    bridge.emit(event('turn.started', { turnId: 'turn-1' }))
+    expect(await controller.send('second')).toEqual({ ok: true, queued: true })
+    expect(await controller.send('third')).toEqual({ ok: false, error: 'A follow-up is already queued' })
+    expect(controller.getSnapshot().queued).toBe('second')
+    expect(bridge.ofType('user.message')).toHaveLength(1)
+
+    bridge.emit(event('turn.finished', { reason: 'completed' }))
+    expect(controller.getSnapshot().queued).toBeNull()
+    expect(bridge.ofType('user.message')).toEqual([
+      { type: 'user.message', text: 'first' },
+      { type: 'user.message', text: 'second' }
+    ])
+    expect(controller.getSnapshot().instrument.phase).toBe('sending')
+    controller.dispose()
+  })
+
+  it('clearQueue drops the pending follow-up without sending it', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    await controller.send('first')
+    bridge.emit(event('turn.started', { turnId: 'turn-1' }))
+    await controller.send('second')
+    controller.clearQueue()
+    bridge.emit(event('turn.finished', { reason: 'completed' }))
+    expect(bridge.ofType('user.message')).toHaveLength(1)
+    expect(controller.getSnapshot().queued).toBeNull()
+    controller.dispose()
+  })
+
+  it('stop freezes the timer at the click and the cancelled finish keeps it frozen', async () => {
+    let clock = 1000
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge, null, () => clock)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+
+    await controller.send('first')
+    bridge.emit(event('turn.started', { turnId: 'turn-1' }))
+    clock = 1500
+    await controller.stop()
+    expect(bridge.ofType('cancel')).toHaveLength(1)
+    expect(controller.getSnapshot().instrument.phase).toBe('interrupted')
+    expect(controller.getSnapshot().instrument.turnEndedAtMs).toBe(1500)
+
+    clock = 2600
+    bridge.emit(event('turn.finished', { reason: 'cancelled' }))
+    expect(controller.getSnapshot().instrument.phase).toBe('interrupted')
+    expect(controller.getSnapshot().instrument.turnEndedAtMs).toBe(1500)
+    controller.dispose()
+  })
+
+  it('a rejected user.message reports lastError and leaves the instrument in error', async () => {
+    const bridge = new FakeBridge()
+    bridge.commandResult = (command) =>
+      command.type === 'user.message' ? { ok: false, code: 'turn_active', message: 'a turn is already running' } : { ok: true }
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    expect(await controller.send('hello')).toEqual({ ok: false, error: 'a turn is already running' })
+    expect(controller.getSnapshot().lastError).toBe('a turn is already running')
+    expect(controller.getSnapshot().instrument.phase).toBe('error')
+    controller.dispose()
+  })
+
+  it('approval and question answers settle the block locally and send the decision', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    await controller.send('write a file')
+    bridge.emit(
+      event('turn.started', { turnId: 'turn-1' }),
+      event('approval.requested', {
+        id: 'req-1',
+        toolName: 'run_shell',
+        reason: 'run shell',
+        command: 'ls',
+        detail: 'ls',
+        permissionRequestAlreadyEvaluated: false
+      }),
+      event('question.asked', { id: 'q-1', question: 'Which one?', options: ['a', 'b'] })
+    )
+    expect(controller.getSnapshot().instrument.phase).toBe('waiting')
+    await controller.approve('req-1', 'once')
+    await controller.answer('q-1', 'a')
+    expect(bridge.commands.slice(-2)).toEqual([
+      { type: 'approval.decision', requestId: 'req-1', decision: 'once' },
+      { type: 'question.answer', requestId: 'q-1', answer: 'a' }
+    ])
+    const blocks = controller.getSnapshot().transcript.blocks
+    const approval = blocks.find((block) => block.kind === 'approval')
+    expect(approval && approval.kind === 'approval' ? approval.decision : undefined).toBe('once')
+    const question = blocks.find((block) => block.kind === 'question')
+    expect(question && question.kind === 'question' ? question.answer : undefined).toBe('a')
+    controller.dispose()
+  })
+})
+
+describe('DeskController model picker', () => {
+  it('switching model sends model.set and re-clamps Think for the new family', async () => {
+    const bridge = new FakeBridge()
+    bridge.probeResult = (url) => ({
+      ok: true,
+      baseURL: url,
+      models: [{ id: 'qwen3-8b', contextLength: 32_768 }, { id: 'glm-5', contextLength: 256_000 }, PLAIN],
+      latencyMs: 2,
+      probedAt: 0
+    })
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    // Switch qwen3-8b (effort medium) → glm-5: Think clamps to high and is pushed.
+    await controller.chooseModel('glm-5')
+    expect(bridge.commands).toEqual([
+      { type: 'model.set', model: { id: 'glm-5', contextLength: 256_000 } },
+      { type: 'mode.set', effort: 'high' }
+    ])
+    expect(controller.getSnapshot().activeModelId).toBe('glm-5')
+    expect(controller.getSnapshot().appliedModes.effort).toBe('high')
+    expect(controller.getSnapshot().instrument.contextLength).toBe(256_000)
+    expect(controller.getSnapshot().instrument.model).toBe('glm-5')
+
+    // glm-5 → unknown model: no effort is pushed (Think chip disappears).
+    await controller.chooseModel('mock-model')
+    expect(bridge.ofType('model.set')).toHaveLength(2)
+    expect(bridge.ofType('mode.set')).toHaveLength(1)
+    expect(capabilityOf(controller.getSnapshot())).toBeNull()
+    controller.dispose()
+  })
+
+  it('a rejected model.set reverts the active model', async () => {
+    const bridge = new FakeBridge()
+    bridge.commandResult = (command) => (command.type === 'model.set' ? { ok: false, message: 'model missing' } : { ok: true })
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    await controller.chooseModel('mock-model')
+    expect(controller.getSnapshot().activeModelId).toBe('qwen3-8b')
+    expect(controller.getSnapshot().lastError).toBe('model missing')
+    controller.dispose()
+  })
+
+  it('the connection test re-probes and reports latency or the failure', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    bridge.probeResult = (url) => ({ ok: true, baseURL: url, models: [QWEN, PLAIN], latencyMs: 21, probedAt: 0 })
+    await controller.refreshModels()
+    expect(bridge.probes).toHaveLength(2)
+    expect(controller.getSnapshot().connection).toEqual({ state: 'ok', latencyMs: 21 })
+
+    bridge.probeResult = (url) => ({ ok: false, baseURL: url, models: [], latencyMs: 0, probedAt: 0, error: 'timed out' })
+    await controller.refreshModels()
+    expect(controller.getSnapshot().connection).toEqual({ state: 'error', error: 'timed out' })
+    controller.dispose()
+  })
+
+  it('a re-probe that drops the active model falls back to the first listed model', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    bridge.probeResult = (url) => ({ ok: true, baseURL: url, models: [PLAIN], latencyMs: 4, probedAt: 0 })
+    await controller.refreshModels()
+    await flush()
+    expect(controller.getSnapshot().activeModelId).toBe('mock-model')
+    expect(bridge.ofType('model.set')).toEqual([{ type: 'model.set', model: { id: 'mock-model' } }])
+    controller.dispose()
+  })
+})
+
+describe('DeskView (SSR)', () => {
+  it('renders the desk shell without a bridge: disabled composer, mode chips, hint', () => {
+    const markup = renderToStaticMarkup(
+      createElement(DeskView, {
+        projectRoot: PROJECT,
+        backend: CUSTOM,
+        bridge: null,
+        storage: null
+      })
+    )
+    expect(markup).toContain('data-testid="desk"')
+    expect(markup).toContain('data-status="idle"')
+    expect(markup).toContain('No session is open.')
+    expect(markup).toContain('data-testid="composer"')
+    expect(markup).toContain('aria-label="Verbose"')
+    expect(markup).toContain('aria-label="Permission"')
+    expect(markup).toContain('aria-label="Focus"')
+    expect(markup).toContain('data-testid="desk-hint"')
+  })
+})

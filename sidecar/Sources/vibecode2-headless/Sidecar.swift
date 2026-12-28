@@ -395,9 +395,9 @@ actor Sidecar {
     }
 
     private func execute(text: String, snapshot: LiveSession, emitter: EventEmitter) async throws -> Conversation {
-        // Session start validated custom baseURL; model.set validates it again.
-        let baseURL = URL(string: snapshot.backend.baseURL ?? "") ?? URL(string: "http://127.0.0.1:1234/v1")!
-        let backend = OpenAICompatibleBackend(baseURL: baseURL)
+        // Session start validated the backend; model.set validates it again. Each local
+        // backend kind gets AgentCore's own client (custom → OpenAI-compatible at baseURL).
+        let backend = Self.makeBackend(snapshot.backend, modelID: snapshot.model.id)
         let model = Self.modelDescriptor(snapshot.model, backend: snapshot.backend)
         let permission = Self.agentPermission(snapshot.permission)
         let safeMode = permission.enablesSafeMode
@@ -489,8 +489,43 @@ actor Sidecar {
             parameterCountB: spec.parameterCountB)
     }
 
-    /// Which backend kinds this sidecar can actually drive today. VibeCode2 is
-    /// local-only, so nothing names a hosted endpoint here.
+    /// Resolve the wire endpoint for AgentCore's per-kind local backends: host/port come
+    /// from the configured base URL when given, otherwise the backend's default port.
+    private static func endpoint(_ raw: String?) -> (host: String, port: Int?) {
+        guard let raw, !raw.isEmpty, let url = URL(string: raw), let host = url.host, !host.isEmpty else {
+            return ("127.0.0.1", nil)
+        }
+        return (host, url.port)
+    }
+
+    /// Build the AgentCore client for a validated backend config. VibeCode2 is local-only,
+    /// so every kind names a loopback/LAN server; nothing here is a hosted endpoint.
+    private static func makeBackend(_ config: ProtocolV0.BackendConfig, modelID: String) -> InferenceBackend {
+        switch config.kind {
+        case .custom:
+            let baseURL = URL(string: config.baseURL ?? "") ?? URL(string: "http://127.0.0.1:1234/v1")!
+            return OpenAICompatibleBackend(baseURL: baseURL)
+        case .ollama:
+            let target = endpoint(config.baseURL)
+            return OllamaBackend(host: target.host, port: target.port ?? 11434)
+        case .unslothStudio:
+            let target = endpoint(config.baseURL)
+            return UnslothStudioBackend(host: target.host, port: target.port ?? 8888)
+        case .lmStudio:
+            let target = endpoint(config.baseURL)
+            return LMStudioBackend(host: target.host, port: target.port ?? 1234)
+        case .exo:
+            let target = endpoint(config.baseURL)
+            return EXOBackend(host: target.host, port: target.port ?? 52415, pinnedModelID: modelID)
+        case .omlx:
+            let target = endpoint(config.baseURL)
+            return OMLXBackend(host: target.host, port: target.port ?? 8080)
+        }
+    }
+
+    /// Validate a backend config. custom requires an http(s) baseURL; the named local
+    /// backends fall back to their default port, and a baseURL (when present) must still
+    /// be an http(s) URL.
     private static func backendProblem(_ config: ProtocolV0.BackendConfig) -> (code: ProtocolV0.ErrorCode, message: String)? {
         switch config.kind {
         case .custom:
@@ -504,7 +539,14 @@ actor Sidecar {
             }
             return nil
         case .ollama, .unslothStudio, .lmStudio, .exo, .omlx:
-            return (.unsupported_backend, "backend kind \(config.kind.rawValue) is not wired in this sidecar yet (Phase 5); use custom")
+            if let raw = config.baseURL, !raw.isEmpty {
+                guard let url = URL(string: raw),
+                      let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+                      let host = url.host, !host.isEmpty else {
+                    return (.bad_request, "\(config.kind.rawValue) backend baseURL must be an http(s) URL: \(raw)")
+                }
+            }
+            return nil
         }
     }
 }

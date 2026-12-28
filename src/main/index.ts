@@ -2,13 +2,25 @@ import { app, BrowserWindow, nativeTheme, shell } from 'electron'
 import { readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { registerEngineIpc, type EngineIpc } from './engine-ipc'
+import { runModesSmoke } from './desk-smoke'
+import type { EngineCommand } from '@modules/engine-bridge'
 
 app.setName('VibeCode2')
 
 const smokeMode = process.env.VIBECODE2_SMOKE
-const isSmoke = smokeMode === '1' || smokeMode === 'kitchen' || smokeMode === 'gallery' || smokeMode === 'instrument'
+const isSmoke =
+  smokeMode === '1' || smokeMode === 'kitchen' || smokeMode === 'gallery' || smokeMode === 'instrument' || smokeMode === 'modes'
 const smokeRoute: string | undefined =
-  smokeMode === 'kitchen' ? 'kitchen' : smokeMode === 'gallery' ? 'gallery' : smokeMode === 'instrument' ? 'instrument' : undefined
+  smokeMode === 'kitchen'
+    ? 'kitchen'
+    : smokeMode === 'gallery'
+      ? 'gallery'
+      : smokeMode === 'instrument'
+        ? 'instrument'
+        : smokeMode === 'modes'
+          ? 'desk'
+          : undefined
 
 /**
  * Window background comes from the design tokens, not a second hard-coded colour:
@@ -396,7 +408,17 @@ async function runInstrumentSmoke(win: BrowserWindow): Promise<void> {
   }
 }
 
+let engineIpc: EngineIpc | null = null
+/** Diagnostics for the Phase-5 smoke: the validated commands the renderer sent. */
+const smokeCommands: EngineCommand[] = []
+
 void app.whenReady().then(() => {
+  engineIpc = registerEngineIpc({
+    appPath: app.getAppPath(),
+    clientVersion: app.getVersion(),
+    getWindow: () => BrowserWindow.getAllWindows()[0] ?? null,
+    ...(smokeMode === 'modes' ? { onCommand: (command: EngineCommand) => smokeCommands.push(command) } : {})
+  })
   const win = createWindow()
   if (isSmoke) {
     win.webContents.once('did-finish-load', () => {
@@ -407,7 +429,9 @@ void app.whenReady().then(() => {
             ? runGallerySmoke(win)
             : smokeMode === 'instrument'
               ? runInstrumentSmoke(win)
-              : runSmoke(win)
+              : smokeMode === 'modes'
+                ? runModesSmoke(win, { commands: smokeCommands })
+                : runSmoke(win)
       )
     })
   }
@@ -419,4 +443,9 @@ void app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
+})
+
+app.on('will-quit', () => {
+  engineIpc?.dispose()
+  engineIpc = null
 })

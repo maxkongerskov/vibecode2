@@ -1,0 +1,126 @@
+// Phase 5: the Composer surface rendered without a browser — mode chips in their real
+// states (Think hidden for unknown models), model menu capability summaries, the
+// connection test readout, the queue bar, and busy → Stop.
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import {
+  Composer,
+  contextLabel,
+  modelDescription,
+  type ComposerModel,
+  type ComposerProps
+} from '@modules/composer'
+import { DEFAULT_MODES, detectThinking, type ModesState } from '@modules/modes'
+
+const html = (props: Partial<ComposerProps> = {}): string =>
+  renderToStaticMarkup(
+    createElement(Composer, {
+      value: '',
+      onChange: () => undefined,
+      onSubmit: () => undefined,
+      busy: false,
+      modes: DEFAULT_MODES,
+      onModesChange: () => undefined,
+      capability: detectThinking('qwen3-8b'),
+      models: [],
+      activeModelId: null,
+      ...props
+    })
+  )
+
+describe('contextLabel / modelDescription', () => {
+  it('never invents a window', () => {
+    expect(contextLabel(8192)).toBe('8K context')
+    expect(contextLabel(131_072)).toBe('128K context')
+    expect(contextLabel(1_048_576)).toBe('1M context')
+    expect(contextLabel(3000)).toBe('3000 context')
+    expect(contextLabel(undefined)).toBe('Context unknown')
+    expect(contextLabel(0)).toBe('Context unknown')
+  })
+
+  it('summarises context + thinking for the model menu', () => {
+    const qwen: ComposerModel = { id: 'qwen3-8b', contextLength: 32_768, thinking: detectThinking('qwen3-8b') }
+    expect(modelDescription(qwen)).toBe('32K context · Thinking')
+    expect(modelDescription({ id: 'mock-model', thinking: null })).toBe('Context unknown · No thinking')
+  })
+})
+
+describe('Composer chips', () => {
+  it('renders Think only for recognised thinking models, with the chip short value', () => {
+    const thinking = html()
+    expect(thinking).toContain('aria-label="Think"')
+    expect(thinking).toContain('>Med<')
+
+    const plain = html({ capability: null })
+    expect(plain).not.toContain('aria-label="Think"')
+  })
+
+  it('shows the chip values for the current modes', () => {
+    const modes: ModesState = { think: 'high', verbose: 'quiet', focus: true, permission: 'plan' }
+    const markup = html({ modes })
+    expect(markup).toContain('aria-label="Verbose"')
+    expect(markup).toContain('>Quiet<')
+    expect(markup).toContain('>Plan only<')
+    expect(markup).toContain('aria-pressed="true"') // Focus chip is on
+    expect(markup).toContain('>High<')
+  })
+
+  it('labels the safety control and flags Yolo', () => {
+    const marked = html({ modes: { ...DEFAULT_MODES, permission: 'yolo' } })
+    expect(marked).toContain('>Yolo<')
+    expect(marked).toContain('vc-chip--warn')
+  })
+
+  it('does not render the Model chip when the stage hides it', () => {
+    expect(html()).toContain('aria-label="Model"')
+    expect(html({ showModel: false })).not.toContain('aria-label="Model"')
+  })
+})
+
+describe('Composer actions and readouts', () => {
+  it('swaps Send for Stop while busy and shows the queue bar', () => {
+    const idle = html({ value: 'hello', queued: null })
+    expect(idle).toContain('data-testid="composer-send"')
+    expect(idle).toContain('data-busy="false"')
+    expect(idle).not.toContain('data-testid="composer-stop"')
+    expect(idle).not.toContain('data-testid="queue-bar"')
+
+    const busy = html({ busy: true, onStop: () => undefined, queued: 'follow up' })
+    expect(busy).toContain('data-testid="composer-stop"')
+    expect(busy).toContain('data-busy="true"')
+    expect(busy).toContain('data-testid="queue-bar"')
+    expect(busy).toContain('follow up')
+  })
+
+  it('shows the connection readout in each state with a test button', () => {
+    const probing = html({ connection: { state: 'probing' }, onTestConnection: () => undefined })
+    expect(probing).toContain('data-testid="connection-status"')
+    expect(probing).toContain('data-state="probing"')
+    expect(probing).toContain('Connecting…')
+    expect(probing).toContain('data-testid="connection-test"')
+    expect(probing).toContain('disabled=""') // cannot test while probing
+
+    const models: ComposerModel[] = [
+      { id: 'qwen3-8b', contextLength: 32_768, thinking: detectThinking('qwen3-8b') },
+      { id: 'mock-model', thinking: null }
+    ]
+    const ok = html({
+      connection: { state: 'ok', latencyMs: 14 },
+      onTestConnection: () => undefined,
+      models,
+      activeModelId: 'qwen3-8b'
+    })
+    expect(ok).toContain('data-state="ok"')
+    expect(ok).toContain('Connected · 2 models · 14 ms')
+    expect(ok).toContain('qwen3-8b')
+
+    const error = html({ connection: { state: 'error', error: 'ECONNREFUSED' } })
+    expect(error).toContain('data-state="error"')
+    expect(error).toContain('Unreachable · ECONNREFUSED')
+  })
+
+  it('hides the connection readout when the model chip is hidden', () => {
+    expect(html({ showModel: false, connection: { state: 'ok' } })).not.toContain('data-testid="connection-status"')
+  })
+})

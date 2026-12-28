@@ -1,7 +1,7 @@
 // Transcript renderer — one component per block kind, memoised on the block object.
 // Structural sharing in blocks.ts means an arriving text.delta re-renders only the
 // streaming prose; every earlier row is skipped by React.memo identity comparison.
-import { memo, useState, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Badge, Button, Icon, type BadgeTone, type IconName } from '@modules/design-system'
 import type { ApprovalDecision } from '@modules/protocol'
 import {
@@ -38,6 +38,8 @@ export interface TranscriptProps extends TranscriptActions {
   modelName?: string
   /** Rendered when there are no blocks yet. */
   empty?: ReactNode
+  /** Live desk: follow new blocks at the bottom unless the reader scrolled up. */
+  follow?: boolean
 }
 
 /* ── Shared bits ────────────────────────────────────────────────────────────── */
@@ -501,9 +503,25 @@ function renderBlock(
  * The transcript column. Blocks stay in the model regardless of verbosity; the view
  * option only decides which rows render, so switching Verbose/Focus never loses data.
  */
-export function Transcript({ state, view, empty, modelName, onAnswer, onDecideApproval }: TranscriptProps) {
+export function Transcript({ state, view, empty, modelName, onAnswer, onDecideApproval, follow = false }: TranscriptProps) {
   const verbosity = effectiveVerbosity(view)
   const actions: TranscriptActions = { onAnswer, onDecideApproval }
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  const stuckRef = useRef(true)
+
+  // Live desk: stay at the bottom while content grows, unless the reader scrolled up.
+  useEffect(() => {
+    const node = scrollerRef.current
+    if (!follow || !node || !stuckRef.current) return
+    node.scrollTop = node.scrollHeight
+  }, [follow, state.blocks, state.running, view.focus, view.verbose])
+
+  const onScroll = (): void => {
+    const node = scrollerRef.current
+    if (!node) return
+    stuckRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 96
+  }
+
   if (state.blocks.length === 0) {
     return (
       <div className="vc-transcript vc-transcript--empty" data-testid="transcript" data-verbosity={verbosity} data-focus={view.focus ? 'on' : 'off'}>
@@ -514,7 +532,14 @@ export function Transcript({ state, view, empty, modelName, onAnswer, onDecideAp
     )
   }
   return (
-    <div className="vc-transcript" data-testid="transcript" data-verbosity={verbosity} data-focus={view.focus ? 'on' : 'off'}>
+    <div
+      ref={scrollerRef}
+      className="vc-transcript"
+      data-testid="transcript"
+      data-verbosity={verbosity}
+      data-focus={view.focus ? 'on' : 'off'}
+      onScroll={follow ? onScroll : undefined}
+    >
       <div className="vc-transcript__inner">
         {state.blocks.map((block) => (isBlockHidden(block, view) ? null : renderBlock(block, verbosity, actions, modelName)))}
       </div>

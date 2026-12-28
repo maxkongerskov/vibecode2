@@ -1,0 +1,235 @@
+// EngineHost — the main-process owner of one sidecar session. It spawns the sidecar,
+// opens the session with the composer's modes (permission + Think effort), turns
+// renderer commands into protocol/v0 requests, and forwards events back.
+import type {
+  ApprovalDecision,
+  BackendConfig,
+  ExecutionMode,
+  ModelSpec,
+  ServerMessage,
+  SessionStartedReply,
+  ThinkingEffort,
+  TurnAcceptedReply
+} from '@modules/protocol'
+import { SidecarChannel } from './sidecar'
+import { probeModels, type ModelsProbe } from './models'
+
+export interface EngineStartInput {
+  sessionId: string
+  projectRoot: string
+  backend: BackendConfig
+  model: ModelSpec
+  permission: ExecutionMode
+  effort?: ThinkingEffort
+}
+
+export interface EngineStartResult {
+  ok: boolean
+  sessionId?: string
+  thinkingSupported?: boolean
+  code?: string
+  message?: string
+}
+
+export type EngineCommand =
+  | { type: 'user.message'; text: string }
+  | { type: 'mode.set'; permission?: ExecutionMode; effort?: ThinkingEffort }
+  | { type: 'model.set'; model?: ModelSpec; backend?: BackendConfig }
+  | { type: 'approval.decision'; requestId: string; decision: ApprovalDecision }
+  | { type: 'question.answer'; requestId: string; answer: string }
+  | { type: 'cancel' }
+  | { type: 'close' }
+
+export interface EngineCommandResult {
+  ok: boolean
+  code?: string
+  message?: string
+  turnId?: string
+}
+
+export interface EngineHostOptions {
+  binaryPath: string
+  clientName?: string
+  clientVersion: string
+  /** Protocol events (kind 'event') in arrival order. */
+  onEvent(message: ServerMessage): void
+  /** The sidecar exited (finished session close is not reported here). */
+  onExit?(info: { code: number | null; signal: string | null; stderr: string; reason?: string }): void
+}
+
+export class EngineHost {
+  private channel: SidecarChannel | null = null
+  private sessionId: string | null = null
+
+  constructor(private readonly options: EngineHostOptions) {}
+
+  get hasSession(): boolean {
+    return this.channel?.running === true && this.sessionId !== null
+  }
+
+  private ensureChannel(): SidecarChannel {
+    if (this.channel?.running) return this.channel
+    const channel = new SidecarChannel({
+      binaryPath: this.options.binaryPath,
+      clientName: this.options.clientName ?? 'VibeCode2',
+      clientVersion: this.options.clientVersion,
+      onEvent: (message) => this.options.onEvent(message),
+      onExit: (info) => {
+        if (this.channel === channel) {
+          this.channel = null
+          this.sessionId = null
+        }
+        this.options.onExit?.(info)
+      }
+    })
+    channel.start()
+    this.channel = channel
+    return channel
+  }
+
+  async start(input: EngineStartInput): Promise<EngineStartResult> {
+    if (this.channel?.running) {
+      if (this.sessionId) await this.command({ type: 'close' })
+      if (!this.channel?.running) this.channel = null
+    }
+    const channel = this.ensureChannel()
+    if (!this.channel || !channel.running) {
+      // spawn failed synchronously (missing binary, …)
+      this.channel = null
+      return { ok: false, code: 'transport', message: 'could not start the sidecar' }
+    }
+    const ready = await channel.hello()
+    if (!ready.ok) {
+      await channel.close()
+      this.channel = null
+      return { ok: false, code: ready.code, message: ready.message }
+    }
+    const started = await channel.request<SessionStartedReply>((id) => ({
+      type: 'session.start',
+      id,
+      sessionId: input.sessionId,
+      projectRoot: input.projectRoot,
+      backend: input.backend,
+      model: input.model,
+      permission: input.permission,
+      ...(input.effort !== undefined ? { effort: input.effort } : {})
+    }))
+    if (!started.ok) return { ok: false, code: started.code, message: started.message }
+    if (started.reply.type !== 'session.started') {
+      return { ok: false, code: 'protocol', message: `session.start answered with ${started.reply.type}` }
+    }
+    this.sessionId = input.sessionId
+    return {
+      ok: true,
+      sessionId: started.reply.sessionId,
+      thinkingSupported: started.reply.thinkingSupported
+    }
+  }
+
+  async command(command: EngineCommand): Promise<EngineCommandResult> {
+    const channel = this.channel
+    if (command.type === 'close') {
+      if (!channel?.running) {
+        this.channel = null
+        this.sessionId = null
+        return { ok: true }
+      }
+      if (this.sessionId) {
+        await channel.request((id) => ({ type: 'session.close', id, sessionId: this.sessionId as string }))
+      }
+      await channel.close()
+      this.channel = null
+      this.sessionId = null
+      return { ok: true }
+    }
+    if (!channel?.running || !this.sessionId) {
+      return { ok: false, code: 'transport', message: 'No session is open' }
+    }
+    const sessionId = this.sessionId
+    switch (command.type) {
+      case 'user.message': {
+        const result = await channel.request<TurnAcceptedReply>((id) => ({
+          type: 'user.message',
+          id,
+          sessionId,
+          text: command.text
+        }))
+        if (!result.ok) return { ok: false, code: result.code, message: result.message }
+        if (result.reply.type !== 'turn.accepted') {
+          return { ok: false, code: 'protocol', message: `user.message answered with ${result.reply.type}` }
+        }
+        return { ok: true, turnId: result.reply.turnId }
+      }
+      case 'mode.set': {
+        const permission = command.permission
+        const effort = command.effort
+        if (permission === undefined && effort === undefined) {
+          return { ok: false, code: 'bad_request', message: 'mode.set needs permission or effort' }
+        }
+        const result = await channel.request((id) => ({
+          type: 'mode.set',
+          id,
+          sessionId,
+          ...(permission !== undefined ? { permission } : {}),
+          ...(effort !== undefined ? { effort } : {})
+        }))
+        return ackResult(result)
+      }
+      case 'model.set': {
+        const model = command.model
+        const backend = command.backend
+        if (model === undefined && backend === undefined) {
+          return { ok: false, code: 'bad_request', message: 'model.set needs model or backend' }
+        }
+        const result = await channel.request((id) => ({
+          type: 'model.set',
+          id,
+          sessionId,
+          ...(model !== undefined ? { model } : {}),
+          ...(backend !== undefined ? { backend } : {})
+        }))
+        return ackResult(result)
+      }
+      case 'approval.decision': {
+        const result = await channel.request((id) => ({
+          type: 'approval.decision',
+          id,
+          sessionId,
+          requestId: command.requestId,
+          decision: command.decision
+        }))
+        return ackResult(result)
+      }
+      case 'question.answer': {
+        const result = await channel.request((id) => ({
+          type: 'question.answer',
+          id,
+          sessionId,
+          requestId: command.requestId,
+          answer: command.answer
+        }))
+        return ackResult(result)
+      }
+      case 'cancel': {
+        const result = await channel.request((id) => ({ type: 'cancel', id, sessionId }))
+        return ackResult(result)
+      }
+    }
+  }
+
+  probe(baseURL: string): Promise<ModelsProbe> {
+    return probeModels(baseURL)
+  }
+
+  dispose(): void {
+    this.channel?.kill()
+    this.channel = null
+    this.sessionId = null
+  }
+}
+
+function ackResult(result: { ok: true; reply: ServerMessage } | { ok: false; code: string; message: string }): EngineCommandResult {
+  if (!result.ok) return { ok: false, code: result.code, message: result.message }
+  if (result.reply.type !== 'ack') return { ok: false, code: 'protocol', message: `expected ack, got ${result.reply.type}` }
+  return { ok: true }
+}
