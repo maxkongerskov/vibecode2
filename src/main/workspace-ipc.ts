@@ -16,11 +16,13 @@ import {
   mergeWorktree,
   renderConversationMarkdown,
   reviewWorktree,
+  sanitizeBlockedEntry,
   sanitizeExportPath,
   sanitizeIdPair,
   sanitizeIsolatePatch,
   sanitizeMergeMessage,
   sanitizeModesRaw,
+  sanitizePermissionRules,
   sanitizeProjectId,
   sanitizeProjectRoot,
   sanitizeSessionId,
@@ -63,7 +65,10 @@ const CHANNELS = [
   'workspace:worktree:create',
   'workspace:worktree:review',
   'workspace:worktree:merge',
-  'workspace:worktree:discard'
+  'workspace:worktree:discard',
+  'workspace:permissions:set',
+  'workspace:blocked:record',
+  'workspace:blocked:clear'
 ] as const
 
 function projectIdFor(root: string): string {
@@ -288,6 +293,21 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     if ('error' in resolved) return { ok: false, error: resolved.error }
     return discardWorktree(resolved.handle)
   })
+
+  ipcMain.handle('workspace:permissions:set', (_event, rawRoot: unknown, rawRules: unknown) => {
+    const root = sanitizeProjectRoot(rawRoot)
+    const rules = sanitizePermissionRules(rawRules)
+    if (!root || !rules) return false
+    return store.setPermissionRules(root, rules)
+  })
+
+  ipcMain.handle('workspace:blocked:record', (_event, rawEntry: unknown) => {
+    const entry = sanitizeBlockedEntry(rawEntry)
+    if (!entry) return false
+    return store.recordBlocked(entry)
+  })
+
+  ipcMain.handle('workspace:blocked:clear', () => store.clearBlocked())
 
   return {
     dispose() {

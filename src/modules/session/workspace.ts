@@ -3,7 +3,7 @@
 // persisted through the workspace bridge into main's WorkspaceStore. It owns app-level
 // state the shell renders (Sidebar, palette, recents); the live desk keeps its own
 // DeskController and hands checkpoints here after every turn boundary.
-import type { BackendConfig, BackendKind } from '@modules/protocol'
+import type { BackendConfig, BackendKind, PermissionRule } from '@modules/protocol'
 import {
   modesProjectFromKey,
   modesStorageKey,
@@ -15,6 +15,7 @@ import type { TranscriptBlock, TranscriptState } from '@modules/transcript'
 import { BACKEND_CHOICES, CUSTOM_BASE_URL_DEFAULT, defaultBaseURL } from './defaults'
 import {
   windowWorkspace,
+  type BlockedEntry,
   type WorkspaceActionResult,
   type WorkspaceBridge,
   type WorkspaceConversation,
@@ -40,6 +41,8 @@ export interface WorkspaceState {
   /** Per-project modes as stored: raw serialized strings keyed by project root. */
   modes: Record<string, string>
   settings: WorkspaceSettings
+  permissionRules: Record<string, PermissionRule[]>
+  blocked: BlockedEntry[]
   activeSessionId: string | null
   activeProjectId: string | null
 }
@@ -212,6 +215,8 @@ export class WorkspaceController {
     sessions: [],
     modes: {},
     settings: { ...DEFAULT_WORKSPACE_SETTINGS, backend: { ...DEFAULT_WORKSPACE_SETTINGS.backend } },
+    permissionRules: {},
+    blocked: [],
     activeSessionId: null,
     activeProjectId: null
   }
@@ -290,6 +295,8 @@ export class WorkspaceController {
         sessions,
         modes,
         settings: snapshot.settings,
+        permissionRules: { ...(snapshot.permissionRules ?? {}) },
+        blocked: [...(snapshot.blocked ?? [])],
         activeSessionId: active?.id ?? null,
         activeProjectId
       })
@@ -372,6 +379,37 @@ export class WorkspaceController {
     applyTheme(theme)
     if (this.state.settings.theme === theme) return
     await this.putSettings({ ...this.state.settings, theme })
+  }
+
+  /* ── Permissions and blocked log (Phase 7) ────────────────────────────────── */
+
+  permissionRulesFor(projectRoot: string): PermissionRule[] {
+    return this.state.permissionRules[projectRoot] ?? []
+  }
+
+  /** Replace a project's rule list; returns false when nothing could be persisted. */
+  async setPermissionRules(projectRoot: string, rules: PermissionRule[]): Promise<boolean> {
+    const next = { ...this.state.permissionRules }
+    if (rules.length === 0) delete next[projectRoot]
+    else next[projectRoot] = rules
+    this.set({ permissionRules: next })
+    if (!this.bridge) return false
+    return this.bridge.setPermissionRules(projectRoot, rules).catch(() => false)
+  }
+
+  /** Record one blocked action (newest first, capped at 200, deduped by id). */
+  recordBlocked(entry: BlockedEntry): void {
+    if (this.state.blocked.some((existing) => existing.id === entry.id)) return
+    const blocked = [entry, ...this.state.blocked].slice(0, 200)
+    this.set({ blocked })
+    if (this.bridge) void this.bridge.recordBlocked(entry).catch(() => false)
+  }
+
+  async clearBlocked(): Promise<boolean> {
+    if (this.state.blocked.length === 0 && !this.bridge) return false
+    this.set({ blocked: [] })
+    if (!this.bridge) return false
+    return this.bridge.clearBlocked().catch(() => false)
   }
 
   /* ── Chats ────────────────────────────────────────────────────────────────── */

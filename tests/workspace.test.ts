@@ -65,6 +65,8 @@ class FakeWorkspace implements WorkspaceBridge {
       sessions: [],
       modes: {},
       settings: { backend: { kind: 'ollama' }, theme: 'system' },
+      permissionRules: {},
+      blocked: [],
       ...initial
     }
   }
@@ -181,6 +183,22 @@ class FakeWorkspace implements WorkspaceBridge {
   async discardWorktree(sessionId: string): Promise<{ ok: boolean; error?: string; detail?: string }> {
     this.calls.push(`discardWorktree ${sessionId}`)
     return this.discardError ? { ok: false, error: this.discardError } : { ok: true, detail: 'Discarded.' }
+  }
+  async setPermissionRules(projectRoot: string, rules: WorkspaceSnapshot['permissionRules'][string]): Promise<boolean> {
+    this.calls.push(`setPermissionRules ${projectRoot}`)
+    if (rules.length === 0) delete this.store.permissionRules[projectRoot]
+    else this.store.permissionRules[projectRoot] = rules
+    return true
+  }
+  async recordBlocked(entry: WorkspaceSnapshot['blocked'][number]): Promise<boolean> {
+    this.calls.push('recordBlocked')
+    this.store.blocked = [entry, ...this.store.blocked.filter((existing) => existing.id !== entry.id)].slice(0, 200)
+    return true
+  }
+  async clearBlocked(): Promise<boolean> {
+    this.calls.push('clearBlocked')
+    this.store.blocked = []
+    return true
   }
 }
 

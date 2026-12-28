@@ -1,6 +1,14 @@
 // IPC input validation for the engine bridge. Everything that crosses from the
 // renderer is narrowed to the protocol/v0 shapes here before it reaches the sidecar.
-import type { ApprovalDecision, BackendConfig, ExecutionMode, ModelSpec, ThinkingEffort } from '@modules/protocol'
+import type {
+  ApprovalDecision,
+  BackendConfig,
+  ExecutionMode,
+  ModelSpec,
+  PatchDecision,
+  PermissionRule,
+  ThinkingEffort
+} from '@modules/protocol'
 import type { EngineCommand, EngineStartInput } from './host'
 import { BACKENDS } from './models'
 
@@ -8,6 +16,8 @@ const KINDS: ReadonlySet<string> = new Set(BACKENDS.map((backend) => backend.kin
 const PERMISSIONS = new Set(['plan', 'build', 'edit', 'yolo'])
 const EFFORTS = new Set(['off', 'low', 'medium', 'high', 'max'])
 const DECISIONS = new Set(['once', 'always', 'never', 'deny'])
+const PATCH_DECISIONS = new Set(['acceptAll', 'rejectAll'])
+const RULE_KINDS = new Set(['deny', 'ask', 'allow'])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -63,6 +73,44 @@ function modelSpec(value: unknown): ModelSpec | null {
   return spec
 }
 
+function optionalText(value: unknown, max = 400): string | undefined | null {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > max) return null
+  return trimmed
+}
+
+/** Narrow one AgentCore permissions.json rule. Requires a kind and at least one criterion. */
+export function sanitizeRule(value: unknown): PermissionRule | null {
+  if (!isRecord(value)) return null
+  if (typeof value.kind !== 'string' || !RULE_KINDS.has(value.kind)) return null
+  const rule: PermissionRule = { kind: value.kind as PermissionRule['kind'] }
+  const fields = ['tool', 'commandContains', 'ruleContent', 'commandPrefix', 'host', 'domain'] as const
+  let criterion = false
+  for (const field of fields) {
+    const text = optionalText(value[field])
+    if (text === null) return null
+    if (text !== undefined) {
+      ;(rule as unknown as Record<string, unknown>)[field] = text
+      criterion = true
+    }
+  }
+  if (!criterion) return null
+  return rule
+}
+
+export function sanitizeRules(value: unknown): PermissionRule[] | null {
+  if (!Array.isArray(value) || value.length > 200) return null
+  const rules: PermissionRule[] = []
+  for (const item of value) {
+    const rule = sanitizeRule(item)
+    if (!rule) return null
+    rules.push(rule)
+  }
+  return rules
+}
+
 export function sanitizeStartInput(value: unknown): EngineStartInput | null {
   if (!isRecord(value)) return null
   const sessionId = nonEmptyString(value.sessionId, 120)
@@ -76,6 +124,11 @@ export function sanitizeStartInput(value: unknown): EngineStartInput | null {
     const effortValue = effort(value.effort)
     if (effortValue === undefined) return null
     input.effort = effortValue
+  }
+  if (value.rules !== undefined) {
+    const rules = sanitizeRules(value.rules)
+    if (!rules) return null
+    input.rules = rules
   }
   return input
 }
@@ -121,6 +174,16 @@ export function sanitizeCommand(value: unknown): EngineCommand | null {
       const requestId = nonEmptyString(value.requestId, 80)
       const answer = nonEmptyString(value.answer, 20_000)
       return requestId && answer ? { type: 'question.answer', requestId, answer } : null
+    }
+    case 'patch.decision': {
+      const requestId = nonEmptyString(value.requestId, 80)
+      const decision = value.decision
+      if (!requestId || typeof decision !== 'string' || !PATCH_DECISIONS.has(decision)) return null
+      return { type: 'patch.decision', requestId, decision: decision as PatchDecision }
+    }
+    case 'permissions.set': {
+      const rules = sanitizeRules(value.rules)
+      return rules ? { type: 'permissions.set', rules } : null
     }
     case 'cancel':
       return { type: 'cancel' }

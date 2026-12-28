@@ -5,11 +5,13 @@
 // persist to VibeCode2's store), a session-title node, the worktree chip and a restored
 // transcript; the legacy #/desk gate route still builds its own controller.
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import type { BackendConfig } from '@modules/protocol'
+import type { BackendConfig, PermissionRule } from '@modules/protocol'
+import { Badge, Icon } from '@modules/design-system'
 import { Composer } from '@modules/composer'
 import { HudPill, StateLine, isInstrumentActive } from '@modules/instrument'
 import { viewOptions } from '@modules/modes'
 import { Transcript } from '@modules/transcript'
+import { upsertRule, type BlockedEntry } from '@modules/permissions'
 import { DeskController, activeModel, capabilityOf, modelLabel, type DeskControllerOptions } from './controller'
 import { backendLabel } from './defaults'
 
@@ -43,6 +45,14 @@ export interface DeskViewProps {
   title?: ReactNode
   /** Worktree chip on the composer row; clicking it opens the review sheet. */
   worktree?: DeskWorktreeView | null
+  /** Permission rules for this project (Phase 7); pushed to the engine on change. */
+  rules?: PermissionRule[]
+  /** A rule was added from an approval row (the shell persists the full list). */
+  onRulesChange?(rules: PermissionRule[]): void
+  /** Opens the permissions sheet (rules + recently blocked). */
+  onOpenPermissions?(): void
+  /** A denial happened: the shell records it in the workspace blocked log. */
+  onBlocked?(entry: BlockedEntry): void
   hint?: ReactNode
   /** Called after a message is accepted (the shell titles an untitled chat from it). */
   onFirstMessage?(text: string): void
@@ -72,9 +82,15 @@ export function DeskView({
   controller,
   title = 'New session',
   worktree = null,
-  hint = 'Phase 5 gate · live desk · local models only',
+  rules,
+  onRulesChange,
+  onOpenPermissions,
+  onBlocked,
+  hint = 'Phase 7 gate · live desk · local models only',
   onFirstMessage
 }: DeskViewProps) {
+  const blockedRef = useRef(onBlocked)
+  blockedRef.current = onBlocked
   const [owned] = useState(
     () =>
       controller ??
@@ -89,6 +105,7 @@ export function DeskView({
   const [draft, setDraft] = useState('')
   const rootRef = useRef<string | null>(null)
   const restoreRef = useRef<unknown[] | undefined>(restore?.blocks)
+  const rulesRef = useRef<string | null>(null)
   const firstMessageRef = useRef(onFirstMessage)
   firstMessageRef.current = onFirstMessage
 
@@ -100,7 +117,15 @@ export function DeskView({
     if (changedRoot) {
       // The session moved into (or out of) its worktree: reconnect on the new folder
       // but keep the conversation that is on screen.
-      void ctrl.connect({ projectRoot, modesKey, backend, modelId, resetModes, preserveTranscript: true })
+      void ctrl.connect({
+        projectRoot,
+        modesKey,
+        backend,
+        modelId,
+        resetModes,
+        preserveTranscript: true,
+        ...(rules ? { rules } : {})
+      })
       return
     }
     void ctrl.connect({
@@ -109,10 +134,34 @@ export function DeskView({
       backend,
       modelId,
       resetModes,
-      ...(pendingRestore ? { restoreBlocks: pendingRestore } : {})
+      ...(pendingRestore ? { restoreBlocks: pendingRestore } : {}),
+      ...(rules ? { rules } : {})
     })
-    // Primitives only: callers may rebuild the backend object every render.
+    // Primitives only: callers may rebuild the backend object (and rules array) every render.
   }, [ctrl, projectRoot, modesKey, backend.kind, backend.baseURL, modelId, resetModes])
+
+  // Rules edited while the session runs: push permissions.set (never reconnect).
+  useEffect(() => {
+    ctrl.setBlockedSink((entry) => blockedRef.current?.(entry))
+    return () => ctrl.setBlockedSink(null)
+  }, [ctrl])
+
+  const serializedRules = JSON.stringify(rules ?? [])
+  useEffect(() => {
+    if (rulesRef.current === null) {
+      rulesRef.current = serializedRules
+      return
+    }
+    if (rulesRef.current === serializedRules) return
+    rulesRef.current = serializedRules
+    void ctrl.setRules(JSON.parse(serializedRules) as PermissionRule[])
+  }, [ctrl, serializedRules])
+
+  const addRule = (rule: PermissionRule): void => {
+    const next = upsertRule(state.rules.length > 0 ? state.rules : (rules ?? []), rule)
+    void ctrl.setRules(next)
+    onRulesChange?.(next)
+  }
 
   const busy = isInstrumentActive(state.instrument)
   const nowMs = useLiveClock(busy)
@@ -143,6 +192,8 @@ export function DeskView({
       data-applied-permission={state.appliedModes.permission}
       data-applied-effort={state.appliedModes.effort ?? 'none'}
       data-thinking={state.thinkingSupported ? 'yes' : 'no'}
+      data-read-only={state.appliedModes.permission === 'plan' ? 'true' : 'false'}
+      data-rules={state.rules.length}
     >
       <header className="vc-desk__bar">
         <span className="vc-desk__title" data-testid="desk-title">
@@ -154,6 +205,11 @@ export function DeskView({
           </span>
         ) : null}
         {state.backend ? <span className="vc-desk__backend">{backendLabel(state.backend.kind)}</span> : null}
+        {state.appliedModes.permission === 'plan' ? (
+          <Badge tone="neutral">
+            <Icon name="shield" size={12} /> Read-only plan
+          </Badge>
+        ) : null}
         <span className="vc-desk__spacer" />
         {ready ? <HudPill state={state.instrument} nowMs={nowMs} compact={state.modes.focus} /> : null}
       </header>
@@ -183,6 +239,10 @@ export function DeskView({
           onDecideApproval={(requestId, decision) => {
             void ctrl.approve(requestId, decision)
           }}
+          onDecidePatch={(requestId, decision) => {
+            void ctrl.approvePatch(requestId, decision)
+          }}
+          onAddRule={onOpenPermissions || onRulesChange ? addRule : undefined}
         />
         <div className="vc-desk__dock">
           {state.lastError ? (
@@ -215,6 +275,8 @@ export function DeskView({
               void ctrl.refreshModels()
             }}
             worktree={worktree}
+            ruleCount={(rules ?? state.rules).length}
+            onOpenPermissions={onOpenPermissions}
             disabled={!ready}
           />
           <span className="vc-desk__hint" data-testid="desk-hint">

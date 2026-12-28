@@ -6,6 +6,8 @@ export const PROTOCOL_VERSION = 0
 export type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'max'
 export type ExecutionMode = 'plan' | 'build' | 'edit' | 'yolo'
 export type ApprovalDecision = 'once' | 'always' | 'never' | 'deny'
+export type PatchDecision = 'acceptAll' | 'rejectAll'
+export type RuleKind = 'deny' | 'ask' | 'allow'
 export type BackendKind = 'ollama' | 'unslothStudio' | 'lmStudio' | 'exo' | 'omlx' | 'custom'
 export type ErrorCode = 'bad_json' | 'unknown_type' | 'wrong_version' | 'bad_request' | 'session_required' | 'session_active' | 'session_mismatch' | 'turn_active' | 'no_turn' | 'unsupported_backend' | 'invalid_state' | 'internal'
 
@@ -34,6 +36,16 @@ export interface ToolResult {
   mutatedPaths: string[]
 }
 
+export interface PermissionRule {
+  kind: RuleKind
+  tool?: string
+  commandContains?: string
+  ruleContent?: string
+  commandPrefix?: string
+  host?: string
+  domain?: string
+}
+
 export interface HelloRequest {
   type: 'hello'
   /** Request correlation id; the reply carries the same value as replyTo. */
@@ -53,6 +65,24 @@ export interface SessionStartRequest {
   model: ModelSpec
   permission: ExecutionMode
   effort?: ThinkingEffort
+  rules?: PermissionRule[]
+}
+
+export interface PermissionsSetRequest {
+  type: 'permissions.set'
+  /** Request correlation id; the reply carries the same value as replyTo. */
+  id?: number
+  sessionId: string
+  rules: PermissionRule[]
+}
+
+export interface PatchDecisionRequest {
+  type: 'patch.decision'
+  /** Request correlation id; the reply carries the same value as replyTo. */
+  id?: number
+  sessionId: string
+  requestId: string
+  decision: PatchDecision
 }
 
 export interface UserMessageRequest {
@@ -282,6 +312,20 @@ export interface ApprovalSettledEvent {
   decision: ApprovalDecision
 }
 
+export interface PatchRequestedEvent {
+  type: 'patch.requested'
+  id: string
+  path: string
+  diff: string
+  fileCount: number
+}
+
+export interface PatchSettledEvent {
+  type: 'patch.settled'
+  id: string
+  decision: PatchDecision
+}
+
 export interface ContextCompactedEvent {
   type: 'context.compacted'
   summaryPreview: string
@@ -325,6 +369,8 @@ export interface ToolAllowlistStrippedEvent {
 export type ClientMessage =
   | HelloRequest
   | SessionStartRequest
+  | PermissionsSetRequest
+  | PatchDecisionRequest
   | UserMessageRequest
   | ApprovalDecisionRequest
   | QuestionAnswerRequest
@@ -363,6 +409,8 @@ export type EventMessage =
   | QuestionAskedEvent
   | ApprovalRequestedEvent
   | ApprovalSettledEvent
+  | PatchRequestedEvent
+  | PatchSettledEvent
   | ContextCompactedEvent
   | UsageEvent
   | HunkRecordedEvent
@@ -397,6 +445,15 @@ export const PROTOCOL_SCHEMA = {
       "always",
       "never",
       "deny"
+    ],
+    "PatchDecision": [
+      "acceptAll",
+      "rejectAll"
+    ],
+    "RuleKind": [
+      "deny",
+      "ask",
+      "allow"
     ],
     "BackendKind": [
       "ollama",
@@ -442,6 +499,15 @@ export const PROTOCOL_SCHEMA = {
       "content": "string",
       "isError": "bool",
       "mutatedPaths": "[string]"
+    },
+    "PermissionRule": {
+      "kind": "RuleKind",
+      "tool?": "string",
+      "commandContains?": "string",
+      "ruleContent?": "string",
+      "commandPrefix?": "string",
+      "host?": "string",
+      "domain?": "string"
     }
   },
   "client": {
@@ -461,7 +527,23 @@ export const PROTOCOL_SCHEMA = {
         "backend": "BackendConfig",
         "model": "ModelSpec",
         "permission": "ExecutionMode",
-        "effort?": "ThinkingEffort"
+        "effort?": "ThinkingEffort",
+        "rules?": "[PermissionRule]"
+      }
+    },
+    "permissions.set": {
+      "note": "Replaces the VibeCode2-authored rules materialised into <projectRoot>/.vibecoder/permissions.json for the next turn. Foreign rules already in that file are preserved.",
+      "fields": {
+        "sessionId": "string",
+        "rules": "[PermissionRule]"
+      }
+    },
+    "patch.decision": {
+      "note": "Answers patch.requested. requestId is the event id.",
+      "fields": {
+        "sessionId": "string",
+        "requestId": "string",
+        "decision": "PatchDecision"
       }
     },
     "user.message": {
@@ -684,6 +766,21 @@ export const PROTOCOL_SCHEMA = {
       "fields": {
         "id": "string",
         "decision": "ApprovalDecision"
+      }
+    },
+    "patch.requested": {
+      "note": "Ask-mode host patch review. id is the request id; answer with patch.decision. diff is a unified-diff preview of the pending files.",
+      "fields": {
+        "id": "string",
+        "path": "string",
+        "diff": "string",
+        "fileCount": "int"
+      }
+    },
+    "patch.settled": {
+      "fields": {
+        "id": "string",
+        "decision": "PatchDecision"
       }
     },
     "context.compacted": {

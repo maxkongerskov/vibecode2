@@ -2,7 +2,9 @@
 // The reduction is structural-sharing: an event replaces at most the blocks it touches,
 // so earlier blocks keep their object identity and memoised renderers skip them. That is
 // what "stable append" means for the streaming prose below.
-import type { ApprovalDecision, EventMessage } from '@modules/protocol'
+import type { ApprovalDecision, EventMessage, PatchDecision } from '@modules/protocol'
+import { PLAN_TOOLS, parsePlanChecklist, type PlanStepStatus } from './plan'
+export type { PlanStepStatus } from './plan'
 
 export type Verbosity = 'quiet' | 'standard' | 'verbose'
 
@@ -90,6 +92,25 @@ export interface ApprovalBlock extends BlockBase {
   decision?: ApprovalDecision
 }
 
+/** Ask-mode host patch review: one unified-diff preview awaiting Accept / Reject. */
+export interface PatchBlock extends BlockBase {
+  kind: 'patch'
+  requestId: string
+  path: string
+  diff: string
+  fileCount: number
+  decision?: PatchDecision
+}
+
+/** The session plan checklist (create_plan / update_todo / revise_plan result). */
+export interface PlanBlock extends BlockBase {
+  kind: 'plan'
+  goal: string
+  steps: { id: string; status: PlanStepStatus; text: string; result?: string }[]
+  complete: number
+  total: number
+}
+
 export interface InfoBlock extends BlockBase {
   kind: 'info'
   tone: 'info' | 'stalled' | 'cap' | 'usage' | 'step' | 'notice' | 'allowlist' | 'job'
@@ -130,6 +151,8 @@ export type TranscriptBlock =
   | CompactionBlock
   | QuestionBlock
   | ApprovalBlock
+  | PatchBlock
+  | PlanBlock
   | InfoBlock
   | FooterBlock
   | ErrorBlock
@@ -382,7 +405,9 @@ export function applyEvent(state: TranscriptState, event: EventMessage, nowMs?: 
         ...state,
         blocks: patch<ToolBlock>(state.blocks, `tool-${event.id}`, (b) => ({
           ...b,
-          state: event.isError ? 'error' : 'ok',
+          // A refusal that already landed stays red: AgentCore's completion event reports
+          // the execution outcome, and a call the gate refused never executed.
+          state: event.isError || b.isError ? 'error' : b.state === 'error' ? 'error' : 'ok',
           label: event.label,
           finishedAtMs: nowMs,
           durationMs: b.startedAtMs !== undefined && nowMs !== undefined ? Math.max(0, nowMs - b.startedAtMs) : b.durationMs
@@ -402,7 +427,7 @@ export function applyEvent(state: TranscriptState, event: EventMessage, nowMs?: 
           resultContent: event.result.content,
           isError: event.result.isError,
           mutatedPaths: event.result.mutatedPaths,
-          state: b.state === 'running' ? (event.result.isError ? 'error' : 'ok') : b.state
+          state: event.result.isError ? 'error' : b.state === 'error' ? 'error' : b.state === 'running' ? 'ok' : b.state
         }))
       } else {
         // A result with no lifecycle events: still show the card.
@@ -428,6 +453,26 @@ export function applyEvent(state: TranscriptState, event: EventMessage, nowMs?: 
         const open = findLast<QuestionBlock>(blocks, (b) => b.kind === 'question' && b.answer === undefined)
         if (open) {
           blocks = patch<QuestionBlock>(blocks, open.id, (b) => ({ ...b, answer: event.result.content }))
+        }
+      }
+      // Plan tools: fold the rendered checklist into one live plan card.
+      if (PLAN_TOOLS.has(event.invocation.name) && !event.result.isError) {
+        const parsed = parsePlanChecklist(event.result.content)
+        if (parsed) {
+          const existing = blocks.find((b) => b.kind === 'plan')
+          if (existing) {
+            blocks = patch<PlanBlock>(blocks, existing.id, (b) => ({ ...b, ...parsed }))
+          } else {
+            blocks = [
+              ...blocks,
+              {
+                kind: 'plan',
+                id: 'plan',
+                turnId: state.activeTurnId ?? state.turnKey,
+                ...parsed
+              }
+            ]
+          }
         }
       }
       return { ...state, blocks }
@@ -510,6 +555,28 @@ export function applyEvent(state: TranscriptState, event: EventMessage, nowMs?: 
       return {
         ...state,
         blocks: patch<ApprovalBlock>(state.blocks, `ap-${event.id}`, (b) => ({ ...b, decision: event.decision }))
+      }
+    }
+
+    case 'patch.requested': {
+      const exists = state.blocks.some((b) => b.kind === 'patch' && b.id === `pa-${event.id}`)
+      if (exists) return state
+      const block: PatchBlock = {
+        kind: 'patch',
+        id: `pa-${event.id}`,
+        turnId: state.activeTurnId ?? state.turnKey,
+        requestId: event.id,
+        path: event.path,
+        diff: event.diff,
+        fileCount: event.fileCount
+      }
+      return { ...state, blocks: [...state.blocks, block] }
+    }
+
+    case 'patch.settled': {
+      return {
+        ...state,
+        blocks: patch<PatchBlock>(state.blocks, `pa-${event.id}`, (b) => ({ ...b, decision: event.decision }))
       }
     }
 
@@ -713,6 +780,13 @@ export function decideApproval(state: TranscriptState, requestId: string, decisi
   }
 }
 
+export function decidePatch(state: TranscriptState, requestId: string, decision: PatchDecision): TranscriptState {
+  return {
+    ...state,
+    blocks: patch<PatchBlock>(state.blocks, `pa-${requestId}`, (b) => ({ ...b, decision }))
+  }
+}
+
 /* ── Presentation policy (DIRECTION §6, Verbose) ───────────────────────────── */
 
 export interface ViewOptions {
@@ -745,6 +819,8 @@ export function isBlockHidden(block: TranscriptBlock, view: ViewOptions): boolea
     case 'tool':
       // ask_user is represented by its QuestionCard in Standard/Quiet; Verbose shows the raw call too.
       if (block.name === 'ask_user') return verbosity !== 'verbose'
+      // Plan tools fold into the plan card; Verbose keeps the raw calls.
+      if (PLAN_TOOLS.has(block.name)) return verbosity !== 'verbose'
       // Focus folds tool cards to the state line only; Quiet keeps a one-line receipt (the component decides).
       return view.focus
     case 'compaction':
@@ -754,6 +830,11 @@ export function isBlockHidden(block: TranscriptBlock, view: ViewOptions): boolea
     case 'approval':
       // A settled receipt leaves the prose column in Focus; a pending one blocks the turn and stays.
       return view.focus && block.decision !== undefined
+    case 'patch':
+      // Same rule as approvals: pending blocks the turn, settled recedes in Focus.
+      return view.focus && block.decision !== undefined
+    case 'plan':
+      return false
     case 'thinking':
       // Quiet collapses reasoning to a chip; the block stays and the component collapses it.
       return false

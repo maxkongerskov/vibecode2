@@ -2,11 +2,11 @@
 // drives the pinned AgentCore loop against a scripted OpenAI-compatible mock backend.
 // Every server line is validated by @modules/protocol. Event streams are pinned in
 // fixtures/transcripts/*.jsonl (event lines only — acks and replies stay in the test).
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { kindOf, type ServerMessage } from '@modules/protocol'
+import { kindOf, type PermissionRule, type ServerMessage } from '@modules/protocol'
 import { startMockModel, type MockModel, type MockReply } from './helpers/mock-model'
 import {
   expectFixture,
@@ -27,7 +27,11 @@ interface Scenario {
   finish(): Promise<void>
 }
 
-async function startScenario(script: MockReply[], permission: Permission = 'build'): Promise<Scenario> {
+async function startScenario(
+  script: MockReply[],
+  permission: Permission = 'build',
+  rules?: PermissionRule[]
+): Promise<Scenario> {
   const project = makeProject()
   const mock = await startMockModel('mock-model', script)
   const client = new SidecarClient(sidecarBinary())
@@ -56,7 +60,8 @@ async function startScenario(script: MockReply[], permission: Permission = 'buil
         projectRoot: project.root,
         backend: { kind: 'custom', baseURL: mock.url },
         model: { id: 'mock-model' },
-        permission
+        permission,
+        ...(rules ? { rules } : {})
       },
       (m) => m.type === 'session.started' && m.replyTo === 2
     )
@@ -462,6 +467,214 @@ describe('round-trip: TS client ↔ Swift sidecar ↔ mock backend', () => {
 
       await closeSession(client, 5)
       expectFixture('error-turn', normalizedEvents(scenario))
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+})
+
+/* ── Phase 7: approvals and safety ───────────────────────────────────────────────── */
+
+function permissionsFile(root: string): string {
+  return readFileSync(join(root, '.vibecoder', 'permissions.json'), 'utf8')
+}
+
+function shellScript(command: string, finalText: string): MockReply[] {
+  return [
+    {
+      chunks: [{ toolCall: { id: 'call_shell', name: 'run_shell', arguments: JSON.stringify({ command }) } }, { finish: 'tool_calls' }]
+    },
+    { chunks: [{ content: finalText }, { finish: 'stop' }] }
+  ]
+}
+
+describe('sidecar approvals and safety', () => {
+  it('lets an approved shell command run once the desk allows it', async () => {
+    const scenario = await startScenario(shellScript('touch ALLOWED_NOW', 'Ran it.'), 'build')
+    try {
+      const { client } = scenario
+      client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'Touch a file' })
+      await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 3)
+      const requested = await client.next((m) => m.type === 'approval.requested')
+      const request = requested as Extract<ServerMessage, { type: 'approval.requested' }>
+
+      client.send({ type: 'approval.decision', id: 5, sessionId: SESSION, requestId: request.id, decision: 'once' })
+      expect(await client.next((m) => m.type === 'approval.settled')).toMatchObject({ id: request.id, decision: 'once' })
+      expect(await client.next((m) => m.type === 'turn.finished')).toMatchObject({ reason: 'stop' })
+
+      const result = client.transcript.find((m) => m.type === 'tool.result')
+      expect(result).toMatchObject({ invocation: { id: 'call_shell' }, result: { isError: false } })
+      expect(existsSync(join(scenario.projectRoot, 'ALLOWED_NOW'))).toBe(true)
+      await closeSession(client, 6)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('writes session rules into the project and honours a deny rule without asking', async () => {
+    const scenario = await startScenario(shellScript('touch RULE_BLOCKED', 'Blocked.'), 'build', [
+      { kind: 'deny', tool: 'run_shell', commandContains: 'RULE_BLOCKED' }
+    ])
+    try {
+      const { client } = scenario
+      const written = JSON.parse(permissionsFile(scenario.projectRoot)) as {
+        version: number
+        rules: Array<{ kind: string; tool?: string; commandContains?: string; source?: string }>
+      }
+      expect(written.version).toBe(1)
+      expect(written.rules).toEqual([{ kind: 'deny', tool: 'run_shell', commandContains: 'RULE_BLOCKED', source: 'vibecode2' }])
+
+      client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'Try the blocked command' })
+      await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 3)
+      expect(await client.next((m) => m.type === 'turn.finished')).toMatchObject({ reason: 'stop' })
+      // A deny rule refuses at dispatch: the desk is never consulted.
+      expect(client.transcript.some((m) => m.type === 'approval.requested')).toBe(false)
+      const result = client.transcript.find((m) => m.type === 'tool.result')
+      expect(result).toMatchObject({ result: { isError: true } })
+      expect(JSON.stringify(result)).toContain('Denied by rule')
+      expect(existsSync(join(scenario.projectRoot, 'RULE_BLOCKED'))).toBe(false)
+      await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('applies permissions.set mid-session so the next call is refused by rule', async () => {
+    const scenario = await startScenario(shellScript('touch SET_BLOCKED', 'Blocked.'), 'build')
+    try {
+      const { client } = scenario
+      client.send({
+        type: 'permissions.set',
+        id: 3,
+        sessionId: SESSION,
+        rules: [{ kind: 'deny', tool: 'run_shell', ruleContent: 'touch' }]
+      })
+      expect(await client.next((m) => m.type === 'ack' && m.replyTo === 3)).toMatchObject({ type: 'ack' })
+      expect(permissionsFile(scenario.projectRoot)).toContain('touch')
+
+      client.send({ type: 'user.message', id: 4, sessionId: SESSION, text: 'Touch it' })
+      await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 4)
+      expect(await client.next((m) => m.type === 'turn.finished')).toMatchObject({ reason: 'stop' })
+      expect(client.transcript.some((m) => m.type === 'approval.requested')).toBe(false)
+      expect(JSON.stringify(client.transcript.find((m) => m.type === 'tool.result'))).toContain('Denied by rule')
+      expect(existsSync(join(scenario.projectRoot, 'SET_BLOCKED'))).toBe(false)
+      await closeSession(client, 5)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('refuses a mutating command in plan mode at dispatch, without an approval', async () => {
+    const script = [...shellScript('touch PLAN_SHOULD_NOT_RUN', 'Plan only.'), { chunks: [{ content: 'Listing instead.' }, { finish: 'stop' }] }]
+    const scenario = await startScenario(script, 'plan')
+    try {
+      const { client } = scenario
+      client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'Create a file' })
+      await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 3)
+      expect(await client.next((m) => m.type === 'turn.finished')).toMatchObject({ reason: 'stop' })
+      expect(client.transcript.filter((m) => m.type === 'approval.requested')).toHaveLength(0)
+      const result = client.transcript.find((m) => m.type === 'tool.result')
+      expect(result).toMatchObject({ result: { isError: true } })
+      expect(JSON.stringify(result)).toContain('Plan mode')
+      expect(existsSync(join(scenario.projectRoot, 'PLAN_SHOULD_NOT_RUN'))).toBe(false)
+
+      // The session survives its refusal and takes the next turn.
+      client.send({ type: 'user.message', id: 4, sessionId: SESSION, text: 'Read the file list instead' })
+      await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 4)
+      expect(await client.next((m) => m.type === 'turn.finished')).toMatchObject({ reason: 'stop' })
+      await closeSession(client, 5)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('holds a build-mode patch for the desk and applies it after acceptAll', async () => {
+    const script: MockReply[] = [
+      {
+        chunks: [
+          {
+            toolCall: {
+              id: 'call_write',
+              name: 'write_file',
+              arguments: JSON.stringify({ path: 'patched.txt', content: 'written after approval\n' })
+            }
+          },
+          { finish: 'tool_calls' }
+        ]
+      },
+      // AgentCore asks for verification after a mutation: read the file back, then answer.
+      {
+        chunks: [
+          { toolCall: { id: 'call_read', name: 'read_file', arguments: JSON.stringify({ path: 'patched.txt' }) } },
+          { finish: 'tool_calls' }
+        ]
+      },
+      { chunks: [{ content: 'Wrote the file.' }, { finish: 'stop' }] }
+    ]
+    const scenario = await startScenario(script, 'build')
+    try {
+      const { client } = scenario
+      client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'Write patched.txt' })
+      await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 3)
+      const requested = await client.next((m) => m.type === 'patch.requested')
+      const request = requested as Extract<ServerMessage, { type: 'patch.requested' }>
+      expect(request.path).toContain('patched.txt')
+      expect(request.diff).toContain('written after approval')
+      // Blocked on the desk: nothing is on disk while the review is open.
+      expect(existsSync(join(scenario.projectRoot, 'patched.txt'))).toBe(false)
+      expect(scenario.mock.requests).toHaveLength(1)
+      const accepted = client.transcript.filter((m) => m.type === 'turn.accepted')
+      expect(accepted).toHaveLength(1)
+
+      client.send({ type: 'patch.decision', id: 5, sessionId: SESSION, requestId: request.id, decision: 'acceptAll' })
+      expect(await client.next((m) => m.type === 'patch.settled')).toMatchObject({ id: request.id, decision: 'acceptAll' })
+      expect(await client.next((m) => m.type === 'turn.finished')).toMatchObject({ reason: 'stop' })
+      expect(existsSync(join(scenario.projectRoot, 'patched.txt'))).toBe(true)
+      await closeSession(client, 6)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('rejects a build-mode patch with the engine refusal and no files modified', async () => {
+    const script: MockReply[] = [
+      {
+        chunks: [
+          {
+            toolCall: {
+              id: 'call_write',
+              name: 'write_file',
+              arguments: JSON.stringify({ path: 'rejected.txt', content: 'never written\n' })
+            }
+          },
+          { finish: 'tool_calls' }
+        ]
+      },
+      {
+        chunks: [
+          { toolCall: { id: 'call_read', name: 'read_file', arguments: JSON.stringify({ path: 'rejected.txt' }) } },
+          { finish: 'tool_calls' }
+        ]
+      },
+      { chunks: [{ content: 'Left it alone.' }, { finish: 'stop' }] }
+    ]
+    const scenario = await startScenario(script, 'build')
+    try {
+      const { client } = scenario
+      client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'Write rejected.txt' })
+      await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 3)
+      const requested = await client.next((m) => m.type === 'patch.requested')
+      const request = requested as Extract<ServerMessage, { type: 'patch.requested' }>
+
+      client.send({ type: 'patch.decision', id: 5, sessionId: SESSION, requestId: request.id, decision: 'rejectAll' })
+      expect(await client.next((m) => m.type === 'patch.settled')).toMatchObject({ id: request.id, decision: 'rejectAll' })
+      expect(await client.next((m) => m.type === 'turn.finished')).toMatchObject({ reason: 'stop' })
+      const result = client.transcript.find((m) => m.type === 'tool.result')
+      expect(result).toMatchObject({ result: { isError: true } })
+      expect(JSON.stringify(result)).toContain('User rejected changes to')
+      expect(existsSync(join(scenario.projectRoot, 'rejected.txt'))).toBe(false)
+      await closeSession(client, 6)
     } finally {
       await scenario.finish()
     }

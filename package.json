@@ -26,7 +26,8 @@
     "smoke:gallery": "electron-vite build && VIBECODE2_SMOKE=gallery electron .",
     "smoke:instrument": "electron-vite build && VIBECODE2_SMOKE=instrument electron .",
     "smoke:modes": "electron-vite build && VIBECODE2_SMOKE=modes electron .",
-    "smoke:sessions": "electron-vite build && node scripts/smoke-sessions.mjs"
+    "smoke:sessions": "electron-vite build && node scripts/smoke-sessions.mjs",
+    "smoke:permissions": "electron-vite build && node scripts/smoke-permissions.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

@@ -39,6 +39,17 @@ public enum ProtocolV0 {
         case deny = "deny"
     }
 
+    public enum PatchDecision: String, Codable, Sendable, Equatable, CaseIterable {
+        case acceptAll = "acceptAll"
+        case rejectAll = "rejectAll"
+    }
+
+    public enum RuleKind: String, Codable, Sendable, Equatable, CaseIterable {
+        case deny = "deny"
+        case ask = "ask"
+        case allow = "allow"
+    }
+
     public enum BackendKind: String, Codable, Sendable, Equatable, CaseIterable {
         case ollama = "ollama"
         case unslothStudio = "unslothStudio"
@@ -113,6 +124,26 @@ public enum ProtocolV0 {
         }
     }
 
+    public struct PermissionRule: Codable, Sendable, Equatable {
+        public var kind: RuleKind
+        public var tool: String?
+        public var commandContains: String?
+        public var ruleContent: String?
+        public var commandPrefix: String?
+        public var host: String?
+        public var domain: String?
+
+        public init(kind: RuleKind, tool: String? = nil, commandContains: String? = nil, ruleContent: String? = nil, commandPrefix: String? = nil, host: String? = nil, domain: String? = nil) {
+            self.kind = kind
+            self.tool = tool
+            self.commandContains = commandContains
+            self.ruleContent = ruleContent
+            self.commandPrefix = commandPrefix
+            self.host = host
+            self.domain = domain
+        }
+    }
+
     public struct HelloRequest: Codable, Sendable, Equatable {
         public var type: String = "hello"
         public var id: Int?
@@ -137,8 +168,9 @@ public enum ProtocolV0 {
         public var model: ModelSpec
         public var permission: ExecutionMode
         public var effort: ThinkingEffort?
+        public var rules: [PermissionRule]?
 
-        public init(id: Int? = nil, sessionId: String, projectRoot: String, backend: BackendConfig, model: ModelSpec, permission: ExecutionMode, effort: ThinkingEffort? = nil) {
+        public init(id: Int? = nil, sessionId: String, projectRoot: String, backend: BackendConfig, model: ModelSpec, permission: ExecutionMode, effort: ThinkingEffort? = nil, rules: [PermissionRule]? = nil) {
             self.id = id
             self.sessionId = sessionId
             self.projectRoot = projectRoot
@@ -146,6 +178,35 @@ public enum ProtocolV0 {
             self.model = model
             self.permission = permission
             self.effort = effort
+            self.rules = rules
+        }
+    }
+
+    public struct PermissionsSetRequest: Codable, Sendable, Equatable {
+        public var type: String = "permissions.set"
+        public var id: Int?
+        public var sessionId: String
+        public var rules: [PermissionRule]
+
+        public init(id: Int? = nil, sessionId: String, rules: [PermissionRule]) {
+            self.id = id
+            self.sessionId = sessionId
+            self.rules = rules
+        }
+    }
+
+    public struct PatchDecisionRequest: Codable, Sendable, Equatable {
+        public var type: String = "patch.decision"
+        public var id: Int?
+        public var sessionId: String
+        public var requestId: String
+        public var decision: PatchDecision
+
+        public init(id: Int? = nil, sessionId: String, requestId: String, decision: PatchDecision) {
+            self.id = id
+            self.sessionId = sessionId
+            self.requestId = requestId
+            self.decision = decision
         }
     }
 
@@ -554,6 +615,32 @@ public enum ProtocolV0 {
         }
     }
 
+    public struct PatchRequestedEvent: Codable, Sendable, Equatable {
+        public var type: String = "patch.requested"
+        public var id: String
+        public var path: String
+        public var diff: String
+        public var fileCount: Int
+
+        public init(id: String, path: String, diff: String, fileCount: Int) {
+            self.id = id
+            self.path = path
+            self.diff = diff
+            self.fileCount = fileCount
+        }
+    }
+
+    public struct PatchSettledEvent: Codable, Sendable, Equatable {
+        public var type: String = "patch.settled"
+        public var id: String
+        public var decision: PatchDecision
+
+        public init(id: String, decision: PatchDecision) {
+            self.id = id
+            self.decision = decision
+        }
+    }
+
     public struct ContextCompactedEvent: Codable, Sendable, Equatable {
         public var type: String = "context.compacted"
         public var summaryPreview: String
@@ -631,6 +718,8 @@ public enum ProtocolV0 {
     public enum ClientMessage: Sendable, Equatable {
         case hello(HelloRequest)
         case sessionStart(SessionStartRequest)
+        case permissionsSet(PermissionsSetRequest)
+        case patchDecision(PatchDecisionRequest)
         case userMessage(UserMessageRequest)
         case approvalDecision(ApprovalDecisionRequest)
         case questionAnswer(QuestionAnswerRequest)
@@ -650,6 +739,8 @@ public enum ProtocolV0 {
             switch probe.type {
             case "hello": return .hello(try JSONDecoder().decode(HelloRequest.self, from: data))
             case "session.start": return .sessionStart(try JSONDecoder().decode(SessionStartRequest.self, from: data))
+            case "permissions.set": return .permissionsSet(try JSONDecoder().decode(PermissionsSetRequest.self, from: data))
+            case "patch.decision": return .patchDecision(try JSONDecoder().decode(PatchDecisionRequest.self, from: data))
             case "user.message": return .userMessage(try JSONDecoder().decode(UserMessageRequest.self, from: data))
             case "approval.decision": return .approvalDecision(try JSONDecoder().decode(ApprovalDecisionRequest.self, from: data))
             case "question.answer": return .questionAnswer(try JSONDecoder().decode(QuestionAnswerRequest.self, from: data))

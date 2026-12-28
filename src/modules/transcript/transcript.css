@@ -682,6 +682,10 @@
   color: var(--vc-accent);
 }
 
+.vc-question--answered {
+  animation: vc-receipt-settle var(--vc-t-slow) var(--vc-ease) both;
+}
+
 .vc-question--answered .vc-question__title {
   color: var(--vc-ink-soft);
 }
@@ -706,7 +710,7 @@
 
 .vc-approval--settled {
   border-color: var(--vc-hairline);
-  opacity: 0.78;
+  opacity: 0.62;
   animation: vc-receipt-settle var(--vc-t-slow) var(--vc-ease) both;
 }
 
@@ -715,7 +719,7 @@
     opacity: 1;
   }
   to {
-    opacity: 0.78;
+    opacity: 0.62;
   }
 }
 
@@ -792,6 +796,181 @@
   font-family: var(--vc-font-ui);
   font-size: 12.5px;
   color: var(--vc-muted);
+}
+
+/* A quiet settled receipt holds full presence briefly, then settles back. */
+.vc-approval-receipt,
+.vc-patch-receipt {
+  animation: vc-receipt-dim var(--vc-t-slow) var(--vc-ease) 900ms both;
+}
+
+@keyframes vc-receipt-dim {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.6;
+  }
+}
+
+/* Rule suggestion from a pending shell approval — one click adds the allow prefix. */
+.vc-approval__suggestion {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 4px 8px;
+  border: var(--vc-hairline-width) solid color-mix(in srgb, var(--vc-accent) 35%, var(--vc-hairline));
+  border-radius: var(--vc-radius-control);
+  background: var(--vc-accent-soft);
+  color: var(--vc-ink);
+  font-family: var(--vc-font-ui);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background var(--vc-t-fast) var(--vc-ease), border-color var(--vc-t-fast) var(--vc-ease);
+}
+
+.vc-approval__suggestion:hover {
+  border-color: var(--vc-accent);
+}
+
+.vc-approval__suggestion:focus-visible {
+  outline: 2px solid var(--vc-focus-ring);
+  outline-offset: 1px;
+}
+
+.vc-approval__suggestion-hint {
+  color: var(--vc-muted);
+  font-size: 12px;
+}
+
+/* ── Patch review row ──────────────────────────────────────────────────────── */
+
+.vc-patch__diff {
+  max-height: 320px;
+  overflow: auto;
+  border: var(--vc-hairline-width) solid var(--vc-hairline);
+  border-radius: var(--vc-radius-control);
+}
+
+.vc-patch--settled .vc-approval__glyph {
+  color: var(--vc-muted);
+}
+
+/* ── Plan card ─────────────────────────────────────────────────────────────── */
+
+.vc-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: var(--vc-space-3) var(--vc-space-4);
+  border: var(--vc-hairline-width) solid var(--vc-hairline);
+  border-radius: var(--vc-radius-card);
+  background: var(--vc-surface);
+  font-family: var(--vc-font-ui);
+  font-size: var(--vc-text-ui);
+}
+
+.vc-plan__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.vc-plan__glyph {
+  flex: none;
+  color: var(--vc-accent);
+}
+
+.vc-plan__title {
+  font-weight: 600;
+  color: var(--vc-ink);
+}
+
+.vc-plan__head .vc-badge {
+  margin-left: auto;
+}
+
+.vc-plan__bar {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--vc-hairline);
+  overflow: hidden;
+}
+
+.vc-plan__bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--vc-accent);
+  transition: width var(--vc-t-slow) var(--vc-ease);
+}
+
+.vc-plan__steps {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vc-plan__step {
+  display: grid;
+  grid-template-columns: 16px auto 1fr;
+  gap: 8px;
+  align-items: baseline;
+  line-height: var(--vc-leading-ui);
+}
+
+.vc-plan__marker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 16px;
+}
+
+.vc-plan__todo {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--vc-muted);
+  border-radius: 2px;
+}
+
+.vc-plan__skip {
+  color: var(--vc-muted);
+}
+
+.vc-plan__step-id {
+  color: var(--vc-muted);
+  font-family: var(--vc-font-mono);
+  font-size: var(--vc-text-mono);
+}
+
+.vc-plan__step-text {
+  color: var(--vc-ink);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.vc-plan__step--done .vc-plan__step-text {
+  color: var(--vc-muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--vc-muted) 55%, transparent);
+}
+
+.vc-plan__step--inProgress .vc-plan__step-text {
+  font-weight: 600;
+}
+
+.vc-plan__step--skipped .vc-plan__step-text {
+  color: var(--vc-muted);
+}
+
+.vc-plan__step-result {
+  color: var(--vc-muted);
+  font-size: 12.5px;
 }
 
 /* ── Info row ───────────────────────────────────────────────────────────────── */
@@ -1053,5 +1232,16 @@
   to {
     opacity: 1;
     transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vc-approval--settled,
+  .vc-approval-receipt,
+  .vc-patch-receipt,
+  .vc-question--answered,
+  .vc-plan__bar-fill {
+    animation: none;
+    transition: none;
   }
 }

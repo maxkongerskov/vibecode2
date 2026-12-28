@@ -1,7 +1,7 @@
 // Workspace record shapes shared by the main-side store, the git worktree operations
 // and the IPC surface. Plain data only — the renderer mirrors these structurally in the
 // preload contract (`src/preload/api.d.ts`) so preload never imports main code.
-import type { BackendConfig } from '@modules/protocol'
+import type { BackendConfig, PermissionRule as ProtocolPermissionRule, RuleKind } from '@modules/protocol'
 
 export const WORKSPACE_MODES_THINK = ['off', 'low', 'medium', 'high', 'max'] as const
 export const WORKSPACE_MODES_VERBOSE = ['quiet', 'standard', 'verbose'] as const
@@ -74,6 +74,31 @@ export interface ConversationFile {
   blocks: unknown[]
 }
 
+/** AgentCore permissions.json v1 rule kind (Phase 7 — rule editor). */
+export const PERMISSION_RULE_KINDS = ['deny', 'ask', 'allow'] as const
+export type PermissionRuleKind = RuleKind
+
+/**
+ * One AgentCore permission rule, stored per bound project root and sent to the sidecar,
+ * which materialises it into `<workdir>/.vibecoder/permissions.json` for the engine's
+ * `PermissionRules.load` (the engine's own grammar: tool, ruleContent prefix/host glob,
+ * commandContains substring; `commandPrefix`/`host`/`domain` accepted as aliases).
+ */
+export type PermissionRule = ProtocolPermissionRule
+
+/** Recently-blocked log entry: mirrors AgentCore's BlockedActionLog vocabulary. */
+export interface BlockedEntry {
+  id: string
+  timestamp: string
+  tool: string
+  subject: string
+  /** `denied` — refused at dispatch (rule/plan/ask gate); `ask_denied` — the user said no. */
+  outcome: 'denied' | 'ask_denied'
+  reason: string
+  projectRoot: string
+  sessionId?: string
+}
+
 export interface WorkspaceSnapshot {
   ok: boolean
   storePath: string
@@ -82,6 +107,10 @@ export interface WorkspaceSnapshot {
   /** Per-project modes, raw serialized strings keyed by project root. */
   modes: Record<string, string>
   settings: AppSettings
+  /** Per-project permission rules keyed by bound project root (Phase 7). */
+  permissionRules: Record<string, PermissionRule[]>
+  /** Newest-first recently-blocked log, capped in the store (Phase 7). */
+  blocked: BlockedEntry[]
 }
 
 export interface WorktreeFileChange {

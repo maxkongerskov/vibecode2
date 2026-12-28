@@ -5,7 +5,8 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Button, useToast } from '@modules/design-system'
 import { shortWorktreeBranch } from '@modules/composer'
-import type { BackendKind } from '@modules/protocol'
+import type { BackendKind, PermissionRule } from '@modules/protocol'
+import type { BlockedEntry } from '@modules/permissions'
 import {
   DeskController,
   DeskView,
@@ -14,6 +15,7 @@ import {
   type WorkspaceSession
 } from '@modules/session'
 import { Palette, type PaletteAction } from './Palette'
+import { PermissionsSheet } from './PermissionsSheet'
 import { ReviewSheet } from './ReviewSheet'
 import { SettingsSheet } from './SettingsSheet'
 import { Sidebar, type SidebarSection } from './Sidebar'
@@ -43,10 +45,25 @@ interface DeskHostProps {
   title: ReactNode
   onFirstMessage(text: string): void
   onReviewWorktree(): void
+  rules: PermissionRule[]
+  onRulesChange(rules: PermissionRule[]): void
+  onOpenPermissions(): void
+  onBlocked(entry: BlockedEntry): void
 }
 
 /** One chat's live desk: its own DeskController over the workspace mode store. */
-function DeskHost({ controller, session, initialBlocks, title, onFirstMessage, onReviewWorktree }: DeskHostProps) {
+function DeskHost({
+  controller,
+  session,
+  initialBlocks,
+  title,
+  onFirstMessage,
+  onReviewWorktree,
+  rules,
+  onRulesChange,
+  onOpenPermissions,
+  onBlocked
+}: DeskHostProps) {
   const [desk] = useState(() => new DeskController({ storage: controller.modeStorage() }))
   // Freeze the connect inputs the chat was opened with. The desk checkpoints its active
   // model (and resolved backend) back into the session record; feeding those store
@@ -84,6 +101,10 @@ function DeskHost({ controller, session, initialBlocks, title, onFirstMessage, o
           : null
       }
       onFirstMessage={onFirstMessage}
+      rules={rules}
+      onRulesChange={onRulesChange}
+      onOpenPermissions={onOpenPermissions}
+      onBlocked={onBlocked}
       hint="Local models only · this chat is saved on this Mac"
     />
   )
@@ -99,6 +120,7 @@ export function WorkspaceShell() {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [reviewSessionId, setReviewSessionId] = useState<string | null>(null)
+  const [permissionsOpen, setPermissionsOpen] = useState(false)
   const [restore, setRestore] = useState<Restore | null>(null)
   const [binding, setBinding] = useState(false)
 
@@ -247,6 +269,30 @@ export function WorkspaceShell() {
 
   const reviewSession = reviewSessionId ? ws.sessions.find((session) => session.id === reviewSessionId) ?? null : null
 
+  // Phase 7: rules and the blocked log belong to the bound project folder (not a worktree).
+  const rulesRoot = activeSession?.projectRoot ?? activeProject?.root ?? ''
+  const projectRules = rulesRoot ? ws.permissionRules[rulesRoot] ?? [] : []
+
+  const saveRules = useCallback(
+    async (root: string, next: PermissionRule[]): Promise<void> => {
+      const ok = await controller.setPermissionRules(root, next)
+      if (!ok) notify('Could not save the permission rules.', 'err')
+    },
+    [controller, notify]
+  )
+
+  const recordBlocked = useCallback(
+    (entry: BlockedEntry): void => {
+      controller.recordBlocked(entry)
+    },
+    [controller]
+  )
+
+  const clearBlocked = async (): Promise<void> => {
+    const ok = await controller.clearBlocked()
+    notify(ok ? 'Cleared the blocked log.' : 'The blocked log is already empty.', ok ? 'ok' : 'warn')
+  }
+
   if (!ws.loaded) {
     return (
       <div className="vc-shell vc-shell--loading" data-testid="shell" data-loaded="false">
@@ -301,6 +347,17 @@ export function WorkspaceShell() {
             : [])
         ]
       : []),
+    ...(activeProject
+      ? [
+          {
+            id: 'permissions',
+            label: 'Permission rules and recently blocked',
+            hint: activeProject.name,
+            icon: 'shield' as const,
+            run: () => setPermissionsOpen(true)
+          }
+        ]
+      : []),
     { id: 'settings', label: 'Open settings', icon: 'settings', run: () => setSettingsOpen(true) }
   ]
 
@@ -337,6 +394,10 @@ export function WorkspaceShell() {
               void controller.noteFirstMessage(activeSession.id, text)
             }}
             onReviewWorktree={() => setReviewSessionId(activeSession.id)}
+            rules={projectRules}
+            onRulesChange={(next) => void saveRules(rulesRoot, next)}
+            onOpenPermissions={() => setPermissionsOpen(true)}
+            onBlocked={recordBlocked}
           />
         ) : activeSession ? (
           <div className="vc-shell__restoring" data-testid="shell-restoring">
@@ -400,6 +461,18 @@ export function WorkspaceShell() {
         onDefaultBackend={(kind: BackendKind) => void controller.setDefaultBackend(kind)}
         onTheme={(theme: ThemeChoice) => void controller.setTheme(theme)}
       />
+      {activeProject ? (
+        <PermissionsSheet
+          open={permissionsOpen}
+          onClose={() => setPermissionsOpen(false)}
+          projectName={activeProject.name}
+          projectRoot={rulesRoot}
+          rules={projectRules}
+          blocked={ws.blocked}
+          onSaveRules={(next) => void saveRules(rulesRoot, next)}
+          onClearBlocked={() => void clearBlocked()}
+        />
+      ) : null}
       {reviewSession ? (
         <ReviewSheet
           controller={controller}

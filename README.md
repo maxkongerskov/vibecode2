@@ -10,7 +10,7 @@ telemetry.
 
 ## Status
 
-**Phase 6 — sessions, sidebar, projects.** `protocol/v0` (Phase 1) is
+**Phase 7 — approvals and safety.** `protocol/v0` (Phase 1) is
 defined once in `protocol/v0/protocol.json` and generated into TypeScript and Swift; the
 `vibecode2-headless` sidecar drives the pinned `AgentCore` loop over NDJSON with
 deterministic fixtures under `fixtures/transcripts/`, and opens every named local
@@ -34,7 +34,18 @@ VibeCode2's own store (`~/Library/Application Support/VibeCode2/`): projects, th
 index, per-project modes, settings and each conversation's transcript, so a relaunch
 restores the transcript, modes and worktree. `npm run smoke:sessions` proves the Phase 6
 gate: create → chat → quit → relaunch → restored; worktree created, review sheet shows
-the diff, merge lands it in the project.
+the diff, merge lands it in the project. Phase 7 is safety made visible: the in-thread
+approval row (Deny · Allow once · Always allow · Never allow, with a prefix suggestion
+that writes the rule and allows this turn), patch review that holds the write until you
+decide, settled receipts that fade once they stop mattering, a Permissions sheet with a
+rule editor (deny/ask/allow over AgentCore's own grammar, written to
+`<project>/.vibecoder/permissions.json` tagged `vibecode2`) and a recently-blocked log,
+plus the plan surfaces — a read-only badge in the header and a live plan card folded from
+the engine's checklist. Decisions go back over the protocol (`approval.decision`,
+`patch.decision`, `permissions.set`); refusals come from the engine, never from a
+fabricated one. `npm run smoke:permissions` proves the Phase 7 gate: ask-first blocks the
+turn until you answer, deny produces the engine's refusal and a blocked-log entry, and
+plan-only refuses a mutating command at dispatch.
 
 ## Documents
 
@@ -55,6 +66,7 @@ npm run smoke:gallery  # build, open #/gallery, capture fixture replays (light/d
 npm run smoke:instrument # build, open #/instrument, capture HUD + state line, live replay/stop
 npm run smoke:modes    # build, open #/desk against the real sidecar + scripted mock backend; drive the chips
 npm run smoke:sessions # build, two Electron launches over one scratch store: create → chat → quit → relaunch → review → merge
+npm run smoke:permissions # build, drive ask-first → allow/deny → rule written → plan refusal → permissions sheet, over the real sidecar
 ```
 
 Requires Node 22+ on macOS and `git` for project worktrees. The sidecar additionally needs

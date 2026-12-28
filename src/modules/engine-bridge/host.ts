@@ -6,6 +6,8 @@ import type {
   BackendConfig,
   ExecutionMode,
   ModelSpec,
+  PatchDecision,
+  PermissionRule,
   ServerMessage,
   SessionStartedReply,
   ThinkingEffort,
@@ -21,6 +23,8 @@ export interface EngineStartInput {
   model: ModelSpec
   permission: ExecutionMode
   effort?: ThinkingEffort
+  /** Project permission rules materialised by the sidecar for this session (Phase 7). */
+  rules?: PermissionRule[]
 }
 
 export interface EngineStartResult {
@@ -37,6 +41,8 @@ export type EngineCommand =
   | { type: 'model.set'; model?: ModelSpec; backend?: BackendConfig }
   | { type: 'approval.decision'; requestId: string; decision: ApprovalDecision }
   | { type: 'question.answer'; requestId: string; answer: string }
+  | { type: 'patch.decision'; requestId: string; decision: PatchDecision }
+  | { type: 'permissions.set'; rules: PermissionRule[] }
   | { type: 'cancel' }
   | { type: 'close' }
 
@@ -112,7 +118,8 @@ export class EngineHost {
       backend: input.backend,
       model: input.model,
       permission: input.permission,
-      ...(input.effort !== undefined ? { effort: input.effort } : {})
+      ...(input.effort !== undefined ? { effort: input.effort } : {}),
+      ...(input.rules !== undefined ? { rules: input.rules } : {})
     }))
     if (!started.ok) return { ok: false, code: started.code, message: started.message }
     if (started.reply.type !== 'session.started') {
@@ -207,6 +214,25 @@ export class EngineHost {
           sessionId,
           requestId: command.requestId,
           answer: command.answer
+        }))
+        return ackResult(result)
+      }
+      case 'patch.decision': {
+        const result = await channel.request((id) => ({
+          type: 'patch.decision',
+          id,
+          sessionId,
+          requestId: command.requestId,
+          decision: command.decision
+        }))
+        return ackResult(result)
+      }
+      case 'permissions.set': {
+        const result = await channel.request((id) => ({
+          type: 'permissions.set',
+          id,
+          sessionId,
+          rules: command.rules
         }))
         return ackResult(result)
       }

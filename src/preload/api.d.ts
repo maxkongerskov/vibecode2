@@ -7,6 +7,8 @@ import type {
   BackendConfig,
   ExecutionMode,
   ModelSpec,
+  PatchDecision,
+  PermissionRule,
   ServerMessage,
   ThinkingEffort
 } from '@modules/protocol'
@@ -18,6 +20,7 @@ export interface EngineStartInputView {
   model: ModelSpec
   permission: ExecutionMode
   effort?: ThinkingEffort
+  rules?: PermissionRule[]
 }
 
 export interface EngineStartResultView {
@@ -34,6 +37,8 @@ export type EngineCommandView =
   | { type: 'model.set'; model?: ModelSpec; backend?: BackendConfig }
   | { type: 'approval.decision'; requestId: string; decision: ApprovalDecision }
   | { type: 'question.answer'; requestId: string; answer: string }
+  | { type: 'patch.decision'; requestId: string; decision: PatchDecision }
+  | { type: 'permissions.set'; rules: PermissionRule[] }
   | { type: 'cancel' }
   | { type: 'close' }
 
@@ -133,6 +138,17 @@ export interface ConversationView {
   blocks: unknown[]
 }
 
+export interface BlockedEntryView {
+  id: string
+  timestamp: string
+  tool: string
+  subject: string
+  outcome: 'denied' | 'ask_denied'
+  reason: string
+  projectRoot: string
+  sessionId?: string
+}
+
 export interface WorkspaceSnapshotView {
   ok: boolean
   storePath: string
@@ -140,6 +156,8 @@ export interface WorkspaceSnapshotView {
   sessions: SessionRecordView[]
   modes: Record<string, string>
   settings: AppSettingsView
+  permissionRules?: Record<string, PermissionRule[]>
+  blocked?: BlockedEntryView[]
 }
 
 export interface WorkspaceProjectResultView {
@@ -204,6 +222,9 @@ export interface WorkspaceBridge {
   reviewWorktree(sessionId: string): Promise<WorktreeReviewView>
   mergeWorktree(sessionId: string, message?: string): Promise<WorktreeActionResultView>
   discardWorktree(sessionId: string): Promise<WorktreeActionResultView>
+  setPermissionRules(projectRoot: string, rules: PermissionRule[]): Promise<boolean>
+  recordBlocked(entry: BlockedEntryView): Promise<boolean>
+  clearBlocked(): Promise<boolean>
 }
 
 export interface VibeBridge {

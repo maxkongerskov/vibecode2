@@ -67,6 +67,9 @@ export interface ComposerProps {
   onTestConnection?(): void
   /** Session worktree chip (Phase 6): clicking it opens the review sheet. */
   worktree?: ComposerWorktree | null
+  /** Permission-rules chip (Phase 7): opens the permissions sheet; count from the store. */
+  ruleCount?: number
+  onOpenPermissions?(): void
   onAttach?(): void
   onMention?(): void
   placeholder?: string
@@ -115,6 +118,8 @@ export function Composer({
   connection = null,
   onTestConnection,
   worktree = null,
+  ruleCount = 0,
+  onOpenPermissions,
   onAttach,
   onMention,
   placeholder = 'Ask, plan, or paste a diff…',
@@ -263,6 +268,15 @@ export function Composer({
               up
               tone={modes.permission === 'yolo' ? 'warn' : 'default'}
             />
+            {onOpenPermissions ? (
+              <Chip
+                icon="shield"
+                label="Rules"
+                value={ruleCount > 0 ? `${ruleCount}` : 'None'}
+                onClick={onOpenPermissions}
+                ariaLabel="Rules"
+              />
+            ) : null}
             {worktree ? (
               <Chip
                 icon="git-branch"

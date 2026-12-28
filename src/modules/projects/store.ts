@@ -8,14 +8,19 @@ import { dirname, join } from 'node:path'
 import {
   DEFAULT_SETTINGS,
   type AppSettings,
+  type BlockedEntry,
   type ConversationFile,
+  type PermissionRule,
   type ProjectRecord,
   type SessionRecord,
   type WorkspaceSnapshot
 } from './types'
 import {
+  sanitizeBlockedEntry,
+  sanitizeBlockedLog,
   sanitizeConversation,
   sanitizeModesMap,
+  sanitizePermissionRulesMap,
   sanitizeProjectRecord,
   sanitizeSessionId,
   sanitizeSessionRecord,
@@ -72,6 +77,14 @@ export class WorkspaceStore {
 
   get settingsFile(): string {
     return join(this.dir, 'settings.json')
+  }
+
+  get permissionsFile(): string {
+    return join(this.dir, 'permissions.json')
+  }
+
+  get blockedFile(): string {
+    return join(this.dir, 'blocked.json')
   }
 
   conversationFile(id: string): string | null {
@@ -162,6 +175,47 @@ export class WorkspaceStore {
     return true
   }
 
+  readPermissionRules(): Record<string, PermissionRule[]> {
+    const file = asRecord(readJson(this.permissionsFile))
+    return sanitizePermissionRulesMap(file?.projects)
+  }
+
+  writePermissionRules(projects: Record<string, PermissionRule[]>): void {
+    writeJson(this.permissionsFile, { version: STORE_VERSION, projects })
+  }
+
+  /** Replace one project's rules (empty removes the key). Rules are already sanitised by IPC. */
+  setPermissionRules(projectRoot: string, rules: PermissionRule[]): boolean {
+    const map = this.readPermissionRules()
+    if (rules.length === 0) delete map[projectRoot]
+    else map[projectRoot] = rules
+    this.writePermissionRules(map)
+    return true
+  }
+
+  readBlocked(): BlockedEntry[] {
+    const file = asRecord(readJson(this.blockedFile))
+    return sanitizeBlockedLog(file?.entries)
+  }
+
+  writeBlocked(entries: BlockedEntry[]): void {
+    writeJson(this.blockedFile, { version: STORE_VERSION, entries })
+  }
+
+  /** Prepend one blocked entry (newest first, capped at 200). */
+  recordBlocked(entry: BlockedEntry): boolean {
+    const safe = sanitizeBlockedEntry(entry)
+    if (!safe) return false
+    const next = [safe, ...this.readBlocked().filter((existing) => existing.id !== safe.id)].slice(0, 200)
+    this.writeBlocked(next)
+    return true
+  }
+
+  clearBlocked(): boolean {
+    this.writeBlocked([])
+    return true
+  }
+
   load(): WorkspaceSnapshot {
     return {
       ok: true,
@@ -169,7 +223,9 @@ export class WorkspaceStore {
       projects: this.readProjects(),
       sessions: this.readSessions(),
       modes: this.readModes(),
-      settings: this.readSettings()
+      settings: this.readSettings(),
+      permissionRules: this.readPermissionRules(),
+      blocked: this.readBlocked()
     }
   }
 }

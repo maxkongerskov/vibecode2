@@ -20,8 +20,13 @@ actor Sidecar {
         var model: ProtocolV0.ModelSpec
         var permission: ProtocolV0.ExecutionMode
         var effort: ProtocolV0.ThinkingEffort?
+        var rules: [ProtocolV0.PermissionRule]
         var conversation: Conversation
     }
+
+    /// Marker that lets the sidecar update its own rules in a permissions.json that
+    /// also carries rules written by other tools, without touching theirs.
+    private static let ruleSource = "vibecode2"
 
     private var session: LiveSession?
     private var activeTask: Task<Void, Never>?
@@ -103,6 +108,10 @@ actor Sidecar {
             await handleApprovalDecision(request, replyTo: replyTo)
         case .questionAnswer(let request):
             await handleQuestionAnswer(request, replyTo: replyTo)
+        case .permissionsSet(let request):
+            handlePermissionsSet(request, replyTo: replyTo)
+        case .patchDecision(let request):
+            await handlePatchDecision(request, replyTo: replyTo)
         case .cancel(let request):
             await handleCancel(request, replyTo: replyTo)
         case .modeSet(let request):
@@ -202,6 +211,15 @@ actor Sidecar {
         // turns it on for every session.
         settings.toolEnabled["ask_user"] = true
 
+        let rules = request.rules ?? []
+        do {
+            try Self.materializeRules(rules, in: rootURL)
+        } catch {
+            try? FileManager.default.removeItem(at: scratch)
+            sendError(replyTo, .internal, "could not write permission rules: \(error.localizedDescription)")
+            return
+        }
+
         var model = request.model
         model.id = modelId
         let conversation = Conversation(
@@ -220,6 +238,7 @@ actor Sidecar {
             model: model,
             permission: request.permission,
             effort: request.effort,
+            rules: rules,
             conversation: conversation)
 
         let thinkingSupported = ThinkingModelScanner.detect(modelId: modelId) != nil
@@ -351,6 +370,80 @@ actor Sidecar {
         ack(replyTo)
     }
 
+    private func handlePermissionsSet(_ request: ProtocolV0.PermissionsSetRequest, replyTo: Int?) {
+        guard let live = requireSession(request.sessionId, replyTo: replyTo) else { return }
+        do {
+            try Self.materializeRules(request.rules, in: live.projectRoot)
+        } catch {
+            sendError(replyTo, .internal, "could not write permission rules: \(error.localizedDescription)")
+            return
+        }
+        session?.rules = request.rules
+        ack(replyTo)
+    }
+
+    private func handlePatchDecision(_ request: ProtocolV0.PatchDecisionRequest, replyTo: Int?) async {
+        guard requireSession(request.sessionId, replyTo: replyTo) != nil else { return }
+        guard let id = UUID(uuidString: request.requestId) else {
+            sendError(replyTo, .bad_request, "requestId is not a UUID: \(request.requestId)")
+            return
+        }
+        let decision: PatchDecision = request.decision == .acceptAll ? .acceptAll : .rejectAll
+        guard await desk.decidePatch(id, decision) else {
+            sendError(replyTo, .invalid_state, "no pending patch with id \(request.requestId)")
+            return
+        }
+        ack(replyTo)
+    }
+
+    // MARK: - permission rules on disk
+
+    /// Materialise VibeCode2's rules into `<projectRoot>/.vibecoder/permissions.json`,
+    /// the project-scoped path AgentCore's `PermissionRules.load` reads every turn.
+    /// Rules already in the file that were not written by the sidecar stay untouched:
+    /// VibeCode2 adds or removes only entries tagged `source: "vibecode2"`.
+    static func materializeRules(_ rules: [ProtocolV0.PermissionRule], in rootURL: URL) throws {
+        let dir = rootURL.appendingPathComponent(".vibecoder", isDirectory: true)
+        let file = dir.appendingPathComponent("permissions.json")
+        let fm = FileManager.default
+        var root: [String: Any] = [:]
+        let existed = fm.fileExists(atPath: file.path)
+        if existed {
+            let data = try Data(contentsOf: file)
+            guard let parsed = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw NSError(
+                    domain: "vibecode2-headless", code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "existing .vibecoder/permissions.json is not a JSON object"])
+            }
+            root = parsed
+        }
+        let existing = root["rules"] as? [[String: Any]] ?? []
+        let foreign = existing.filter { ($0["source"] as? String) != Self.ruleSource }
+        var encoded: [[String: Any]] = []
+        for rule in rules {
+            var item: [String: Any] = ["kind": rule.kind.rawValue, "source": Self.ruleSource]
+            if let tool = rule.tool, !tool.isEmpty { item["tool"] = tool }
+            if let value = rule.commandContains, !value.isEmpty { item["commandContains"] = value }
+            if let value = rule.ruleContent, !value.isEmpty { item["ruleContent"] = value }
+            if let value = rule.commandPrefix, !value.isEmpty { item["commandPrefix"] = value }
+            if let value = rule.host, !value.isEmpty { item["host"] = value }
+            if let value = rule.domain, !value.isEmpty { item["domain"] = value }
+            encoded.append(item)
+        }
+        let combined = foreign + encoded
+        if combined.isEmpty && !existed { return }
+        if !combined.isEmpty { root["rules"] = combined } else { root.removeValue(forKey: "rules") }
+        if root["version"] == nil { root["version"] = 1 }
+        let hasOtherContent = root.keys.contains { $0 != "version" }
+        if !hasOtherContent {
+            if existed { try fm.removeItem(at: file) }
+            return
+        }
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: file, options: .atomic)
+    }
+
     private func runTurn(turnId: String, text: String, snapshot: LiveSession) async {
         let emitter = EventEmitter(turnId: turnId, outbox: outbox)
         emitter.emit(ProtocolV0.TurnStartedEvent(turnId: turnId))
@@ -415,11 +508,26 @@ actor Sidecar {
                 options: question.options))
             return await desk.waitForAnswer(question.id)
         })
-        // Patch review over the wire arrives with the patch UI; until then build/plan
-        // reject patches (the loop surfaces the rejection) and edit/yolo accept.
+        // Ask (build) surfaces pending file changes as patch.requested and waits for
+        // patch.decision; plan never reaches review (dispatch refuses mutations);
+        // edit/yolo accept without asking.
         let acceptPatches = snapshot.permission == .edit || snapshot.permission == .yolo
-        let patchReviewer = PatchReviewer(review: { _ in
-            acceptPatches ? PatchDecision.acceptAll : PatchDecision.rejectAll
+        let deskForPatches = self.desk
+        let patchReviewer = PatchReviewer(review: { previews in
+            if acceptPatches || previews.isEmpty { return .acceptAll }
+            let id = UUID()
+            let label = previews.count == 1 ? previews[0].path : "\(previews.count) files"
+            let diff = previews.map { $0.unifiedReviewPreview() }.joined(separator: "\n")
+            emitter.emit(ProtocolV0.PatchRequestedEvent(
+                id: id.uuidString,
+                path: label,
+                diff: diff,
+                fileCount: previews.count))
+            let decision = await deskForPatches.waitForPatch(id)
+            emitter.emit(ProtocolV0.PatchSettledEvent(
+                id: id.uuidString,
+                decision: decision == .acceptAll ? .acceptAll : .rejectAll))
+            return decision == .acceptAll ? .acceptAll : .rejectAll
         })
         let thinking: ThinkingRequestConfig? = {
             guard let requested = snapshot.effort,

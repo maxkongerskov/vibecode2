@@ -2,9 +2,21 @@
 // VibeCode2 store (projects, chats, per-project modes, settings) and the git worktree
 // operations. Structural contract only — main code is never imported here, so tests
 // inject a fake bridge and the renderer degrades cleanly outside Electron.
-import type { BackendConfig } from '@modules/protocol'
+import type { BackendConfig, PermissionRule } from '@modules/protocol'
 import type { ModesState } from '@modules/modes'
 import type { TranscriptBlock } from '@modules/transcript'
+
+/** One blocked-action log row (mirrors the store's BlockedEntry). */
+export interface BlockedEntry {
+  id: string
+  timestamp: string
+  tool: string
+  subject: string
+  outcome: 'denied' | 'ask_denied'
+  reason: string
+  projectRoot: string
+  sessionId?: string
+}
 
 export interface WorkspaceProject {
   id: string
@@ -52,6 +64,10 @@ export interface WorkspaceSnapshot {
   sessions: WorkspaceSession[]
   modes: Record<string, string>
   settings: WorkspaceSettings
+  /** Permission rules per bound project root (AgentCore permissions.json grammar). */
+  permissionRules: Record<string, PermissionRule[]>
+  /** Recently blocked actions, newest first (capped at 200). */
+  blocked: BlockedEntry[]
 }
 
 export interface WorkspaceConversation {
@@ -122,6 +138,9 @@ export interface WorkspaceBridge {
   reviewWorktree(sessionId: string): Promise<WorkspaceReview>
   mergeWorktree(sessionId: string, message?: string): Promise<WorkspaceActionResult>
   discardWorktree(sessionId: string): Promise<WorkspaceActionResult>
+  setPermissionRules(projectRoot: string, rules: PermissionRule[]): Promise<boolean>
+  recordBlocked(entry: BlockedEntry): Promise<boolean>
+  clearBlocked(): Promise<boolean>
 }
 
 /** The preload workspace bridge, or null outside Electron (tests, plain browser). */

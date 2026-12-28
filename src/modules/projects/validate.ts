@@ -5,11 +5,14 @@
 import { isAbsolute, normalize } from 'node:path'
 import type { BackendConfig, BackendKind } from '@modules/protocol'
 import {
+  PERMISSION_RULE_KINDS,
   WORKSPACE_MODES_PERMISSION,
   WORKSPACE_MODES_THINK,
   WORKSPACE_MODES_VERBOSE,
   type AppSettings,
+  type BlockedEntry,
   type ConversationFile,
+  type PermissionRule,
   type ProjectRecord,
   type SessionRecord,
   type WorktreeRef,
@@ -31,7 +34,9 @@ const BLOCK_KINDS = new Set([
   'info',
   'footer',
   'error',
-  'diff'
+  'diff',
+  'patch',
+  'plan'
 ])
 const MAX_BLOCKS = 20_000
 
@@ -253,4 +258,80 @@ export function sanitizeIdPair(raw: unknown): { projectId: string; sessionId: st
 
 export function sanitizeTheme(raw: unknown): AppSettings['theme'] | null {
   return raw === 'system' || raw === 'light' || raw === 'dark' ? raw : null
+}
+
+const RULE_CRITERIA = ['tool', 'commandContains', 'ruleContent', 'commandPrefix', 'host', 'domain'] as const
+const MAX_RULES = 200
+const MAX_BLOCKED = 200
+
+/** One AgentCore permissions.json rule: a kind plus at least one non-empty criterion. */
+export function sanitizePermissionRule(raw: unknown): PermissionRule | null {
+  if (!isRecord(raw)) return null
+  if (typeof raw.kind !== 'string' || !(PERMISSION_RULE_KINDS as readonly string[]).includes(raw.kind)) return null
+  const rule: PermissionRule = { kind: raw.kind as PermissionRule['kind'] }
+  let criterion = false
+  for (const field of RULE_CRITERIA) {
+    const value = raw[field]
+    if (value === undefined) continue
+    const text = trimmedString(value, 400)
+    if (!text) return null
+    rule[field] = text
+    criterion = true
+  }
+  return criterion ? rule : null
+}
+
+export function sanitizePermissionRules(raw: unknown): PermissionRule[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_RULES) return null
+  const rules: PermissionRule[] = []
+  for (const entry of raw) {
+    const rule = sanitizePermissionRule(entry)
+    if (!rule) return null
+    rules.push(rule)
+  }
+  return rules
+}
+
+export function sanitizePermissionRulesMap(raw: unknown): Record<string, PermissionRule[]> {
+  if (!isRecord(raw)) return {}
+  const out: Record<string, PermissionRule[]> = {}
+  for (const [key, value] of Object.entries(raw)) {
+    const root = sanitizeAbsolutePath(key, 1000)
+    if (!root) continue
+    const rules = sanitizePermissionRules(value)
+    if (!rules || rules.length === 0) continue
+    out[root] = rules
+  }
+  return out
+}
+
+/** Newest-first blocked log entry as the renderer records it. */
+export function sanitizeBlockedEntry(raw: unknown): BlockedEntry | null {
+  if (!isRecord(raw)) return null
+  const id = trimmedString(raw.id, 120)
+  const timestamp = trimmedString(raw.timestamp, 60)
+  const tool = trimmedString(raw.tool, 120)
+  const subject = typeof raw.subject === 'string' && raw.subject.length <= 2000 ? raw.subject.trim() : null
+  const reason = trimmedString(raw.reason, 2000)
+  const projectRoot = sanitizeAbsolutePath(raw.projectRoot, 1000)
+  if (!id || !timestamp || !tool || !subject || !reason || !projectRoot) return null
+  if (!Number.isFinite(Date.parse(timestamp))) return null
+  if (raw.outcome !== 'denied' && raw.outcome !== 'ask_denied') return null
+  const entry: BlockedEntry = { id, timestamp, tool, subject, outcome: raw.outcome, reason, projectRoot }
+  if (raw.sessionId !== undefined) {
+    const sessionId = sanitizeSessionId(raw.sessionId)
+    if (!sessionId) return null
+    entry.sessionId = sessionId
+  }
+  return entry
+}
+
+export function sanitizeBlockedLog(raw: unknown): BlockedEntry[] {
+  if (!Array.isArray(raw)) return []
+  const out: BlockedEntry[] = []
+  for (const item of raw.slice(0, MAX_BLOCKED)) {
+    const entry = sanitizeBlockedEntry(item)
+    if (entry) out.push(entry)
+  }
+  return out
 }

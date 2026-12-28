@@ -88,3 +88,17 @@ export function prettyArguments(rawArguments: string | undefined): string | unde
     return rawArguments
   }
 }
+
+/**
+ * Engine refusals can arrive with the same lead-in twice — AgentCore prefixes the
+ * approval error and then prefixes the tool result with it again. Show it once.
+ */
+export function tidyEngineText(text: string | undefined): string | undefined {
+  if (!text) return text
+  let out = text
+  // Collapse `Denied: Denied: …` and `A: A: B:` runs down to one lead-in each.
+  while (out !== (out = out.replace(/([A-Za-z][A-Za-z '’-]{0,40}: ?)\1+/g, '$1'))) {
+    // keep folding while a lead-in repeats
+  }
+  return out
+}

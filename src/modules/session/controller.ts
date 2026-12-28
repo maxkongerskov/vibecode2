@@ -8,6 +8,8 @@ import type {
   BackendConfig,
   EventMessage,
   ModelSpec,
+  PatchDecision,
+  PermissionRule,
   ServerMessage,
   ThinkingEffort
 } from '@modules/protocol'
@@ -25,10 +27,21 @@ import {
   answerQuestion,
   applyEvent,
   decideApproval,
+  decidePatch,
   emptyTranscript,
   hydrateTranscript,
+  type ApprovalBlock,
+  type PatchBlock,
   type TranscriptState
 } from '@modules/transcript'
+import {
+  blockedFromApproval,
+  blockedFromPatch,
+  blockedFromToolResult,
+  makeBlockedEntry,
+  type BlockedDraft,
+  type BlockedEntry
+} from '@modules/permissions'
 import {
   DEFAULT_MODES,
   applyModePatch,
@@ -87,6 +100,8 @@ export interface DeskState {
   appliedModes: AppliedModes
   transcript: TranscriptState
   instrument: InstrumentState
+  /** The permission rules the engine is running with (permissions.json grammar). */
+  rules: PermissionRule[]
   /** A follow-up typed while a turn is running. */
   queued: string | null
   /** Last rejected command (send/cancel/approval); cleared by the next send. */
@@ -103,6 +118,8 @@ export interface DeskConnectInput {
   resetModes?: boolean
   /** Explicit modes override (tests). */
   modes?: ModesState
+  /** Permission rules for this project (Phase 7); sent with session.start. */
+  rules?: PermissionRule[]
   /** Stored transcript blocks to restore instead of starting empty (Phase 6 relaunch). */
   restoreBlocks?: unknown[]
   /** Keep the current transcript across a reconnect (e.g. switching into a worktree). */
@@ -115,6 +132,8 @@ export interface DeskControllerOptions {
   storage?: ModeStorage | null
   now?: () => number
   sessionId?: () => string
+  /** A denial happened (rule, plan gate, or a decision at the row) — Phase 7 blocked log. */
+  onBlocked?: (entry: BlockedEntry) => void
 }
 
 export interface DeskSendResult {
@@ -139,6 +158,7 @@ export function initialDeskState(): DeskState {
     appliedModes: { permission: DEFAULT_MODES.permission, effort: null },
     transcript: emptyTranscript(),
     instrument: createInstrument(),
+    rules: [],
     queued: null,
     lastError: null
   }
@@ -192,6 +212,9 @@ export class DeskController {
   private readonly storage: ModeStorage | null
   private readonly now: () => number
   private readonly makeSessionId: () => string
+  private blockedSink: ((entry: BlockedEntry) => void) | null
+  /** Drafts already sent to the blocked log, so one denial is recorded once. */
+  private readonly blockedSeen = new Set<string>()
   private attached = false
   private unsubscribers: Array<() => void> = []
   private commandChain: Promise<void> = Promise.resolve()
@@ -203,6 +226,15 @@ export class DeskController {
     this.storage = options.storage ?? null
     this.now = options.now ?? (() => Date.now())
     this.makeSessionId = options.sessionId ?? newSessionId
+    this.blockedSink = options.onBlocked ?? null
+  }
+
+  /**
+   * Where denials are recorded. The workspace shell owns the controller, so it attaches
+   * its blocked log here (a plain browser or a smoke that brings no sink just drops them).
+   */
+  setBlockedSink(sink: ((entry: BlockedEntry) => void) | null): void {
+    this.blockedSink = sink
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -275,7 +307,8 @@ export class DeskController {
       input.backend.baseURL ?? null,
       input.modelId ?? null,
       input.resetModes === true,
-      input.modes ?? null
+      input.modes ?? null,
+      input.rules ?? null
     ])
     if (this.connectKey === key && this.connectPromise && (this.state.status === 'ready' || this.state.status === 'connecting')) {
       return this.connectPromise
@@ -319,6 +352,7 @@ export class DeskController {
       thinkingSupported: false,
       modes: stored,
       appliedModes: { permission: stored.permission, effort: null },
+      rules: input.rules ?? [],
       transcript: restored,
       instrument: createInstrument(),
       queued: null,
@@ -358,7 +392,8 @@ export class DeskController {
       backend: { ...resolvedBackend, baseURL: resolvedBackend.baseURL ?? rawURL },
       model: modelSpec(model),
       permission: modeFields.permission,
-      ...(modeFields.effort !== undefined ? { effort: modeFields.effort } : {})
+      ...(modeFields.effort !== undefined ? { effort: modeFields.effort } : {}),
+      ...((input.rules ?? []).length > 0 ? { rules: input.rules } : {})
     }
     const started: DeskStartResult = await bridge.start(startInput)
     if (!started.ok) {
@@ -504,6 +539,10 @@ export class DeskController {
 
   async approve(requestId: string, decision: ApprovalDecision): Promise<void> {
     if (!this.bridge || this.state.status !== 'ready') return
+    const request = this.approvalRequest(requestId)
+    if (request && (decision === 'deny' || decision === 'never')) {
+      this.recordBlocked(blockedFromApproval(request, decision))
+    }
     this.set({ transcript: decideApproval(this.state.transcript, requestId, decision) })
     const result = await this.command({ type: 'approval.decision', requestId, decision })
     if (!result.ok) this.set({ lastError: result.message ?? result.code ?? 'Could not send the approval' })
@@ -514,6 +553,58 @@ export class DeskController {
     this.set({ transcript: answerQuestion(this.state.transcript, questionId, answer) })
     const result = await this.command({ type: 'question.answer', requestId: questionId, answer })
     if (!result.ok) this.set({ lastError: result.message ?? result.code ?? 'Could not send the answer' })
+  }
+
+  /* ── Permissions (Phase 7) ─────────────────────────────────────────────────── */
+
+  /** Replace the project's rules on the running session (permissions.set). */
+  async setRules(rules: PermissionRule[]): Promise<boolean> {
+    const changed = JSON.stringify(rules) !== JSON.stringify(this.state.rules)
+    if (changed) this.set({ rules })
+    if (!this.bridge || this.state.status !== 'ready') return changed
+    const result = await this.command({ type: 'permissions.set', rules })
+    if (!result.ok) this.set({ lastError: result.message ?? result.code ?? 'Could not update the permission rules' })
+    return result.ok
+  }
+
+  /** Accept or reject a pending Ask-mode patch review. */
+  async approvePatch(requestId: string, decision: PatchDecision): Promise<void> {
+    if (!this.bridge || this.state.status !== 'ready') return
+    const pending = this.pendingPatch(requestId)
+    this.set({ transcript: decidePatch(this.state.transcript, requestId, decision) })
+    if (decision === 'rejectAll' && pending) this.recordBlocked(blockedFromPatch(pending.path))
+    const result = await this.command({ type: 'patch.decision', requestId, decision })
+    if (!result.ok) this.set({ lastError: result.message ?? result.code ?? 'Could not send the patch decision' })
+  }
+
+  private pendingPatch(requestId: string): PatchBlock | null {
+    for (const block of this.state.transcript.blocks) {
+      if (block.kind === 'patch' && block.requestId === requestId) return block
+    }
+    return null
+  }
+
+  private approvalRequest(requestId: string): ApprovalBlock | null {
+    for (const block of this.state.transcript.blocks) {
+      if (block.kind === 'approval' && block.requestId === requestId) return block
+    }
+    return null
+  }
+
+  /** Hand one denial to the blocked log (deduped by a stable draft key). */
+  private recordBlocked(draft: BlockedDraft): void {
+    if (!this.blockedSink) return
+    const key = `${draft.tool}::${draft.subject}::${draft.reason}`
+    if (this.blockedSeen.has(key)) return
+    this.blockedSeen.add(key)
+    if (this.blockedSeen.size > 500) this.blockedSeen.clear()
+    this.blockedSink(
+      makeBlockedEntry(draft, {
+        projectRoot: this.state.projectRoot,
+        ...(this.state.sessionId ? { sessionId: this.state.sessionId } : {}),
+        now: this.now()
+      })
+    )
   }
 
   private drainQueue(): void {
@@ -533,6 +624,10 @@ export class DeskController {
     const instrument = applyInstrumentEvent(this.state.instrument, event, stamp)
     if (transcript === this.state.transcript && instrument === this.state.instrument) return
     this.set({ transcript, instrument })
+    if (event.type === 'tool.result' && event.result.isError) {
+      const draft = blockedFromToolResult(event.invocation.name, event.invocation.arguments, event.result.content)
+      if (draft) this.recordBlocked(draft)
+    }
     if (event.type === 'turn.finished') this.drainQueue()
   }
 

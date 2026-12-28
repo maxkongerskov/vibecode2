@@ -6,6 +6,7 @@ import Foundation
 actor InteractionDesk {
     private var approvals: [UUID: CheckedContinuation<ShellApprovalDecision, Never>] = [:]
     private var questions: [UUID: CheckedContinuation<String, Never>] = [:]
+    private var patches: [UUID: CheckedContinuation<PatchDecision, Never>] = [:]
 
     func waitForApproval(_ id: UUID) async -> ShellApprovalDecision {
         await withCheckedContinuation { (continuation: CheckedContinuation<ShellApprovalDecision, Never>) in
@@ -33,8 +34,22 @@ actor InteractionDesk {
         return true
     }
 
-    /// Unblocks every waiter on cancel: approvals deny, questions come back empty
-    /// (AskUserTool turns that into "dismissed"). The loop then observes Task.isCancelled.
+    func waitForPatch(_ id: UUID) async -> PatchDecision {
+        await withCheckedContinuation { (continuation: CheckedContinuation<PatchDecision, Never>) in
+            patches[id] = continuation
+        }
+    }
+
+    /// Returns false when no patch request with that id is pending.
+    func decidePatch(_ id: UUID, _ decision: PatchDecision) -> Bool {
+        guard let continuation = patches.removeValue(forKey: id) else { return false }
+        continuation.resume(returning: decision)
+        return true
+    }
+
+    /// Unblocks every waiter on cancel: approvals deny, patches reject, questions come
+    /// back empty (AskUserTool turns that into "dismissed"). The loop then observes
+    /// Task.isCancelled.
     func cancelAll() {
         for (_, continuation) in approvals {
             continuation.resume(returning: .deny)
@@ -44,7 +59,11 @@ actor InteractionDesk {
             continuation.resume(returning: "")
         }
         questions.removeAll()
+        for (_, continuation) in patches {
+            continuation.resume(returning: .rejectAll)
+        }
+        patches.removeAll()
     }
 
-    var pendingCount: Int { approvals.count + questions.count }
+    var pendingCount: Int { approvals.count + questions.count + patches.count }
 }

@@ -16,6 +16,7 @@ import {
   isBlockHidden,
   Markdown,
   parseMarkdown,
+  tidyEngineText,
   parseUnifiedDiff,
   diffStats,
   replayEvents,
@@ -386,6 +387,17 @@ describe('transcript renderer (SSR)', () => {
     expect(html).toContain('data-answered="true"')
     expect(html).toContain('is-chosen')
     expect(html).toContain('Blue')
+  })
+
+  it('folds a refusal lead-in the engine prefixes twice', () => {
+    expect(tidyEngineText('Tool error: Permission denied: Permission denied: User denied \'run_shell\': ask')).toBe(
+      'Tool error: Permission denied: User denied \'run_shell\': ask',
+    )
+    expect(tidyEngineText('Tool error: Permission denied: Plan mode is read-only for shell.')).toBe(
+      'Tool error: Permission denied: Plan mode is read-only for shell.',
+    )
+    expect(tidyEngineText('total: 3\ntotal: 3')).toBe('total: 3\ntotal: 3')
+    expect(tidyEngineText(undefined)).toBeUndefined()
   })
 
   it('renders the interrupted and failed turns with the right footer states', () => {

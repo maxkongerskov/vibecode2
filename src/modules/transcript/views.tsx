@@ -3,7 +3,8 @@
 // streaming prose; every earlier row is skipped by React.memo identity comparison.
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Badge, Button, Icon, type BadgeTone, type IconName } from '@modules/design-system'
-import type { ApprovalDecision } from '@modules/protocol'
+import type { ApprovalDecision, PatchDecision } from '@modules/protocol'
+import { suggestionForApproval, suggestionLabel, type PermissionRule } from '@modules/permissions'
 import {
   effectiveVerbosity,
   isBlockHidden,
@@ -13,6 +14,8 @@ import {
   type CompactionBlock,
   type FooterBlock,
   type InfoBlock,
+  type PatchBlock,
+  type PlanBlock,
   type QuestionBlock,
   type ThinkingBlock,
   type ToolBlock,
@@ -23,12 +26,23 @@ import {
   type ViewOptions
 } from './blocks'
 import { CodeBlock, DiffBlock } from './CodeBlock'
-import { formatClock, formatDuration, formatSeconds, formatTokens, prettyArguments, summarizeToolArgs } from './format'
+import {
+  formatClock,
+  formatDuration,
+  formatSeconds,
+  formatTokens,
+  prettyArguments,
+  summarizeToolArgs,
+  tidyEngineText,
+} from './format'
 import { Markdown } from './markdown'
 
 export interface TranscriptActions {
   onAnswer?: (questionId: string, answer: string) => void
   onDecideApproval?: (requestId: string, decision: ApprovalDecision) => void
+  onDecidePatch?: (requestId: string, decision: PatchDecision) => void
+  /** Persist a suggested rule (the approval row then allows this call once). */
+  onAddRule?: (rule: PermissionRule) => void
 }
 
 export interface TranscriptProps extends TranscriptActions {
@@ -151,7 +165,7 @@ const ToolCardView = memo(function ToolCardView({ block, verbosity }: { block: T
   const [open, setOpen] = useState(verbosity === 'verbose')
   const args = summarizeToolArgs(block.name, block.arguments)
   const duration = formatDuration(block.durationMs)
-  const bodyContent = block.resultContent ?? block.output
+  const bodyContent = block.isError ? tidyEngineText(block.resultContent ?? block.output) : (block.resultContent ?? block.output)
   const hasBody = Boolean(block.arguments || bodyContent || (block.mutatedPaths && block.mutatedPaths.length > 0))
 
   if (verbosity === 'quiet') {
@@ -314,15 +328,18 @@ function decisionLabel(decision: ApprovalDecision | undefined, toolName: string)
 const ApprovalView = memo(function ApprovalView({
   block,
   verbosity,
-  onDecide
+  onDecide,
+  onAddRule
 }: {
   block: ApprovalBlock
   verbosity: Verbosity
   onDecide?: TranscriptActions['onDecideApproval']
+  onAddRule?: TranscriptActions['onAddRule']
 }) {
   const pending = block.decision === undefined
   const allowed = block.decision === 'once' || block.decision === 'always'
   const tone: BadgeTone = pending ? 'warn' : allowed ? 'ok' : 'err'
+  const suggestion = pending ? suggestionForApproval(block.toolName, block.command) : null
 
   if (!pending && verbosity === 'quiet') {
     return (
@@ -366,8 +383,135 @@ const ApprovalView = memo(function ApprovalView({
           <Button size="sm" variant="ghost" onClick={() => onDecide?.(block.requestId, 'always')}>
             Always allow
           </Button>
+          <Button size="sm" variant="ghost" onClick={() => onDecide?.(block.requestId, 'never')}>
+            Never allow
+          </Button>
         </div>
       ) : null}
+      {pending && suggestion && onAddRule ? (
+        <button
+          type="button"
+          className="vc-approval__suggestion"
+          data-testid="approval-suggestion"
+          onClick={() => {
+            onAddRule(suggestion)
+            onDecide?.(block.requestId, 'once')
+          }}
+        >
+          <Icon name="plus" size={12} />
+          <span>{suggestionLabel(suggestion)}</span>
+          <span className="vc-approval__suggestion-hint">adds an allow rule for this prefix</span>
+        </button>
+      ) : null}
+    </div>
+  )
+})
+
+function patchDecisionLabel(decision: PatchDecision | undefined, path: string): string {
+  switch (decision) {
+    case 'acceptAll':
+      return `Patch accepted · ${path}`
+    case 'rejectAll':
+      return `Patch rejected · ${path}`
+    default:
+      return `Patch review needed · ${path}`
+  }
+}
+
+const PatchView = memo(function PatchView({
+  block,
+  verbosity,
+  onDecide
+}: {
+  block: PatchBlock
+  verbosity: Verbosity
+  onDecide?: TranscriptActions['onDecidePatch']
+}) {
+  const pending = block.decision === undefined
+  const accepted = block.decision === 'acceptAll'
+  if (!pending && verbosity === 'quiet') {
+    return (
+      <div className="vc-approval-receipt vc-patch-receipt" data-block="patch" data-decision={block.decision}>
+        <Icon name="file" size={13} className={accepted ? 'vc-glyph--ok' : 'vc-glyph--err'} />
+        <span>{patchDecisionLabel(block.decision, block.path)}</span>
+      </div>
+    )
+  }
+  return (
+    <div
+      className={`vc-approval vc-patch${pending ? ' vc-approval--pending vc-patch--pending' : ' vc-approval--settled vc-patch--settled'}`}
+      data-block="patch"
+      data-pending={pending}
+      data-decision={block.decision ?? 'pending'}
+    >
+      <div className="vc-approval__head">
+        <Icon name="file" size={15} className="vc-approval__glyph" />
+        <span className="vc-approval__title">{patchDecisionLabel(block.decision, block.path)}</span>
+        {pending ? <span className="vc-approval__reason">{block.fileCount === 1 ? '1 file' : `${block.fileCount} files`}</span> : null}
+        {!pending ? <Badge tone={accepted ? 'ok' : 'err'}>{accepted ? 'Accepted' : 'Rejected'}</Badge> : null}
+      </div>
+      {block.diff ? (
+        <div className="vc-patch__diff">
+          <DiffBlock path={block.path} text={block.diff} />
+        </div>
+      ) : null}
+      {pending ? (
+        <div className="vc-approval__actions">
+          <Button size="sm" onClick={() => onDecide?.(block.requestId, 'rejectAll')}>
+            Reject
+          </Button>
+          <Button size="sm" variant="primary" onClick={() => onDecide?.(block.requestId, 'acceptAll')}>
+            Accept changes
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  )
+})
+
+function planMarker(status: PlanBlock['steps'][number]['status']): ReactNode {
+  switch (status) {
+    case 'done':
+      return <Icon name="check" size={13} className="vc-glyph vc-glyph--ok" aria-label="Done" />
+    case 'inProgress':
+      return <span className="vc-spin" role="img" aria-label="In progress" />
+    case 'failed':
+      return <Icon name="warning" size={13} className="vc-glyph vc-glyph--err" aria-label="Failed" />
+    case 'skipped':
+      return <span className="vc-plan__skip" aria-label="Skipped">–</span>
+    default:
+      return <span className="vc-plan__todo" aria-label="Pending" />
+  }
+}
+
+const PlanCardView = memo(function PlanCardView({ block }: { block: PlanBlock }) {
+  const total = block.total || block.steps.length
+  const complete = Math.min(block.complete, total)
+  const pct = total > 0 ? Math.round((complete / total) * 100) : 0
+  return (
+    <div className="vc-plan" data-block="plan" data-complete={complete} data-total={total} data-testid="plan-card">
+      <div className="vc-plan__head">
+        <Icon name="file" size={15} className="vc-plan__glyph" />
+        <span className="vc-plan__title">Plan — {block.goal}</span>
+        <Badge tone={total > 0 && complete >= total ? 'ok' : 'neutral'}>
+          {complete}/{total} complete
+        </Badge>
+      </div>
+      <div className="vc-plan__bar" aria-hidden="true">
+        <span className="vc-plan__bar-fill" style={{ width: `${pct}%` }} />
+      </div>
+      <ol className="vc-plan__steps">
+        {block.steps.map((step) => (
+          <li key={step.id} className={`vc-plan__step vc-plan__step--${step.status}`} data-status={step.status}>
+            <span className="vc-plan__marker">{planMarker(step.status)}</span>
+            <span className="vc-plan__step-id">{step.id}.</span>
+            <span className="vc-plan__step-text">
+              {step.text}
+              {step.result ? <span className="vc-plan__step-result"> → {step.result}</span> : null}
+            </span>
+          </li>
+        ))}
+      </ol>
     </div>
   )
 })
@@ -487,7 +631,19 @@ function renderBlock(
     case 'question':
       return <QuestionView key={block.id} block={block} onAnswer={actions.onAnswer} />
     case 'approval':
-      return <ApprovalView key={block.id} block={block} verbosity={verbosity} onDecide={actions.onDecideApproval} />
+      return (
+        <ApprovalView
+          key={block.id}
+          block={block}
+          verbosity={verbosity}
+          onDecide={actions.onDecideApproval}
+          onAddRule={actions.onAddRule}
+        />
+      )
+    case 'patch':
+      return <PatchView key={block.id} block={block} verbosity={verbosity} onDecide={actions.onDecidePatch} />
+    case 'plan':
+      return <PlanCardView key={block.id} block={block} />
     case 'info':
       return <InfoRowView key={block.id} block={block} verbosity={verbosity} />
     case 'footer':
@@ -503,9 +659,19 @@ function renderBlock(
  * The transcript column. Blocks stay in the model regardless of verbosity; the view
  * option only decides which rows render, so switching Verbose/Focus never loses data.
  */
-export function Transcript({ state, view, empty, modelName, onAnswer, onDecideApproval, follow = false }: TranscriptProps) {
+export function Transcript({
+  state,
+  view,
+  empty,
+  modelName,
+  onAnswer,
+  onDecideApproval,
+  onDecidePatch,
+  onAddRule,
+  follow = false
+}: TranscriptProps) {
   const verbosity = effectiveVerbosity(view)
-  const actions: TranscriptActions = { onAnswer, onDecideApproval }
+  const actions: TranscriptActions = { onAnswer, onDecideApproval, onDecidePatch, onAddRule }
   const scrollerRef = useRef<HTMLDivElement>(null)
   const stuckRef = useRef(true)
 

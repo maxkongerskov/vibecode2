@@ -40,7 +40,10 @@ const workspace: WorkspaceBridge = {
   createWorktree: (projectId, sessionId) => ipcRenderer.invoke('workspace:worktree:create', { projectId, sessionId }),
   reviewWorktree: (sessionId) => ipcRenderer.invoke('workspace:worktree:review', sessionId),
   mergeWorktree: (sessionId, message) => ipcRenderer.invoke('workspace:worktree:merge', sessionId, message),
-  discardWorktree: (sessionId) => ipcRenderer.invoke('workspace:worktree:discard', sessionId)
+  discardWorktree: (sessionId) => ipcRenderer.invoke('workspace:worktree:discard', sessionId),
+  setPermissionRules: (projectRoot, rules) => ipcRenderer.invoke('workspace:permissions:set', projectRoot, rules),
+  recordBlocked: (entry) => ipcRenderer.invoke('workspace:blocked:record', entry),
+  clearBlocked: () => ipcRenderer.invoke('workspace:blocked:clear')
 }
 
 const vibe: VibeBridge = Object.freeze({ platform: process.platform, engine, workspace })

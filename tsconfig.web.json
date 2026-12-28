@@ -26,6 +26,7 @@
     "src/modules/design-system/**/*",
     "src/modules/protocol/**/*",
     "src/modules/transcript/**/*",
+    "src/modules/permissions/**/*",
     "src/modules/instrument/**/*",
     "src/modules/modes/**/*",
     "src/modules/composer/**/*",

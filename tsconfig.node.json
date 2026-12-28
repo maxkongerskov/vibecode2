@@ -33,6 +33,7 @@
     "src/modules/protocol/**/*",
     "tests/**/*",
     "src/modules/transcript/**/*",
+    "src/modules/permissions/**/*",
     "src/modules/instrument/**/*",
     "src/modules/modes/**/*",
     "src/modules/composer/**/*",

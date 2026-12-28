@@ -7,6 +7,8 @@ import type {
   BackendConfig,
   ExecutionMode,
   ModelSpec,
+  PatchDecision,
+  PermissionRule,
   ServerMessage,
   ThinkingEffort
 } from '@modules/protocol'
@@ -35,6 +37,8 @@ export interface DeskStartInput {
   model: ModelSpec
   permission: ExecutionMode
   effort?: ThinkingEffort
+  /** Permission rules for this project (permissions.json grammar). */
+  rules?: PermissionRule[]
 }
 
 export interface DeskStartResult {
@@ -51,6 +55,8 @@ export type DeskCommand =
   | { type: 'model.set'; model?: ModelSpec; backend?: BackendConfig }
   | { type: 'approval.decision'; requestId: string; decision: ApprovalDecision }
   | { type: 'question.answer'; requestId: string; answer: string }
+  | { type: 'patch.decision'; requestId: string; decision: PatchDecision }
+  | { type: 'permissions.set'; rules: PermissionRule[] }
   | { type: 'cancel' }
   | { type: 'close' }
 
