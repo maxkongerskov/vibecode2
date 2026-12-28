@@ -36,3 +36,61 @@ body {
   height: var(--vc-titlebar-height);
   -webkit-app-region: drag;
 }
+
+::selection {
+  background: var(--vc-selection);
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--vc-focus-ring);
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  -webkit-app-region: no-drag;
+}
+
+/* Quiet scrollbars — chrome fades until needed. */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--vc-muted) 28%, transparent);
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--vc-muted) 48%, transparent);
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* DRY: the no-drag default for interactive chrome. */
+.vc-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Reduced motion collapses every transition to opacity-only (DIRECTION §4). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-property: opacity !important;
+    transition-duration: var(--vc-t-fast) !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,84 @@
+/* Kitchen-sink screen (Phase 2 gate) — demo layout on top of the tokens. */
+.vc-kitchen {
+  height: 100%;
+  overflow: auto;
+  padding: var(--vc-space-8);
+  background: var(--vc-canvas);
+  color: var(--vc-ink);
+  font-family: var(--vc-font-ui);
+  -webkit-app-region: no-drag;
+}
+.vc-kitchen__head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-bottom: var(--vc-space-8);
+}
+.vc-kitchen__eyebrow {
+  color: var(--vc-muted);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.vc-kitchen__title {
+  margin: 2px 0 0;
+  font-family: var(--vc-font-prose);
+  font-size: 34px;
+  font-weight: 500;
+  line-height: 1.1;
+}
+.vc-kitchen__section {
+  margin-bottom: var(--vc-space-8);
+}
+.vc-kitchen__section h2 {
+  margin: 0 0 var(--vc-space-3);
+  color: var(--vc-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.vc-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--vc-space-3);
+  margin-bottom: var(--vc-space-3);
+}
+.vc-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--vc-space-4);
+  margin-top: var(--vc-space-3);
+}
+.vc-kitchen__prose {
+  margin: 0 0 var(--vc-space-3);
+  font-family: var(--vc-font-prose);
+  font-size: var(--vc-text-prose);
+  line-height: var(--vc-leading-prose);
+}
+.vc-kitchen__code {
+  margin: 0;
+  padding: var(--vc-space-3);
+  border-radius: var(--vc-radius-control);
+  background: var(--vc-code-bg);
+  font-family: var(--vc-font-mono);
+  font-size: var(--vc-text-mono);
+  line-height: var(--vc-leading-mono);
+}
+.vc-kitchen__icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: var(--vc-space-3);
+}
+.vc-kitchen__icon {
+  display: flex;
+  align-items: center;
+  gap: var(--vc-space-2);
+  padding: var(--vc-space-3);
+  border: var(--vc-hairline-width) solid var(--vc-hairline);
+  border-radius: var(--vc-radius-control);
+  background: var(--vc-surface);
+  color: var(--vc-ink-soft);
+  font-size: 12px;
+}

@@ -258,10 +258,24 @@ renderer is built from fixture transcripts and reviewed against §4–§6 before
 ships. Changes to tokens or mode meanings are logged at the bottom of this file with a
 date and a reason.
 
+## 9a. Token amendments
+
+- **2026-12-28 — derived fills, syntax colours, depth.** Added `surface-hover`,
+  `surface-active`, `ink-soft`, `*-soft` state fills, `code-bg`, `overlay`, `selection`,
+  authored syntax colours (`syn-*`), `shadow-composer`, `shadow-sheet` and `focus-ring` to
+  `tokens.css` for Phase 2 primitives and Phase 3 code blocks. Reason: primitives need
+  hover/active/soft-state surfaces and code blocks need authored syntax colours; all are
+  palette-derived so `tokens.css` stays the single source of raw colour.
+
 ## 10. Open decisions (owner: Max)
 
-1. Tagline — pick one from §2.
+1. Tagline — pick one from §2. **Decided 2026-12-28 (lead, minor):** option 1,
+   *The desk for your own models.*
 2. Face pair — open OFL now (Newsreader + Instrument Sans + Geist Mono) or budget a paid
-   licence up front?
-3. Accent — Signal ultramarine as proposed, or a warmer mark?
-4. Focus default — remember per project (proposed) or always start off?
+   licence up front? **Decided 2026-12-28 (lead, minor):** open OFL now; faces stay
+   tokenised so a paid swap is a one-line change.
+3. Accent — Signal ultramarine as proposed, or a warmer mark? **Decided 2026-12-28 (lead,
+   minor):** Signal ultramarine as proposed.
+4. Focus default — remember per project (proposed) or always start off? **Decided
+   2026-12-28 (lead, minor):** remember per project; fresh projects start off, matching
+   §6.

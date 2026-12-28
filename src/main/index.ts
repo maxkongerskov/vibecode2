@@ -5,7 +5,9 @@ import { join } from 'node:path'
 
 app.setName('VibeCode2')
 
-const isSmoke = process.env.VIBECODE2_SMOKE === '1'
+const smokeMode = process.env.VIBECODE2_SMOKE
+const isSmoke = smokeMode === '1' || smokeMode === 'kitchen'
+const smokeRoute: string | undefined = smokeMode === 'kitchen' ? 'kitchen' : undefined
 
 /**
  * Window background comes from the design tokens, not a second hard-coded colour:
@@ -52,9 +54,10 @@ function createWindow(): BrowserWindow {
   })
 
   if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
-    void win.loadURL(process.env.ELECTRON_RENDERER_URL)
+    const base = process.env.ELECTRON_RENDERER_URL
+    void win.loadURL(smokeRoute ? `${base}#/${smokeRoute}` : base)
   } else {
-    void win.loadFile(join(__dirname, '../renderer/index.html'))
+    void win.loadFile(join(__dirname, '../renderer/index.html'), smokeRoute ? { hash: `/${smokeRoute}` } : undefined)
   }
 
   return win
@@ -111,11 +114,47 @@ async function runSmoke(win: BrowserWindow): Promise<void> {
   }
 }
 
+/** Phase-2 gate, run by `npm run smoke:kitchen`: open #/kitchen, capture the screen in
+ *  both themes, prove every primitive family rendered, quit 0 only if all pass. */
+async function runKitchenSmoke(win: BrowserWindow): Promise<void> {
+  try {
+    const outDir = process.env.VIBECODE2_SMOKE_OUT ?? join(process.cwd(), 'docs/evidence')
+    await mkdir(outDir, { recursive: true })
+    // Native colour-scheme switches with the tokens: light-dark() follows prefers-color-scheme.
+    nativeTheme.themeSource = 'light'
+    const sections = (await win.webContents.executeJavaScript(`(async () => {
+      await document.fonts.ready
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+      return Array.from(document.querySelectorAll('.vc-kitchen__section h2')).map((n) => n.textContent)
+    })()`)) as string[]
+    const expected = ['Button', 'IconButton', 'Chip', 'Input', 'Divider · Badge · Card', 'Sheet', 'Toast', 'Icons']
+    const ok =
+      expected.every((name) => sections.some((heading) => heading.startsWith(name))) &&
+      (await win.webContents.executeJavaScript(`Boolean(document.querySelector('[data-testid="kitchen-sink"]'))`)) === true
+    for (const theme of ['light', 'dark'] as const) {
+      nativeTheme.themeSource = theme
+      await win.webContents.executeJavaScript(`(async () => {
+        document.documentElement.dataset.theme = '${theme}'
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+      })()`)
+      await new Promise((r) => setTimeout(r, 120))
+      const image = await win.webContents.capturePage()
+      await writeFile(join(outDir, `phase-2-kitchen-${theme}.png`), image.toPNG())
+    }
+    console.log(`VIBECODE2_SMOKE kitchen ${JSON.stringify({ sections })}`)
+    console.log(`VIBECODE2_SMOKE ${ok ? 'PASS' : 'FAIL'} ${outDir}/phase-2-kitchen-{light,dark}.png`)
+    app.exit(ok ? 0 : 1)
+  } catch (error) {
+    console.error('VIBECODE2_SMOKE FAIL', error)
+    app.exit(1)
+  }
+}
+
 void app.whenReady().then(() => {
   const win = createWindow()
   if (isSmoke) {
     win.webContents.once('did-finish-load', () => {
-      void runSmoke(win)
+      void (smokeMode === 'kitchen' ? runKitchenSmoke(win) : runSmoke(win))
     })
   }
 

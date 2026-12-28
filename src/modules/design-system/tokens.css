@@ -23,6 +23,33 @@
   --vc-think: #7C6BD9;
   --vc-tool: #5B5648;
 
+  /* Derived fills — quiet surfaces for state and hover, derived from the palette */
+  --vc-surface-hover: light-dark(#F1EEE7, #25241F);
+  --vc-surface-active: light-dark(#E9E5DC, #2B2A25);
+  --vc-ink-soft: light-dark(#3B3833, #CFCCC2);
+  --vc-accent-soft: light-dark(#E7EBFF, #262C4A);
+  --vc-ok-soft: light-dark(#E3F2E9, #1D2E25);
+  --vc-warn-soft: light-dark(#FBF0DC, #342A19);
+  --vc-err-soft: light-dark(#FBE6E2, #38211D);
+  --vc-think-soft: light-dark(#EFECFB, #282542);
+  --vc-tool-soft: light-dark(#EFEDE6, #26251F);
+  --vc-code-bg: light-dark(#F0EDE6, #191816);
+  --vc-overlay: light-dark(rgba(28, 27, 24, 0.22), rgba(0, 0, 0, 0.54));
+  --vc-selection: light-dark(rgba(53, 86, 240, 0.16), rgba(138, 155, 255, 0.24));
+
+  /* Authored syntax colours for code blocks (DIRECTION §4 — not theme defaults) */
+  --vc-syn-keyword: light-dark(#6D51C9, #A99BFF);
+  --vc-syn-string: light-dark(#2F7D4F, #7BC79A);
+  --vc-syn-number: light-dark(#B0611A, #E3A66A);
+  --vc-syn-comment: light-dark(#8C877C, #7C786E);
+  --vc-syn-fn: light-dark(#2C56C9, #8FA8FF);
+
+  /* Depth — border-first: shadow only under composer, sheets and toasts */
+  --vc-shadow-composer: 0 1px 2px light-dark(rgba(28, 27, 24, 0.05), rgba(0, 0, 0, 0.3)),
+    0 8px 24px light-dark(rgba(28, 27, 24, 0.06), rgba(0, 0, 0, 0.32));
+  --vc-shadow-sheet: 0 18px 48px light-dark(rgba(28, 27, 24, 0.14), rgba(0, 0, 0, 0.5));
+  --vc-focus-ring: 0 0 0 3px light-dark(rgba(53, 86, 240, 0.24), rgba(138, 155, 255, 0.3));
+
   /* Typography */
   --vc-font-prose: 'Newsreader Variable', ui-serif, Georgia, serif;
   --vc-font-ui: 'Instrument Sans Variable', ui-sans-serif, system-ui, sans-serif;
