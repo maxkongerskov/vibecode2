@@ -9,7 +9,10 @@ export type {
   EngineStartResultView,
   ModelsProbeView,
   ProbedModelView,
-  VibeBridge
+  VibeBridge,
+  WorkspaceBridge,
+  WorkspaceProjectResultView,
+  WorkspaceSnapshotView
 } from './api'
 
 declare global {

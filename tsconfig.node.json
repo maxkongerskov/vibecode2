@@ -37,6 +37,7 @@
     "src/modules/modes/**/*",
     "src/modules/composer/**/*",
     "src/modules/session/**/*",
-    "src/modules/engine-bridge/**/*"
+    "src/modules/engine-bridge/**/*",
+    "src/modules/projects/**/*"
   ]
 }

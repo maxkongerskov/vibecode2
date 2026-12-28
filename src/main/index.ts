@@ -1,26 +1,36 @@
 import { app, BrowserWindow, nativeTheme, shell } from 'electron'
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { registerEngineIpc, type EngineIpc } from './engine-ipc'
+import { registerWorkspaceIpc, ensureStoreDir, type WorkspaceIpc } from './workspace-ipc'
 import { runModesSmoke } from './desk-smoke'
+import { runSessionsSmoke } from './sessions-smoke'
 import type { EngineCommand } from '@modules/engine-bridge'
 
 app.setName('VibeCode2')
 
 const smokeMode = process.env.VIBECODE2_SMOKE
 const isSmoke =
-  smokeMode === '1' || smokeMode === 'kitchen' || smokeMode === 'gallery' || smokeMode === 'instrument' || smokeMode === 'modes'
+  smokeMode === '1' ||
+  smokeMode === 'kitchen' ||
+  smokeMode === 'gallery' ||
+  smokeMode === 'instrument' ||
+  smokeMode === 'modes' ||
+  smokeMode === 'sessions'
 const smokeRoute: string | undefined =
-  smokeMode === 'kitchen'
-    ? 'kitchen'
-    : smokeMode === 'gallery'
-      ? 'gallery'
-      : smokeMode === 'instrument'
-        ? 'instrument'
-        : smokeMode === 'modes'
-          ? 'desk'
-          : undefined
+  smokeMode === '1'
+    ? 'empty'
+    : smokeMode === 'kitchen'
+      ? 'kitchen'
+      : smokeMode === 'gallery'
+        ? 'gallery'
+        : smokeMode === 'instrument'
+          ? 'instrument'
+          : smokeMode === 'modes'
+            ? 'desk'
+            : undefined
 
 /**
  * Window background comes from the design tokens, not a second hard-coded colour:
@@ -409,8 +419,11 @@ async function runInstrumentSmoke(win: BrowserWindow): Promise<void> {
 }
 
 let engineIpc: EngineIpc | null = null
+let workspaceIpc: WorkspaceIpc | null = null
 /** Diagnostics for the Phase-5 smoke: the validated commands the renderer sent. */
 const smokeCommands: EngineCommand[] = []
+/** Scratch store created for a smoke that did not bring its own VIBECODE2_STORE_DIR. */
+let smokeScratchStore: string | null = null
 
 void app.whenReady().then(() => {
   engineIpc = registerEngineIpc({
@@ -418,6 +431,22 @@ void app.whenReady().then(() => {
     clientVersion: app.getVersion(),
     getWindow: () => BrowserWindow.getAllWindows()[0] ?? null,
     ...(smokeMode === 'modes' ? { onCommand: (command: EngineCommand) => smokeCommands.push(command) } : {})
+  })
+  // VibeCode2's own store: conversations, settings, per-project mode memory. Smokes and
+  // tests point VIBECODE2_STORE_DIR at a scratch folder so they never touch the real one;
+  // a smoke that brings none gets a throwaway store under the temp dir.
+  let storeDir = process.env.VIBECODE2_STORE_DIR ?? app.getPath('userData')
+  if (!process.env.VIBECODE2_STORE_DIR && isSmoke) {
+    smokeScratchStore = join(tmpdir(), `vibecode2-smoke-store-${process.pid}`)
+    storeDir = smokeScratchStore
+  }
+  void ensureStoreDir(storeDir)
+  const smokePick = process.env.VIBECODE2_SMOKE_PICK
+  workspaceIpc = registerWorkspaceIpc({
+    storeDir,
+    getWindow: () => BrowserWindow.getAllWindows()[0] ?? null,
+    ...(process.env.VIBECODE2_EXPORT_DIR ? { defaultExportDir: process.env.VIBECODE2_EXPORT_DIR } : {}),
+    ...(smokeMode === 'sessions' && smokePick ? { pickFolder: () => smokePick } : {})
   })
   const win = createWindow()
   if (isSmoke) {
@@ -431,7 +460,9 @@ void app.whenReady().then(() => {
               ? runInstrumentSmoke(win)
               : smokeMode === 'modes'
                 ? runModesSmoke(win, { commands: smokeCommands })
-                : runSmoke(win)
+                : smokeMode === 'sessions'
+                  ? runSessionsSmoke(win)
+                  : runSmoke(win)
       )
     })
   }
@@ -448,4 +479,14 @@ app.on('window-all-closed', () => {
 app.on('will-quit', () => {
   engineIpc?.dispose()
   engineIpc = null
+  workspaceIpc?.dispose()
+  workspaceIpc = null
+  if (smokeScratchStore) {
+    try {
+      rmSync(smokeScratchStore, { recursive: true, force: true })
+    } catch {
+      // best-effort cleanup of the smoke's throwaway store
+    }
+    smokeScratchStore = null
+  }
 })

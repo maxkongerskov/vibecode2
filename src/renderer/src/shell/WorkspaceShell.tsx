@@ -1,0 +1,413 @@
+// WorkspaceShell — the Phase 6 app shell (DIRECTION §7): Sidebar (Chats · Projects ·
+// Models), the live desk for the active chat, and the sheets/overlays that hang off it
+// (title menu, ⌘K palette, Settings, worktree review). It owns the WorkspaceController;
+// each chat's DeskHost owns one DeskController and checkpoints it into the store.
+import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Button, useToast } from '@modules/design-system'
+import { shortWorktreeBranch } from '@modules/composer'
+import type { BackendKind } from '@modules/protocol'
+import {
+  DeskController,
+  DeskView,
+  WorkspaceController,
+  type ThemeChoice,
+  type WorkspaceSession
+} from '@modules/session'
+import { Palette, type PaletteAction } from './Palette'
+import { ReviewSheet } from './ReviewSheet'
+import { SettingsSheet } from './SettingsSheet'
+import { Sidebar, type SidebarSection } from './Sidebar'
+import { TitleMenu } from './TitleMenu'
+import './shell.css'
+
+function useClock(intervalMs: number): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), intervalMs)
+    return () => window.clearInterval(timer)
+  }, [intervalMs])
+  return now
+}
+
+interface Restore {
+  sessionId: string
+  blocks: unknown[]
+}
+
+type NoticeTone = 'ok' | 'err' | 'warn'
+
+interface DeskHostProps {
+  controller: WorkspaceController
+  session: WorkspaceSession
+  initialBlocks: unknown[]
+  title: ReactNode
+  onFirstMessage(text: string): void
+  onReviewWorktree(): void
+}
+
+/** One chat's live desk: its own DeskController over the workspace mode store. */
+function DeskHost({ controller, session, initialBlocks, title, onFirstMessage, onReviewWorktree }: DeskHostProps) {
+  const [desk] = useState(() => new DeskController({ storage: controller.modeStorage() }))
+  // Freeze the connect inputs the chat was opened with. The desk checkpoints its active
+  // model (and resolved backend) back into the session record; feeding those store
+  // updates back in as connect inputs would restart the engine session mid-turn.
+  const [opened] = useState(() => ({ backend: session.backend, modelId: session.modelId ?? undefined }))
+
+  useEffect(() => {
+    const sync = (): void => {
+      const state = desk.getSnapshot()
+      controller.noteDeskState(session.id, {
+        transcript: state.transcript,
+        modes: state.modes,
+        backend: state.backend,
+        activeModelId: state.activeModelId,
+        status: state.status
+      })
+    }
+    const unsubscribe = desk.subscribe(sync)
+    sync()
+    return unsubscribe
+  }, [controller, desk, session.id])
+
+  return (
+    <DeskView
+      controller={desk}
+      projectRoot={session.workdir}
+      modesKey={session.projectRoot}
+      backend={opened.backend}
+      modelId={opened.modelId}
+      restore={{ blocks: initialBlocks }}
+      title={title}
+      worktree={
+        session.worktree
+          ? { branch: session.worktree.branch, base: session.worktree.base, onReview: onReviewWorktree }
+          : null
+      }
+      onFirstMessage={onFirstMessage}
+      hint="Local models only · this chat is saved on this Mac"
+    />
+  )
+}
+
+export function WorkspaceShell() {
+  const [controller] = useState(() => new WorkspaceController())
+  const ws = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot)
+  const toast = useToast()
+  const now = useClock(30_000)
+  const [section, setSection] = useState<SidebarSection>('chats')
+  const [query, setQuery] = useState('')
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [reviewSessionId, setReviewSessionId] = useState<string | null>(null)
+  const [restore, setRestore] = useState<Restore | null>(null)
+  const [binding, setBinding] = useState(false)
+
+  useEffect(() => {
+    void controller.load()
+  }, [controller])
+
+  useEffect(() => {
+    const onUnload = (): void => {
+      void controller.flush()
+    }
+    window.addEventListener('beforeunload', onUnload)
+    return () => {
+      window.removeEventListener('beforeunload', onUnload)
+      controller.dispose()
+    }
+  }, [controller])
+
+  // ⌘K / Ctrl-K opens the command palette from anywhere in the shell.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setPaletteOpen((open) => !open)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const activeSession = ws.sessions.find((session) => session.id === ws.activeSessionId) ?? null
+  const activeProject =
+    ws.projects.find((project) => project.id === (activeSession?.projectId ?? ws.activeProjectId)) ?? null
+
+  // Load the stored transcript whenever the active chat changes (relaunch restore).
+  useEffect(() => {
+    if (!ws.loaded) return
+    const id = ws.activeSessionId
+    if (!id) {
+      setRestore(null)
+      return
+    }
+    let cancelled = false
+    setRestore(null)
+    void controller.getConversation(id).then((conversation) => {
+      if (cancelled) return
+      setRestore({ sessionId: id, blocks: Array.isArray(conversation?.blocks) ? (conversation.blocks as unknown[]) : [] })
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [controller, ws.loaded, ws.activeSessionId])
+
+  const notify = useCallback(
+    (message: string, tone: NoticeTone = 'ok'): void => {
+      toast.push(message, tone)
+    },
+    [toast]
+  )
+
+  const bindProject = useCallback(async (): Promise<void> => {
+    if (binding) return
+    setBinding(true)
+    try {
+      const result = await controller.addProject()
+      if (result.ok && result.project) {
+        const project = result.project
+        notify(
+          project.gitRoot
+            ? `Bound ${project.name} · git project${project.isolateByDefault ? ' · chats isolate in worktrees' : ''}`
+            : `Bound ${project.name} · folder project`,
+          'ok'
+        )
+        setSection('projects')
+      } else if (result.error !== 'cancelled') {
+        notify(result.error ?? 'Could not bind that folder.', 'err')
+      }
+    } finally {
+      setBinding(false)
+    }
+  }, [binding, controller, notify])
+
+  const startChat = useCallback(async (): Promise<void> => {
+    await controller.flush()
+    const result = await controller.createSession()
+    if (!result.ok) {
+      notify(result.error ?? 'Could not start a chat.', 'err')
+      return
+    }
+    if (result.notice) notify(result.notice, 'warn')
+    setSection('chats')
+  }, [controller, notify])
+
+  const pickSession = useCallback(
+    (id: string): void => {
+      void controller.selectSession(id)
+    },
+    [controller]
+  )
+
+  const renameActive = async (title: string): Promise<void> => {
+    if (!activeSession) return
+    await controller.renameSession(activeSession.id, title)
+  }
+
+  const duplicateActive = async (): Promise<void> => {
+    if (!activeSession) return
+    await controller.flush()
+    const result = await controller.duplicateSession(activeSession.id)
+    if (result.ok) notify('Duplicated chat.', 'ok')
+    else notify(result.error ?? 'Could not duplicate the chat.', 'err')
+  }
+
+  const exportActive = async (): Promise<void> => {
+    if (!activeSession) return
+    const result = await controller.exportSession(activeSession.id)
+    if (result.ok) notify(`Exported to ${result.path ?? 'Markdown'}`, 'ok')
+    else if (result.error !== 'cancelled') notify(result.error ?? 'Export failed.', 'err')
+  }
+
+  const isolateActive = async (): Promise<void> => {
+    if (!activeSession) return
+    const result = await controller.isolateSession(activeSession.id)
+    if (result.ok) notify('Chat is now isolated in a worktree.', 'ok')
+    else notify(result.error ?? 'Could not create a worktree.', 'err')
+  }
+
+  const deleteActive = async (): Promise<void> => {
+    if (!activeSession) return
+    const title = activeSession.title
+    const ok = await controller.deleteSession(activeSession.id)
+    if (ok) notify(`Deleted “${title}”.`, 'ok')
+    else notify('Could not delete this chat — its worktree could not be removed.', 'err')
+  }
+
+  const removeProject = async (id: string): Promise<void> => {
+    const project = ws.projects.find((entry) => entry.id === id)
+    await controller.removeProject(id)
+    notify(project ? `Removed ${project.name} from the sidebar. Its folder is untouched.` : 'Project removed.', 'ok')
+  }
+
+  const setIsolation = async (id: string, isolate: boolean): Promise<void> => {
+    const ok = await controller.setProjectIsolation(id, isolate)
+    if (!ok) notify('Worktree isolation needs a git project.', 'err')
+  }
+
+  const reviewSession = reviewSessionId ? ws.sessions.find((session) => session.id === reviewSessionId) ?? null : null
+
+  if (!ws.loaded) {
+    return (
+      <div className="vc-shell vc-shell--loading" data-testid="shell" data-loaded="false">
+        <div className="vc-shell__dragstrip" aria-hidden="true" />
+        <span className="vc-shell__loading">Opening your workspace…</span>
+      </div>
+    )
+  }
+
+  const title =
+    activeSession && activeProject ? (
+      <TitleMenu
+        title={activeSession.title}
+        hasWorktree={activeSession.worktree !== null}
+        canIsolate={activeProject.gitRoot !== null && activeSession.worktree === null}
+        onRename={(next) => void renameActive(next)}
+        onDuplicate={() => void duplicateActive()}
+        onExport={() => void exportActive()}
+        onIsolate={() => void isolateActive()}
+        onReviewWorktree={() => setReviewSessionId(activeSession.id)}
+        onDelete={() => void deleteActive()}
+      />
+    ) : activeSession ? (
+      <span className="vc-titlemenu__title">{activeSession.title}</span>
+    ) : (
+      'VibeCode2'
+    )
+
+  const paletteActions: PaletteAction[] = [
+    {
+      id: 'new-chat',
+      label: 'New chat',
+      hint: activeProject ? `in ${activeProject.name}` : 'bind a project first',
+      icon: 'plus',
+      run: () => void startChat()
+    },
+    { id: 'bind', label: 'Bind project folder…', hint: 'folder picker', icon: 'folder-open', run: () => void bindProject() },
+    ...(activeSession
+      ? [
+          { id: 'export', label: 'Export this chat as Markdown…', icon: 'download' as const, run: () => void exportActive() },
+          { id: 'duplicate', label: 'Duplicate this chat', icon: 'copy' as const, run: () => void duplicateActive() },
+          ...(activeSession.worktree
+            ? [
+                {
+                  id: 'review',
+                  label: 'Review worktree changes',
+                  hint: shortWorktreeBranch(activeSession.worktree.branch),
+                  icon: 'git-branch' as const,
+                  run: () => setReviewSessionId(activeSession.id)
+                }
+              ]
+            : [])
+        ]
+      : []),
+    { id: 'settings', label: 'Open settings', icon: 'settings', run: () => setSettingsOpen(true) }
+  ]
+
+  const restoreReady = activeSession !== null && restore?.sessionId === activeSession.id
+
+  return (
+    <div className="vc-shell" data-testid="shell" data-loaded="true" data-session={activeSession?.id ?? ''}>
+      <Sidebar
+        state={ws}
+        now={now}
+        section={section}
+        onSection={setSection}
+        query={query}
+        onQuery={setQuery}
+        binding={binding}
+        onNewChat={() => void startChat()}
+        onSelectSession={pickSession}
+        onBindProject={() => void bindProject()}
+        onRemoveProject={(id) => void removeProject(id)}
+        onSetActiveProject={(id) => controller.setActiveProject(id)}
+        onSetIsolation={(id, isolate) => void setIsolation(id, isolate)}
+        onDefaultBackend={(kind: BackendKind) => void controller.setDefaultBackend(kind)}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
+      <main className="vc-shell__stage">
+        {activeSession && restoreReady ? (
+          <DeskHost
+            key={activeSession.id}
+            controller={controller}
+            session={activeSession}
+            initialBlocks={restore?.blocks ?? []}
+            title={title}
+            onFirstMessage={(text) => {
+              void controller.noteFirstMessage(activeSession.id, text)
+            }}
+            onReviewWorktree={() => setReviewSessionId(activeSession.id)}
+          />
+        ) : activeSession ? (
+          <div className="vc-shell__restoring" data-testid="shell-restoring">
+            <div className="vc-shell__dragstrip" aria-hidden="true" />
+            <span>Opening chat…</span>
+          </div>
+        ) : (
+          <div className="vc-shell__empty" data-testid="shell-empty">
+            <div className="vc-shell__dragstrip" aria-hidden="true" />
+            <div className="vc-shell__hero">
+              <h1 className="vc-shell__hero-title">
+                {ws.projects.length === 0 ? 'Bind a folder to begin' : 'Start a chat on your own models'}
+              </h1>
+              <p className="vc-shell__lede">
+                {ws.projects.length === 0
+                  ? 'Projects are folders on this Mac. Chats live inside them, and git projects get a worktree per chat by default.'
+                  : 'Your chats, modes and transcripts are saved in VibeCode2’s own store. Nothing leaves this machine.'}
+              </p>
+              <div className="vc-shell__hero-actions">
+                {ws.projects.length === 0 ? (
+                  <Button variant="primary" icon="folder-open" data-testid="empty-bind" onClick={() => void bindProject()}>
+                    Bind a project folder
+                  </Button>
+                ) : (
+                  <Button variant="primary" icon="plus" data-testid="empty-new-chat" onClick={() => void startChat()}>
+                    New chat{activeProject ? ` in ${activeProject.name}` : ''}
+                  </Button>
+                )}
+                {ws.projects.length > 0 ? (
+                  <Button variant="ghost" icon="folder-open" onClick={() => void bindProject()}>
+                    Bind another folder
+                  </Button>
+                ) : null}
+              </div>
+              <div className="vc-shell__keys" aria-label="Shortcuts">
+                <span>
+                  <kbd>⌘K</kbd> command palette
+                </span>
+                <span>
+                  <kbd>↩</kbd> send
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+
+      <Palette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        actions={paletteActions}
+        sessions={ws.sessions}
+        activeSessionId={ws.activeSessionId}
+        now={now}
+        onPickSession={pickSession}
+      />
+      <SettingsSheet
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        state={ws}
+        onDefaultBackend={(kind: BackendKind) => void controller.setDefaultBackend(kind)}
+        onTheme={(theme: ThemeChoice) => void controller.setTheme(theme)}
+      />
+      {reviewSession ? (
+        <ReviewSheet
+          controller={controller}
+          session={reviewSession}
+          onClose={() => setReviewSessionId(null)}
+          onNotice={notify}
+        />
+      ) : null}
+    </div>
+  )
+}

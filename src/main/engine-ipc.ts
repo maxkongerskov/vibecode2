@@ -28,16 +28,22 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
     if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
   }
 
+  const trace = process.env.VIBECODE2_ENGINE_TRACE === '1'
   const host = new EngineHost({
     binaryPath: resolveSidecarBinary(options.appPath),
     clientVersion: options.clientVersion,
-    onEvent: (message) => send('engine:event', message),
-    onExit: (info) =>
+    onEvent: (message) => {
+      if (trace) console.log(`[engine event ${new Date().toISOString()}]`, JSON.stringify(message).slice(0, 300))
+      send('engine:event', message)
+    },
+    onExit: (info) => {
+      if (trace) console.log('[engine exit]', JSON.stringify({ code: info.code, signal: info.signal, reason: info.reason, stderr: info.stderr.slice(-800) }))
       send('engine:exit', {
         code: info.code,
         signal: info.signal,
         ...(info.reason ? { reason: info.reason } : {})
       })
+    }
   })
 
   ipcMain.handle('engine:probe', (_event, raw: unknown) => {
@@ -63,8 +69,12 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
   ipcMain.handle('engine:command', (_event, raw: unknown) => {
     const command = sanitizeCommand(raw)
     if (!command) return { ok: false, code: 'bad_request', message: 'invalid engine command' }
+    if (trace) console.log(`[engine command ${new Date().toISOString()}]`, JSON.stringify(command).slice(0, 200))
     options.onCommand?.(command)
-    return host.command(command)
+    return host.command(command).then((reply) => {
+      if (trace) console.log('[engine reply]', JSON.stringify(reply).slice(0, 200))
+      return reply
+    })
   })
 
   return {

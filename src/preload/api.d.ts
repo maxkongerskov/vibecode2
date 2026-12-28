@@ -78,7 +78,136 @@ export interface EngineBridge {
   onExit(listener: (info: EngineExitInfo) => void): () => void
 }
 
+/* ── Workspace store + worktrees (Phase 6) ─────────────────────────────────── */
+
+export interface WorkspaceModesView {
+  think: 'off' | 'low' | 'medium' | 'high' | 'max'
+  verbose: 'quiet' | 'standard' | 'verbose'
+  focus: boolean
+  permission: ExecutionMode
+}
+
+export interface ProjectRecordView {
+  id: string
+  name: string
+  root: string
+  gitRoot: string | null
+  branch: string | null
+  isolateByDefault: boolean
+  createdAt: number
+  lastOpenedAt: number
+}
+
+export interface WorktreeRefView {
+  path: string
+  branch: string
+  base: string
+  createdAt: number
+}
+
+export interface SessionRecordView {
+  id: string
+  title: string
+  projectId: string
+  projectRoot: string
+  workdir: string
+  worktree: WorktreeRefView | null
+  backend: BackendConfig
+  modelId: string | null
+  modes: WorkspaceModesView
+  createdAt: number
+  updatedAt: number
+  preview: string
+  turns: number
+}
+
+export interface AppSettingsView {
+  backend: BackendConfig
+  theme: 'system' | 'light' | 'dark'
+}
+
+export interface ConversationView {
+  version: 1
+  id: string
+  savedAt: number
+  blocks: unknown[]
+}
+
+export interface WorkspaceSnapshotView {
+  ok: boolean
+  storePath: string
+  projects: ProjectRecordView[]
+  sessions: SessionRecordView[]
+  modes: Record<string, string>
+  settings: AppSettingsView
+}
+
+export interface WorkspaceProjectResultView {
+  ok: boolean
+  project?: ProjectRecordView
+  error?: string
+}
+
+export interface WorkspaceExportResultView {
+  ok: boolean
+  path?: string
+  error?: string
+}
+
+export interface WorktreeCreateResultView {
+  ok: boolean
+  worktree?: WorktreeRefView
+  error?: string
+}
+
+export interface WorktreeFileChangeView {
+  path: string
+  status: string
+  additions: number
+  deletions: number
+}
+
+export interface WorktreeReviewView {
+  ok: boolean
+  error?: string
+  branch?: string
+  base?: string
+  head?: string
+  files: WorktreeFileChangeView[]
+  additions: number
+  deletions: number
+  diff: string
+  truncated?: boolean
+}
+
+export interface WorktreeActionResultView {
+  ok: boolean
+  error?: string
+  detail?: string
+}
+
+/** VibeCode2's own store (projects, chats, modes, settings) and git worktrees. */
+export interface WorkspaceBridge {
+  load(): Promise<WorkspaceSnapshotView>
+  pickFolder(): Promise<string | null>
+  addProject(root: string): Promise<WorkspaceProjectResultView>
+  updateProject(id: string, patch: { isolateByDefault?: boolean }): Promise<WorkspaceProjectResultView>
+  removeProject(id: string): Promise<boolean>
+  putSession(record: SessionRecordView, conversation?: ConversationView): Promise<boolean>
+  deleteSession(id: string): Promise<boolean>
+  getConversation(id: string): Promise<ConversationView | null>
+  copyConversation(fromId: string, toId: string): Promise<boolean>
+  exportSession(id: string, path?: string): Promise<WorkspaceExportResultView>
+  setModes(projectRoot: string, serialized: string): Promise<boolean>
+  putSettings(settings: AppSettingsView): Promise<boolean>
+  createWorktree(projectId: string, sessionId: string): Promise<WorktreeCreateResultView>
+  reviewWorktree(sessionId: string): Promise<WorktreeReviewView>
+  mergeWorktree(sessionId: string, message?: string): Promise<WorktreeActionResultView>
+  discardWorktree(sessionId: string): Promise<WorktreeActionResultView>
+}
+
 export interface VibeBridge {
   readonly platform: string
   readonly engine: EngineBridge
+  readonly workspace: WorkspaceBridge
 }

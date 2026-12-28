@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { ServerMessage } from '@modules/protocol'
-import type { EngineBridge, EngineExitInfo, VibeBridge } from './api'
+import type { EngineBridge, EngineExitInfo, VibeBridge, WorkspaceBridge } from './api'
 
 // The bridge surface. Nothing in the renderer spawns a process or touches the
 // filesystem: everything goes through these channels, validated again in main.
@@ -24,6 +24,25 @@ const engine: EngineBridge = {
   }
 }
 
-const vibe: VibeBridge = Object.freeze({ platform: process.platform, engine })
+const workspace: WorkspaceBridge = {
+  load: () => ipcRenderer.invoke('workspace:load'),
+  pickFolder: () => ipcRenderer.invoke('workspace:pick-folder'),
+  addProject: (root) => ipcRenderer.invoke('workspace:project:add', root),
+  updateProject: (id, patch) => ipcRenderer.invoke('workspace:project:update', id, patch),
+  removeProject: (id) => ipcRenderer.invoke('workspace:project:remove', id),
+  putSession: (record, conversation) => ipcRenderer.invoke('workspace:session:put', { record, conversation }),
+  deleteSession: (id) => ipcRenderer.invoke('workspace:session:delete', id),
+  getConversation: (id) => ipcRenderer.invoke('workspace:conversation:get', id),
+  copyConversation: (fromId, toId) => ipcRenderer.invoke('workspace:session:copy', fromId, toId),
+  exportSession: (id, path) => ipcRenderer.invoke('workspace:session:export', id, path),
+  setModes: (projectRoot, serialized) => ipcRenderer.invoke('workspace:modes:set', projectRoot, serialized),
+  putSettings: (settings) => ipcRenderer.invoke('workspace:settings:put', settings),
+  createWorktree: (projectId, sessionId) => ipcRenderer.invoke('workspace:worktree:create', { projectId, sessionId }),
+  reviewWorktree: (sessionId) => ipcRenderer.invoke('workspace:worktree:review', sessionId),
+  mergeWorktree: (sessionId, message) => ipcRenderer.invoke('workspace:worktree:merge', sessionId, message),
+  discardWorktree: (sessionId) => ipcRenderer.invoke('workspace:worktree:discard', sessionId)
+}
+
+const vibe: VibeBridge = Object.freeze({ platform: process.platform, engine, workspace })
 
 contextBridge.exposeInMainWorld('vibe', vibe)

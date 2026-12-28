@@ -41,4 +41,41 @@ export {
   type DeskStartInput,
   type DeskStartResult
 } from './bridge'
-export { DeskView, type DeskViewProps } from './DeskView'
+export { DeskView, type DeskRestore, type DeskViewProps, type DeskWorktreeView } from './DeskView'
+export {
+  WorkspaceController,
+  applyTheme,
+  backendChoiceLabel,
+  backendForKind,
+  createWorkspaceModeStorage,
+  filterProjects,
+  filterSessions,
+  previewFromBlocks,
+  relativeTimeLabel,
+  sameBackend,
+  sessionTitleFor,
+  sortSessions,
+  type AddProjectResult,
+  type NewSessionInput,
+  type NewSessionResult,
+  type SendToDeskNote,
+  type ThemeChoice,
+  type WorkspaceControllerOptions,
+  type WorkspaceState
+} from './workspace'
+export {
+  windowWorkspace,
+  type WorkspaceActionResult,
+  type WorkspaceBridge,
+  type WorkspaceConversation,
+  type WorkspaceExportResult,
+  type WorkspaceFileChange,
+  type WorkspaceProject,
+  type WorkspaceProjectResult,
+  type WorkspaceReview,
+  type WorkspaceSession,
+  type WorkspaceSettings,
+  type WorkspaceSnapshot,
+  type WorkspaceWorktree,
+  type WorkspaceWorktreeResult
+} from './workspace-bridge'

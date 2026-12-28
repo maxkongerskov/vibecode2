@@ -1,0 +1,303 @@
+// IPC surface for VibeCode2's own workspace store and git worktrees (exposed as
+// `window.vibe.workspace` in preload). Every payload is validated here; worktree
+// operations only ever act on the session record's own checkout under the store's
+// worktrees directory — the renderer passes ids, never paths, for anything git touches.
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdir } from 'node:fs/promises'
+import { basename, dirname, join, resolve } from 'node:path'
+import { dialog, ipcMain, type BrowserWindow } from 'electron'
+import {
+  WorkspaceStore,
+  createWorktree,
+  discardWorktree,
+  exportFileName,
+  inspectProject,
+  mergeWorktree,
+  renderConversationMarkdown,
+  reviewWorktree,
+  sanitizeExportPath,
+  sanitizeIdPair,
+  sanitizeIsolatePatch,
+  sanitizeMergeMessage,
+  sanitizeModesRaw,
+  sanitizeProjectId,
+  sanitizeProjectRoot,
+  sanitizeSessionId,
+  sanitizeSessionPut,
+  sanitizeSettings,
+  worktreeBranch,
+  worktreeDir,
+  type ProjectRecord,
+  type SessionRecord,
+  type WorktreeHandle
+} from '@modules/projects'
+
+export interface WorkspaceIpcOptions {
+  /** Store directory: Electron userData (…/Application Support/VibeCode2) or a smoke temp dir. */
+  storeDir: string
+  getWindow(): BrowserWindow | null
+  /** Default folder for the export save dialog. */
+  defaultExportDir?: string
+  /** Smoke hook: answer the folder picker without a native dialog (never set in the app). */
+  pickFolder?: () => string | null | Promise<string | null>
+}
+
+export interface WorkspaceIpc {
+  dispose(): void
+}
+
+const CHANNELS = [
+  'workspace:load',
+  'workspace:pick-folder',
+  'workspace:project:add',
+  'workspace:project:update',
+  'workspace:project:remove',
+  'workspace:session:put',
+  'workspace:session:delete',
+  'workspace:conversation:get',
+  'workspace:session:copy',
+  'workspace:session:export',
+  'workspace:modes:set',
+  'workspace:settings:put',
+  'workspace:worktree:create',
+  'workspace:worktree:review',
+  'workspace:worktree:merge',
+  'workspace:worktree:discard'
+] as const
+
+function projectIdFor(root: string): string {
+  return `p-${createHash('sha1').update(root).digest('hex').slice(0, 12)}`
+}
+
+export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc {
+  const store = new WorkspaceStore(options.storeDir)
+
+  const sessionFor = (raw: unknown): SessionRecord | null => {
+    const id = sanitizeSessionId(raw)
+    return id ? store.readSessions().find((session) => session.id === id) ?? null : null
+  }
+
+  /** The validated handle for a session's own worktree (path must be exactly ours). */
+  const worktreeHandle = (rawSessionId: unknown): { handle: WorktreeHandle } | { error: string } => {
+    const session = sessionFor(rawSessionId)
+    if (!session) return { error: 'No such session.' }
+    const worktree = session.worktree
+    if (!worktree) return { error: 'This session has no worktree.' }
+    const project = store.readProjects().find((entry) => entry.id === session.projectId)
+    if (!project?.gitRoot) return { error: 'The project is not a git repository.' }
+    const expectedDir = worktreeDir(store.worktreesRoot, project.id, session.id)
+    if (resolve(worktree.path) !== resolve(expectedDir) || worktree.branch !== worktreeBranch(session.id)) {
+      return { error: 'The worktree record does not match this session.' }
+    }
+    return {
+      handle: {
+        gitRoot: project.gitRoot,
+        dir: worktree.path,
+        branch: worktree.branch,
+        worktreesRoot: store.worktreesRoot,
+        base: worktree.base
+      }
+    }
+  }
+
+  ipcMain.handle('workspace:load', () => store.load())
+
+  ipcMain.handle('workspace:pick-folder', async () => {
+    if (options.pickFolder) return options.pickFolder()
+    const win = options.getWindow()
+    const result = win
+      ? await dialog.showOpenDialog(win, {
+          title: 'Bind a project folder',
+          buttonLabel: 'Bind folder',
+          properties: ['openDirectory', 'createDirectory']
+        })
+      : await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] })
+    return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0] ?? null
+  })
+
+  ipcMain.handle('workspace:project:add', async (_event, rawRoot: unknown) => {
+    const root = sanitizeProjectRoot(rawRoot)
+    if (!root) return { ok: false, error: 'Choose an absolute folder path.' }
+    const inspection = await inspectProject(root)
+    if (!inspection.ok) return { ok: false, error: inspection.error ?? 'That folder cannot be bound.' }
+    const projects = store.readProjects()
+    const id = projectIdFor(root)
+    const now = Date.now()
+    const existing = projects.find((project) => project.id === id)
+    const record: ProjectRecord = existing
+      ? {
+          ...existing,
+          root,
+          gitRoot: inspection.gitRoot,
+          branch: inspection.branch,
+          lastOpenedAt: now
+        }
+      : {
+          id,
+          name: basename(root) || root,
+          root,
+          gitRoot: inspection.gitRoot,
+          branch: inspection.branch,
+          isolateByDefault: inspection.gitRoot !== null,
+          createdAt: now,
+          lastOpenedAt: now
+        }
+    store.writeProjects(existing ? projects.map((project) => (project.id === id ? record : project)) : [...projects, record])
+    return { ok: true, project: record }
+  })
+
+  ipcMain.handle('workspace:project:update', (_event, rawId: unknown, rawPatch: unknown) => {
+    const id = sanitizeProjectId(rawId)
+    const patch = sanitizeIsolatePatch(rawPatch)
+    if (!id || !patch || patch.isolateByDefault === undefined) return { ok: false, error: 'Invalid project update.' }
+    const projects = store.readProjects()
+    const existing = projects.find((project) => project.id === id)
+    if (!existing) return { ok: false, error: 'No such project.' }
+    if (patch.isolateByDefault && !existing.gitRoot) {
+      return { ok: false, error: 'Worktree isolation needs a git project.' }
+    }
+    const record: ProjectRecord = { ...existing, isolateByDefault: patch.isolateByDefault, lastOpenedAt: Date.now() }
+    store.writeProjects(projects.map((project) => (project.id === id ? record : project)))
+    return { ok: true, project: record }
+  })
+
+  ipcMain.handle('workspace:project:remove', (_event, rawId: unknown) => {
+    const id = sanitizeProjectId(rawId)
+    if (!id) return false
+    const projects = store.readProjects()
+    store.writeProjects(projects.filter((project) => project.id !== id))
+    return true
+  })
+
+  ipcMain.handle('workspace:session:put', (_event, raw: unknown) => {
+    const input = sanitizeSessionPut(raw)
+    if (!input) return false
+    const sessions = store.readSessions()
+    const exists = sessions.some((session) => session.id === input.record.id)
+    store.writeSessions(exists ? sessions.map((session) => (session.id === input.record.id ? input.record : session)) : [...sessions, input.record])
+    if (input.conversation) store.writeConversation(input.conversation)
+    return true
+  })
+
+  ipcMain.handle('workspace:session:delete', (_event, rawId: unknown) => {
+    const id = sanitizeSessionId(rawId)
+    if (!id) return false
+    store.writeSessions(store.readSessions().filter((session) => session.id !== id))
+    store.deleteConversation(id)
+    return true
+  })
+
+  ipcMain.handle('workspace:conversation:get', (_event, rawId: unknown) => {
+    const id = sanitizeSessionId(rawId)
+    return id ? store.readConversation(id) : null
+  })
+
+  ipcMain.handle('workspace:session:copy', (_event, rawFrom: unknown, rawTo: unknown) => {
+    const from = sanitizeSessionId(rawFrom)
+    const to = sanitizeSessionId(rawTo)
+    if (!from || !to || from === to) return false
+    return store.copyConversation(from, to)
+  })
+
+  ipcMain.handle('workspace:session:export', async (_event, rawId: unknown, rawPath: unknown) => {
+    const id = sanitizeSessionId(rawId)
+    if (!id) return { ok: false, error: 'No such session.' }
+    const session = store.readSessions().find((entry) => entry.id === id)
+    if (!session) return { ok: false, error: 'No such session.' }
+    const conversation = store.readConversation(id)
+    const blocks = conversation?.blocks ?? []
+    const project = store.readProjects().find((entry) => entry.id === session.projectId)
+    const markdown = renderConversationMarkdown(session, blocks, {
+      exportedAt: Date.now(),
+      ...(project ? { projectName: project.name } : {})
+    })
+    let path = sanitizeExportPath(rawPath)
+    if (path === null) return { ok: false, error: 'Export path must be absolute.' }
+    if (path === undefined) {
+      const win = options.getWindow()
+      const defaultDir = options.defaultExportDir ?? process.env.HOME ?? store.storePath
+      const result = win
+        ? await dialog.showSaveDialog(win, {
+            title: 'Export session',
+            defaultPath: join(defaultDir, exportFileName(session.title)),
+            filters: [{ name: 'Markdown', extensions: ['md'] }]
+          })
+        : await dialog.showSaveDialog({
+            defaultPath: join(defaultDir, exportFileName(session.title)),
+            filters: [{ name: 'Markdown', extensions: ['md'] }]
+          })
+      if (result.canceled || !result.filePath) return { ok: false, error: 'cancelled' }
+      path = sanitizeExportPath(result.filePath) ?? undefined
+      if (path === undefined) return { ok: false, error: 'Invalid export path.' }
+    }
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, markdown, 'utf8')
+    return { ok: true, path }
+  })
+
+  ipcMain.handle('workspace:modes:set', (_event, rawRoot: unknown, rawModes: unknown) => {
+    const root = sanitizeProjectRoot(rawRoot)
+    const raw = sanitizeModesRaw(rawModes)
+    if (!root || !raw) return false
+    const modes = store.readModes()
+    store.writeModes({ ...modes, [root]: raw })
+    return true
+  })
+
+  ipcMain.handle('workspace:settings:put', (_event, raw: unknown) => {
+    const settings = sanitizeSettings(raw)
+    if (!settings) return false
+    store.writeSettings(settings)
+    return true
+  })
+
+  ipcMain.handle('workspace:worktree:create', async (_event, raw: unknown) => {
+    const pair = sanitizeIdPair(raw)
+    if (!pair) return { ok: false, error: 'Invalid worktree request.' }
+    const project = store.readProjects().find((entry) => entry.id === pair.projectId)
+    if (!project) return { ok: false, error: 'No such project.' }
+    if (!project.gitRoot) return { ok: false, error: 'The project is not a git repository.' }
+    const dir = worktreeDir(store.worktreesRoot, project.id, pair.sessionId)
+    const branch = worktreeBranch(pair.sessionId)
+    const result = await createWorktree({ gitRoot: project.gitRoot, dir, branch, worktreesRoot: store.worktreesRoot })
+    if (!result.ok) return { ok: false, error: result.error ?? 'Could not create the worktree.' }
+    return {
+      ok: true,
+      worktree: { path: dir, branch, base: result.base ?? 'HEAD', createdAt: Date.now() }
+    }
+  })
+
+  ipcMain.handle('workspace:worktree:review', async (_event, rawSessionId: unknown) => {
+    const resolved = worktreeHandle(rawSessionId)
+    if ('error' in resolved) return { ok: false, error: resolved.error, files: [], additions: 0, deletions: 0, diff: '' }
+    return reviewWorktree(resolved.handle)
+  })
+
+  ipcMain.handle('workspace:worktree:merge', async (_event, rawSessionId: unknown, rawMessage: unknown) => {
+    const message = sanitizeMergeMessage(rawMessage)
+    if (message === null) return { ok: false, error: 'Invalid merge message.' }
+    const resolved = worktreeHandle(rawSessionId)
+    if ('error' in resolved) return { ok: false, error: resolved.error }
+    const session = sessionFor(rawSessionId)
+    return mergeWorktree(resolved.handle, message ?? `Merge VibeCode2 session: ${session?.title ?? 'session'}`)
+  })
+
+  ipcMain.handle('workspace:worktree:discard', async (_event, rawSessionId: unknown) => {
+    const resolved = worktreeHandle(rawSessionId)
+    if ('error' in resolved) return { ok: false, error: resolved.error }
+    return discardWorktree(resolved.handle)
+  })
+
+  return {
+    dispose() {
+      for (const channel of CHANNELS) ipcMain.removeHandler(channel)
+    }
+  }
+}
+
+// Kept for callers that want to pre-create the store directory (main does this at launch).
+export async function ensureStoreDir(dir: string): Promise<void> {
+  await mkdir(dir, { recursive: true })
+  if (!existsSync(join(dir, 'conversations'))) await mkdir(join(dir, 'conversations'), { recursive: true })
+}

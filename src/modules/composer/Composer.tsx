@@ -34,6 +34,18 @@ export interface ConnectionView {
   error?: string
 }
 
+export interface ComposerWorktree {
+  /** Branch created for this session, e.g. "vibecode2/s-…". */
+  branch: string
+  base?: string
+  onReview(): void
+}
+
+/** "vibecode2/s-1234" → "s-1234" for the narrow worktree chip. */
+export function shortWorktreeBranch(branch: string): string {
+  return branch.startsWith('vibecode2/') ? branch.slice('vibecode2/'.length) : branch
+}
+
 export interface ComposerProps {
   value: string
   onChange(value: string): void
@@ -53,6 +65,8 @@ export interface ComposerProps {
   onPickModel?(id: string): void
   connection?: ConnectionView | null
   onTestConnection?(): void
+  /** Session worktree chip (Phase 6): clicking it opens the review sheet. */
+  worktree?: ComposerWorktree | null
   onAttach?(): void
   onMention?(): void
   placeholder?: string
@@ -100,6 +114,7 @@ export function Composer({
   onPickModel,
   connection = null,
   onTestConnection,
+  worktree = null,
   onAttach,
   onMention,
   placeholder = 'Ask, plan, or paste a diff…',
@@ -248,6 +263,15 @@ export function Composer({
               up
               tone={modes.permission === 'yolo' ? 'warn' : 'default'}
             />
+            {worktree ? (
+              <Chip
+                icon="git-branch"
+                label="Worktree"
+                value={shortWorktreeBranch(worktree.branch)}
+                onClick={worktree.onReview}
+                ariaLabel="Worktree"
+              />
+            ) : null}
           </div>
           <div className="vc-composer__actions">
             <IconButton

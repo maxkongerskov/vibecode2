@@ -1,0 +1,670 @@
+// WorkspaceController — VibeCode2's workspace store on the renderer side: projects bound
+// to folders, the chats (sessions) index, per-project mode memory and settings, all
+// persisted through the workspace bridge into main's WorkspaceStore. It owns app-level
+// state the shell renders (Sidebar, palette, recents); the live desk keeps its own
+// DeskController and hands checkpoints here after every turn boundary.
+import type { BackendConfig, BackendKind } from '@modules/protocol'
+import {
+  modesProjectFromKey,
+  modesStorageKey,
+  parseModes,
+  type ModeStorage,
+  type ModesState
+} from '@modules/modes'
+import type { TranscriptBlock, TranscriptState } from '@modules/transcript'
+import { BACKEND_CHOICES, CUSTOM_BASE_URL_DEFAULT, defaultBaseURL } from './defaults'
+import {
+  windowWorkspace,
+  type WorkspaceActionResult,
+  type WorkspaceBridge,
+  type WorkspaceConversation,
+  type WorkspaceExportResult,
+  type WorkspaceProject,
+  type WorkspaceReview,
+  type WorkspaceSession,
+  type WorkspaceSettings,
+  type WorkspaceWorktree
+} from './workspace-bridge'
+
+export type ThemeChoice = WorkspaceSettings['theme']
+
+export interface WorkspaceState {
+  /** True once the store has been read (the shell waits for this before painting the desk). */
+  loaded: boolean
+  /** False when no workspace bridge is available (plain browser / SSR). */
+  persistent: boolean
+  storePath: string
+  error: string | null
+  projects: WorkspaceProject[]
+  sessions: WorkspaceSession[]
+  /** Per-project modes as stored: raw serialized strings keyed by project root. */
+  modes: Record<string, string>
+  settings: WorkspaceSettings
+  activeSessionId: string | null
+  activeProjectId: string | null
+}
+
+export interface WorkspaceControllerOptions {
+  /** undefined → window bridge (null outside Electron); null → in-memory only. */
+  bridge?: WorkspaceBridge | null
+  now?: () => number
+  sessionId?: () => string
+  /** Debounce before a desk checkpoint is written to the store (ms). */
+  flushDelayMs?: number
+}
+
+export interface NewSessionInput {
+  projectId?: string
+  title?: string
+  modelId?: string
+  backend?: BackendConfig
+}
+
+export interface NewSessionResult {
+  ok: boolean
+  session?: WorkspaceSession
+  /** Non-fatal: e.g. the worktree could not be created, so the chat runs on the folder. */
+  notice?: string
+  error?: string
+}
+
+export interface AddProjectResult {
+  ok: boolean
+  project?: WorkspaceProject
+  error?: string
+}
+
+export interface SendToDeskNote {
+  transcript: TranscriptState
+  modes: ModesState
+  backend: BackendConfig | null
+  activeModelId: string | null
+  status: 'idle' | 'connecting' | 'ready' | 'error'
+}
+
+const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = {
+  backend: { kind: 'ollama' },
+  theme: 'system'
+}
+
+function errorText(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback
+}
+
+function newId(): string {
+  const random = globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+  return `s-${random}`
+}
+
+/* ── Pure helpers (shared with the shell and tests) ─────────────────────────── */
+
+export function sortSessions(sessions: WorkspaceSession[]): WorkspaceSession[] {
+  return [...sessions].sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt || a.id.localeCompare(b.id))
+}
+
+/** The chat title a first message earns ("New chat" → the message, shortened). */
+export function sessionTitleFor(text: string, max = 48): string {
+  const clean = text.replace(/\s+/g, ' ').trim()
+  if (clean.length <= max) return clean
+  return `${clean.slice(0, max - 1).trimEnd()}…`
+}
+
+const DEFAULT_TITLE = 'New chat'
+
+function isDefaultTitle(title: string): boolean {
+  return title === DEFAULT_TITLE || title.trim().length === 0
+}
+
+/** Sidebar recents filter: title, preview and folder all match the search text. */
+export function filterSessions(sessions: WorkspaceSession[], query: string): WorkspaceSession[] {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return sessions
+  return sessions.filter((session) =>
+    [session.title, session.preview, session.projectRoot, session.worktree?.branch ?? ''].some((field) =>
+      field.toLowerCase().includes(needle)
+    )
+  )
+}
+
+export function filterProjects(projects: WorkspaceProject[], query: string): WorkspaceProject[] {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return projects
+  return projects.filter((project) => project.name.toLowerCase().includes(needle) || project.root.toLowerCase().includes(needle))
+}
+
+/** A compact recents timestamp: "just now", "12m", "3h", "2d", then a short date. */
+export function relativeTimeLabel(timestamp: number, now: number): string {
+  const delta = Math.max(0, now - timestamp)
+  const seconds = Math.floor(delta / 1000)
+  if (seconds < 45) return 'just now'
+  const minutes = Math.floor(delta / 60_000)
+  if (minutes < 60) return `${Math.max(1, minutes)}m ago`
+  const hours = Math.floor(delta / 3_600_000)
+  if (hours < 24) return `${hours}h ago`
+  const days = Math.floor(delta / 86_400_000)
+  if (days < 7) return `${days}d ago`
+  return new Date(timestamp).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+}
+
+/** The backend a Sidebar → Models pick means for new chats. */
+export function backendForKind(kind: BackendKind, current: BackendConfig): BackendConfig {
+  if (kind === 'custom') {
+    const baseURL = current.kind === 'custom' ? current.baseURL ?? CUSTOM_BASE_URL_DEFAULT : CUSTOM_BASE_URL_DEFAULT
+    return { kind, baseURL }
+  }
+  const fallback = defaultBaseURL(kind)
+  return fallback ? { kind, baseURL: fallback } : { kind }
+}
+
+export function backendChoiceLabel(kind: BackendKind): string {
+  return BACKEND_CHOICES.find((choice) => choice.kind === kind)?.label ?? kind
+}
+
+export function sameBackend(a: BackendConfig | null, b: BackendConfig | null): boolean {
+  if (!a || !b) return a === b
+  return a.kind === b.kind && (a.baseURL ?? null) === (b.baseURL ?? null)
+}
+
+function sameModes(a: ModesState, b: ModesState): boolean {
+  return a.think === b.think && a.verbose === b.verbose && a.focus === b.focus && a.permission === b.permission
+}
+
+/** The last user message as the recents preview (the existing preview when none yet). */
+export function previewFromBlocks(blocks: TranscriptBlock[], fallback: string): string {
+  for (let i = blocks.length - 1; i >= 0; i -= 1) {
+    const block = blocks[i]
+    if (block && block.kind === 'user') return block.content.replace(/\s+/g, ' ').trim().slice(0, 140)
+  }
+  return fallback
+}
+
+/** Apply the stored appearance choice to the document (system → follow the OS). */
+export function applyTheme(theme: ThemeChoice): void {
+  if (typeof document === 'undefined') return
+  const root = document.documentElement
+  if (theme === 'system') delete root.dataset.theme
+  else root.dataset.theme = theme
+}
+
+/** Per-project mode memory backed by the workspace store through the given persist hook. */
+export function createWorkspaceModeStorage(initial: Record<string, string>, persist: (root: string, raw: string) => void): ModeStorage {
+  const data = new Map<string, string>()
+  for (const [root, raw] of Object.entries(initial)) data.set(modesStorageKey(root), raw)
+  return {
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => {
+      if (data.get(key) === value) return
+      data.set(key, value)
+      persist(modesProjectFromKey(key) ?? key, value)
+    }
+  }
+}
+
+/* ── The controller ─────────────────────────────────────────────────────────── */
+
+export class WorkspaceController {
+  private state: WorkspaceState = {
+    loaded: false,
+    persistent: false,
+    storePath: '',
+    error: null,
+    projects: [],
+    sessions: [],
+    modes: {},
+    settings: { ...DEFAULT_WORKSPACE_SETTINGS, backend: { ...DEFAULT_WORKSPACE_SETTINGS.backend } },
+    activeSessionId: null,
+    activeProjectId: null
+  }
+  private readonly listeners = new Set<() => void>()
+  private readonly bridge: WorkspaceBridge | null
+  private readonly now: () => number
+  private readonly makeSessionId: () => string
+  private readonly flushDelayMs: number
+  private modeStore: ModeStorage | null = null
+  private readonly pending = new Map<string, SendToDeskNote>()
+  private readonly running = new Map<string, boolean>()
+  private flushTimer: ReturnType<typeof setTimeout> | null = null
+
+  constructor(options: WorkspaceControllerOptions = {}) {
+    this.bridge = options.bridge === undefined ? windowWorkspace() : options.bridge
+    this.now = options.now ?? (() => Date.now())
+    this.makeSessionId = options.sessionId ?? newId
+    this.flushDelayMs = options.flushDelayMs ?? 250
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  getSnapshot = (): WorkspaceState => this.state
+
+  private set(patch: Partial<WorkspaceState>): void {
+    this.state = { ...this.state, ...patch }
+    for (const listener of [...this.listeners]) listener()
+  }
+
+  /** The per-project mode storage the live desk reads and writes. */
+  modeStorage(): ModeStorage {
+    if (!this.modeStore) {
+      this.modeStore = createWorkspaceModeStorage(this.state.modes, (root, raw) => this.persistModes(root, raw))
+    }
+    return this.modeStore
+  }
+
+  private persistModes(root: string, raw: string): void {
+    if (this.state.modes[root] === raw) return
+    this.set({ modes: { ...this.state.modes, [root]: raw } })
+    if (this.bridge) void this.bridge.setModes(root, raw).catch(() => undefined)
+  }
+
+  /* ── Load / lifecycle ─────────────────────────────────────────────────────── */
+
+  async load(): Promise<void> {
+    const bridge = this.bridge
+    if (!bridge) {
+      this.modeStore = createWorkspaceModeStorage({}, (root, raw) => this.persistModes(root, raw))
+      this.set({
+        loaded: true,
+        persistent: false,
+        error: 'The workspace store is unavailable — reopen VibeCode2 from the app window.'
+      })
+      return
+    }
+    try {
+      const snapshot = await bridge.load()
+      const sessions = sortSessions(snapshot.sessions)
+      const projects = [...snapshot.projects].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)
+      const active = sessions[0] ?? null
+      const activeProjectId = active?.projectId ?? projects[0]?.id ?? null
+      const modes = { ...snapshot.modes }
+      this.modeStore = createWorkspaceModeStorage(modes, (root, raw) => this.persistModes(root, raw))
+      this.set({
+        loaded: true,
+        persistent: true,
+        storePath: snapshot.storePath,
+        error: null,
+        projects,
+        sessions,
+        modes,
+        settings: snapshot.settings,
+        activeSessionId: active?.id ?? null,
+        activeProjectId
+      })
+      applyTheme(snapshot.settings.theme)
+    } catch (error) {
+      this.set({
+        loaded: true,
+        persistent: false,
+        error: `Could not read the workspace store — ${errorText(error, 'unknown error')}`
+      })
+    }
+  }
+
+  /** Stop timers (tests / teardown). Pending checkpoints are flushed first by callers. */
+  dispose(): void {
+    if (this.flushTimer !== null) {
+      clearTimeout(this.flushTimer)
+      this.flushTimer = null
+    }
+  }
+
+  /* ── Projects ─────────────────────────────────────────────────────────────── */
+
+  async addProject(root?: string): Promise<AddProjectResult> {
+    const bridge = this.bridge
+    if (!bridge) return { ok: false, error: 'The workspace store is unavailable.' }
+    const path = root ?? (await bridge.pickFolder())
+    if (!path) return { ok: false, error: 'cancelled' }
+    const result = await bridge.addProject(path)
+    if (!result.ok || !result.project) return { ok: false, error: result.error ?? 'Could not bind that folder.' }
+    const project = result.project
+    const exists = this.state.projects.some((entry) => entry.id === project.id)
+    const projects = (exists ? this.state.projects.map((entry) => (entry.id === project.id ? project : entry)) : [project, ...this.state.projects]).sort(
+      (a, b) => b.lastOpenedAt - a.lastOpenedAt
+    )
+    this.set({ projects, activeProjectId: project.id })
+    return { ok: true, project }
+  }
+
+  async removeProject(id: string): Promise<boolean> {
+    const bridge = this.bridge
+    if (bridge) await bridge.removeProject(id)
+    const projects = this.state.projects.filter((project) => project.id !== id)
+    const activeProjectId =
+      this.state.activeProjectId === id ? projects[0]?.id ?? null : this.state.activeProjectId
+    this.set({ projects, activeProjectId })
+    return true
+  }
+
+  async setProjectIsolation(id: string, isolateByDefault: boolean): Promise<boolean> {
+    const bridge = this.bridge
+    const current = this.state.projects.find((project) => project.id === id)
+    if (!bridge || !current) return false
+    const result = await bridge.updateProject(id, { isolateByDefault })
+    if (!result.ok || !result.project) return false
+    this.set({ projects: this.state.projects.map((project) => (project.id === id ? result.project! : project)) })
+    return true
+  }
+
+  setActiveProject(id: string | null): void {
+    if (id !== null && !this.state.projects.some((project) => project.id === id)) return
+    if (this.state.activeProjectId === id) return
+    this.set({ activeProjectId: id })
+  }
+
+  /* ── Settings ─────────────────────────────────────────────────────────────── */
+
+  private async putSettings(settings: WorkspaceSettings): Promise<void> {
+    this.set({ settings })
+    if (this.bridge) await this.bridge.putSettings(settings).catch(() => false)
+  }
+
+  async setDefaultBackend(kind: BackendKind): Promise<void> {
+    const backend = backendForKind(kind, this.state.settings.backend)
+    if (sameBackend(backend, this.state.settings.backend)) return
+    await this.putSettings({ ...this.state.settings, backend })
+  }
+
+  async setTheme(theme: ThemeChoice): Promise<void> {
+    applyTheme(theme)
+    if (this.state.settings.theme === theme) return
+    await this.putSettings({ ...this.state.settings, theme })
+  }
+
+  /* ── Chats ────────────────────────────────────────────────────────────────── */
+
+  async selectSession(id: string | null): Promise<void> {
+    if (id !== null && !this.state.sessions.some((session) => session.id === id)) return
+    await this.flush()
+    const session = this.state.sessions.find((entry) => entry.id === id) ?? null
+    this.set({
+      activeSessionId: id,
+      ...(session ? { activeProjectId: session.projectId } : {})
+    })
+  }
+
+  async createSession(input: NewSessionInput = {}): Promise<NewSessionResult> {
+    const bridge = this.bridge
+    if (!bridge) return { ok: false, error: 'The workspace store is unavailable.' }
+    const project = this.state.projects.find((entry) => entry.id === (input.projectId ?? this.state.activeProjectId))
+    if (!project) return { ok: false, error: 'Bind a project folder first.' }
+    const id = this.makeSessionId()
+    const now = this.now()
+    const modes = parseModes(this.state.modes[project.root])
+    const backend = input.backend ?? this.state.settings.backend
+    let worktree: WorkspaceWorktree | null = null
+    let notice: string | undefined
+    if (project.gitRoot && project.isolateByDefault) {
+      const created = await bridge.createWorktree(project.id, id)
+      if (created.ok && created.worktree) worktree = created.worktree
+      else notice = created.error ?? 'Could not create a worktree — this chat runs on the project folder instead.'
+    }
+    const session: WorkspaceSession = {
+      id,
+      title: input.title?.trim() || DEFAULT_TITLE,
+      projectId: project.id,
+      projectRoot: project.root,
+      workdir: worktree?.path ?? project.root,
+      worktree,
+      backend,
+      modelId: input.modelId ?? null,
+      modes,
+      createdAt: now,
+      updatedAt: now,
+      preview: '',
+      turns: 0
+    }
+    const saved = await bridge.putSession(session)
+    if (!saved) return { ok: false, error: 'Could not save the new chat.' }
+    this.set({
+      sessions: sortSessions([session, ...this.state.sessions]),
+      activeSessionId: id,
+      activeProjectId: project.id
+    })
+    return { ok: true, session, ...(notice ? { notice } : {}) }
+  }
+
+  private replaceSession(next: WorkspaceSession): void {
+    this.set({ sessions: sortSessions(this.state.sessions.map((session) => (session.id === next.id ? next : session))) })
+  }
+
+  /** Give an untitled chat its first message as a title (and the recents preview). */
+  async noteFirstMessage(sessionId: string, text: string): Promise<void> {
+    const record = this.state.sessions.find((session) => session.id === sessionId)
+    if (!record || !isDefaultTitle(record.title)) return
+    const clean = text.replace(/\s+/g, ' ').trim()
+    if (!clean) return
+    const next: WorkspaceSession = {
+      ...record,
+      title: sessionTitleFor(clean),
+      preview: clean.slice(0, 140),
+      updatedAt: this.now()
+    }
+    this.replaceSession(next)
+    if (this.bridge) await this.bridge.putSession(next).catch(() => false)
+  }
+
+  async renameSession(sessionId: string, rawTitle: string): Promise<boolean> {
+    const title = rawTitle.replace(/\s+/g, ' ').trim().slice(0, 120)
+    const record = this.state.sessions.find((session) => session.id === sessionId)
+    if (!title || !record || record.title === title) return false
+    const next: WorkspaceSession = { ...record, title, updatedAt: this.now() }
+    this.replaceSession(next)
+    if (this.bridge) await this.bridge.putSession(next).catch(() => false)
+    return true
+  }
+
+  async duplicateSession(sessionId: string): Promise<NewSessionResult> {
+    const bridge = this.bridge
+    const source = this.state.sessions.find((session) => session.id === sessionId)
+    if (!bridge || !source) return { ok: false, error: 'No such chat.' }
+    await this.flush()
+    const newSessionId = this.makeSessionId()
+    const now = this.now()
+    const copy: WorkspaceSession = {
+      ...source,
+      id: newSessionId,
+      title: `${source.title} copy`.slice(0, 200),
+      worktree: null,
+      workdir: source.projectRoot,
+      createdAt: now,
+      updatedAt: now
+    }
+    const saved = await bridge.putSession(copy)
+    if (!saved) return { ok: false, error: 'Could not save the copy.' }
+    await bridge.copyConversation(source.id, newSessionId).catch(() => false)
+    this.set({
+      sessions: sortSessions([copy, ...this.state.sessions]),
+      activeSessionId: newSessionId,
+      activeProjectId: copy.projectId
+    })
+    return { ok: true, session: copy }
+  }
+
+  async deleteSession(sessionId: string): Promise<boolean> {
+    const bridge = this.bridge
+    const record = this.state.sessions.find((session) => session.id === sessionId)
+    // A chat's worktree is ours: remove it before forgetting the chat, and refuse to
+    // leave an orphaned checkout behind if git will not let it go.
+    if (record?.worktree && bridge) {
+      const discarded = await bridge.discardWorktree(sessionId).catch(() => ({ ok: false }))
+      if (!discarded.ok) return false
+    }
+    this.pending.delete(sessionId)
+    this.running.delete(sessionId)
+    if (bridge) await bridge.deleteSession(sessionId).catch(() => false)
+    const sessions = this.state.sessions.filter((session) => session.id !== sessionId)
+    const wasActive = this.state.activeSessionId === sessionId
+    this.set({
+      sessions,
+      ...(wasActive
+        ? { activeSessionId: sessions[0]?.id ?? null, activeProjectId: sessions[0]?.projectId ?? this.state.activeProjectId }
+        : {})
+    })
+    return true
+  }
+
+  /** Stored transcript blocks for a chat (relaunch restore). */
+  async getConversation(sessionId: string): Promise<WorkspaceConversation | null> {
+    const bridge = this.bridge
+    if (!bridge || !this.state.sessions.some((session) => session.id === sessionId)) return null
+    return bridge.getConversation(sessionId).catch(() => null)
+  }
+
+  async exportSession(sessionId: string, path?: string): Promise<WorkspaceExportResult> {
+    const bridge = this.bridge
+    if (!bridge) return { ok: false, error: 'The workspace store is unavailable.' }
+    await this.flush()
+    return bridge.exportSession(sessionId, path)
+  }
+
+  /* ── Worktrees ────────────────────────────────────────────────────────────── */
+
+  async isolateSession(sessionId: string): Promise<NewSessionResult> {
+    const bridge = this.bridge
+    const record = this.state.sessions.find((session) => session.id === sessionId)
+    if (!bridge || !record) return { ok: false, error: 'No such chat.' }
+    if (record.worktree) return { ok: true, session: record }
+    const project = this.state.projects.find((entry) => entry.id === record.projectId)
+    if (!project?.gitRoot) return { ok: false, error: 'This chat is not on a git project.' }
+    await this.flush()
+    const created = await bridge.createWorktree(project.id, record.id)
+    if (!created.ok || !created.worktree) return { ok: false, error: created.error ?? 'Could not create the worktree.' }
+    const next: WorkspaceSession = {
+      ...record,
+      worktree: created.worktree,
+      workdir: created.worktree.path,
+      updatedAt: this.now()
+    }
+    this.replaceSession(next)
+    await bridge.putSession(next).catch(() => false)
+    return { ok: true, session: next }
+  }
+
+  async reviewWorktree(sessionId: string): Promise<WorkspaceReview> {
+    const bridge = this.bridge
+    if (!bridge) return { ok: false, error: 'The workspace store is unavailable.', files: [], additions: 0, deletions: 0, diff: '' }
+    await this.flush()
+    return bridge.reviewWorktree(sessionId).catch((error) => ({
+      ok: false,
+      error: errorText(error, 'Could not read the worktree.'),
+      files: [],
+      additions: 0,
+      deletions: 0,
+      diff: ''
+    }))
+  }
+
+  private async settleWorktree(sessionId: string): Promise<void> {
+    const record = this.state.sessions.find((session) => session.id === sessionId)
+    if (!record || !record.worktree) return
+    const next: WorkspaceSession = {
+      ...record,
+      worktree: null,
+      workdir: record.projectRoot,
+      updatedAt: this.now()
+    }
+    this.replaceSession(next)
+    if (this.bridge) await this.bridge.putSession(next).catch(() => false)
+  }
+
+  async mergeWorktree(sessionId: string): Promise<WorkspaceActionResult> {
+    const bridge = this.bridge
+    const record = this.state.sessions.find((session) => session.id === sessionId)
+    if (!bridge || !record) return { ok: false, error: 'No such chat.' }
+    await this.flush()
+    const result = await bridge.mergeWorktree(sessionId, `Merge VibeCode2 session: ${record.title}`).catch((error) => ({
+      ok: false,
+      error: errorText(error, 'Could not merge the worktree.')
+    }))
+    if (result.ok) await this.settleWorktree(sessionId)
+    return result
+  }
+
+  async discardWorktree(sessionId: string): Promise<WorkspaceActionResult> {
+    const bridge = this.bridge
+    const record = this.state.sessions.find((session) => session.id === sessionId)
+    if (!bridge || !record) return { ok: false, error: 'No such chat.' }
+    await this.flush()
+    const result = await bridge.discardWorktree(sessionId).catch((error) => ({
+      ok: false,
+      error: errorText(error, 'Could not discard the worktree.')
+    }))
+    if (result.ok) await this.settleWorktree(sessionId)
+    return result
+  }
+
+  /* ── Desk checkpoints (called by the live desk after state changes) ───────── */
+
+  /**
+   * Record the live desk's snapshot for a session. Writes go out immediately when a
+   * turn finishes (running → stopped); mid-turn/mode changes debounce so a streaming
+   * reply never hammers the store. Flushed by `flush()` (session switch, export, quit).
+   */
+  noteDeskState(sessionId: string, note: SendToDeskNote): void {
+    if (!this.state.sessions.some((session) => session.id === sessionId)) return
+    const wasRunning = this.running.get(sessionId) ?? false
+    const running = note.status === 'ready' && note.transcript.running
+    this.running.set(sessionId, running)
+    this.pending.set(sessionId, note)
+    if (wasRunning && !running) {
+      void this.flushSession(sessionId)
+      return
+    }
+    if (this.flushTimer === null) {
+      this.flushTimer = setTimeout(() => {
+        this.flushTimer = null
+        void this.flush()
+      }, this.flushDelayMs)
+    }
+  }
+
+  /** Write every pending checkpoint now. */
+  async flush(): Promise<void> {
+    if (this.flushTimer !== null) {
+      clearTimeout(this.flushTimer)
+      this.flushTimer = null
+    }
+    for (const id of [...this.pending.keys()]) {
+      await this.flushSession(id)
+    }
+  }
+
+  private async flushSession(sessionId: string): Promise<void> {
+    const note = this.pending.get(sessionId)
+    if (!note) return
+    this.pending.delete(sessionId)
+    const bridge = this.bridge
+    if (!bridge) return
+    const record = this.state.sessions.find((session) => session.id === sessionId)
+    if (!record) return
+    const blocks = note.transcript.blocks
+    const preview = previewFromBlocks(blocks, record.preview)
+    const turns = blocks.reduce((count, block) => count + (block.kind === 'footer' ? 1 : 0), 0)
+    const backend = note.backend ?? record.backend
+    const modelId = note.activeModelId ?? record.modelId
+    const changed =
+      !sameModes(record.modes, note.modes) ||
+      preview !== record.preview ||
+      turns !== record.turns ||
+      modelId !== record.modelId ||
+      !sameBackend(record.backend, backend)
+    if (!changed) return
+    const next: WorkspaceSession = {
+      ...record,
+      modes: note.modes,
+      backend,
+      modelId,
+      preview,
+      turns,
+      updatedAt: this.now()
+    }
+    this.replaceSession(next)
+    await bridge
+      .putSession(next, { version: 1, id: sessionId, savedAt: this.now(), blocks })
+      .catch(() => false)
+  }
+}

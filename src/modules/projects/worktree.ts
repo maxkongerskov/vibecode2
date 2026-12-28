@@ -1,0 +1,300 @@
+// Git worktrees for project isolation (PLAN Phase 6 — Projects): a session gets its own
+// checkout and branch under the store's worktrees directory, the review sheet shows its
+// diff, and merge/discard settle it. Every command is execFile('git', args) — no shell,
+// no interpolation — and every path handed to git is checked to live under the store's
+// worktrees root, so a stale or forged record can never make main remove anything else.
+import { execFile } from 'node:child_process'
+import { existsSync, mkdirSync, realpathSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import type { WorktreeActionResult, WorktreeFileChange, WorktreeReview } from './types'
+
+const GIT_TIMEOUT_MS = 20_000
+const MAX_DIFF_CHARS = 300_000
+const BRANCH_PREFIX = 'vibecode2/'
+// The sidecar writes its checkpoint metadata into a `.vibecoder/` folder inside the
+// working directory. That is engine bookkeeping, not the user's work: reviews, status
+// checks and merges skip it (top-level only), so a merge never commits sidecar state
+// into the project and the review sheet shows only what the model actually changed.
+const SIDECAR_STATE_PATHSPEC = ':(exclude,top).vibecoder'
+const SIDECAR_STATE_DIR = '.vibecoder'
+const USER_CHANGES: string[] = ['--', '.', SIDECAR_STATE_PATHSPEC]
+
+interface GitResult {
+  ok: boolean
+  stdout: string
+  stderr: string
+  missing?: boolean
+}
+
+function runGit(cwd: string, args: string[]): Promise<GitResult> {
+  return new Promise((resolvePromise) => {
+    execFile(
+      'git',
+      ['-C', cwd, ...args],
+      {
+        timeout: GIT_TIMEOUT_MS,
+        maxBuffer: 16 * 1024 * 1024,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' }
+      },
+      (error, stdout, stderr) => {
+        if (!error) {
+          resolvePromise({ ok: true, stdout: String(stdout), stderr: String(stderr) })
+          return
+        }
+        const code = (error as NodeJS.ErrnoException).code
+        resolvePromise({
+          ok: false,
+          stdout: String(stdout),
+          stderr: String(stderr) || error.message,
+          missing: code === 'ENOENT'
+        })
+      }
+    )
+  })
+}
+
+function detail(result: GitResult): string {
+  const text = (result.stderr || result.stdout).trim()
+  const firstLine = text.split('\n').find((line) => line.trim().length > 0) ?? 'git failed'
+  return firstLine.trim().slice(0, 240)
+}
+
+export interface ProjectInspection {
+  ok: boolean
+  error?: string
+  gitRoot: string | null
+  branch: string | null
+}
+
+/** Is this folder a directory, and if so is it inside a git work tree (and on what branch)? */
+export async function inspectProject(root: string): Promise<ProjectInspection> {
+  let info
+  try {
+    info = await stat(root)
+  } catch {
+    return { ok: false, error: 'That folder does not exist.', gitRoot: null, branch: null }
+  }
+  if (!info.isDirectory()) return { ok: false, error: 'That path is not a folder.', gitRoot: null, branch: null }
+  const top = await runGit(root, ['rev-parse', '--show-toplevel'])
+  if (!top.ok) {
+    // Not a work tree — a perfectly good plain folder.
+    if (top.missing) return { ok: true, gitRoot: null, branch: null }
+    return { ok: true, gitRoot: null, branch: null }
+  }
+  const gitRoot = top.stdout.trim()
+  if (!gitRoot) return { ok: true, gitRoot: null, branch: null }
+  const head = await runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD'])
+  const raw = head.ok ? head.stdout.trim() : ''
+  const branch = raw && raw !== 'HEAD' ? raw : null
+  return { ok: true, gitRoot, branch }
+}
+
+/** True when `child` resolves inside `parent` (both normalised, no symlink games). */
+export function isInside(parent: string, child: string): boolean {
+  const rel = relative(resolve(parent), resolve(child))
+  return rel.length > 0 && !rel.startsWith('..') && !isAbsolute(rel) && !rel.split(sep).includes('..')
+}
+
+export function worktreeBranch(sessionId: string): string {
+  return `${BRANCH_PREFIX}${sessionId}`
+}
+
+/** The checkout folder for a session's worktree: <worktreesRoot>/<projectId>/<sessionId>. */
+export function worktreeDir(worktreesRoot: string, projectId: string, sessionId: string): string {
+  return join(worktreesRoot, projectId, sessionId)
+}
+
+export interface CreateWorktreeInput {
+  gitRoot: string
+  dir: string
+  branch: string
+  worktreesRoot: string
+}
+
+export interface CreateWorktreeResult {
+  ok: boolean
+  error?: string
+  base?: string
+}
+
+/**
+ * Branch a session's worktree off the project's current HEAD:
+ *   git worktree add -b vibecode2/<session> <dir> <base>
+ */
+export async function createWorktree(input: CreateWorktreeInput): Promise<CreateWorktreeResult> {
+  if (!isInside(input.worktreesRoot, input.dir)) return { ok: false, error: 'Worktree path is outside the store.' }
+  if (!input.branch.startsWith(BRANCH_PREFIX)) return { ok: false, error: 'Worktree branch must start with vibecode2/.' }
+  if (existsSync(input.dir)) return { ok: false, error: 'A worktree for this session already exists.' }
+
+  const hasHead = await runGit(input.gitRoot, ['rev-parse', '--verify', '--quiet', 'HEAD'])
+  if (!hasHead.ok) return { ok: false, error: 'The project has no commits yet — make an initial commit first.' }
+
+  const existingBranch = await runGit(input.gitRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${input.branch}`])
+  if (existingBranch.ok) return { ok: false, error: `Branch ${input.branch} already exists.` }
+
+  const baseRef = await runGit(input.gitRoot, ['rev-parse', '--abbrev-ref', 'HEAD'])
+  const base = baseRef.ok && baseRef.stdout.trim() && baseRef.stdout.trim() !== 'HEAD' ? baseRef.stdout.trim() : null
+  const startPoint = base ?? 'HEAD'
+
+  mkdirSync(join(input.dir, '..'), { recursive: true })
+  const added = await runGit(input.gitRoot, ['worktree', 'add', '-b', input.branch, input.dir, startPoint])
+  if (!added.ok) return { ok: false, error: `Could not create the worktree — ${detail(added)}` }
+  const resolvedBase = await runGit(input.dir, ['rev-parse', '--abbrev-ref', 'HEAD'])
+  const baseName = base ?? (resolvedBase.ok ? resolvedBase.stdout.trim() : startPoint)
+  return { ok: true, base: baseName || startPoint }
+}
+
+export interface WorktreeHandle {
+  gitRoot: string
+  dir: string
+  branch: string
+  worktreesRoot: string
+  base: string
+}
+
+function validateHandle(handle: WorktreeHandle): string | null {
+  if (!isInside(handle.worktreesRoot, handle.dir)) return 'Worktree path is outside the store.'
+  if (!handle.branch.startsWith(BRANCH_PREFIX)) return 'Worktree branch must start with vibecode2/.'
+  if (!existsSync(handle.dir)) return 'The worktree folder is missing.'
+  return null
+}
+
+function numstatLines(text: string): Map<string, { additions: number; deletions: number }> {
+  const out = new Map<string, { additions: number; deletions: number }>()
+  for (const line of text.split('\n')) {
+    const parts = line.split('\t')
+    if (parts.length < 3) continue
+    const [added, deleted, ...rest] = parts
+    const path = rest.join('\t')
+    out.set(path, {
+      additions: added === '-' ? 0 : Number.parseInt(added, 10) || 0,
+      deletions: deleted === '-' ? 0 : Number.parseInt(deleted, 10) || 0
+    })
+  }
+  return out
+}
+
+function nameStatusLines(text: string): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const line of text.split('\n')) {
+    const parts = line.split('\t')
+    if (parts.length < 2) continue
+    const [status, ...rest] = parts
+    out.set(rest.join('\t'), (status ?? '').trim() || 'M')
+  }
+  return out
+}
+
+/** What changed in the worktree since its base: files, +/- totals and the unified diff. */
+export async function reviewWorktree(handle: WorktreeHandle): Promise<WorktreeReview> {
+  const problem = validateHandle(handle)
+  if (problem) return { ok: false, error: problem, files: [], additions: 0, deletions: 0, diff: '' }
+
+  // Intent-to-add makes new files visible to `git diff HEAD` without staging content.
+  const intent = await runGit(handle.dir, ['add', '--intent-to-add', '--all', ...USER_CHANGES])
+  if (!intent.ok) {
+    return { ok: false, error: `Could not inspect the worktree — ${detail(intent)}`, files: [], additions: 0, deletions: 0, diff: '' }
+  }
+  const [diff, numstat, nameStatus, head] = await Promise.all([
+    runGit(handle.dir, ['diff', 'HEAD', '--no-color', '--no-ext-diff', '--unified=3', ...USER_CHANGES]),
+    runGit(handle.dir, ['diff', 'HEAD', '--numstat', ...USER_CHANGES]),
+    runGit(handle.dir, ['diff', 'HEAD', '--name-status', ...USER_CHANGES]),
+    runGit(handle.dir, ['rev-parse', '--short', 'HEAD'])
+  ])
+  if (!diff.ok) {
+    return { ok: false, error: `Could not read the diff — ${detail(diff)}`, files: [], additions: 0, deletions: 0, diff: '' }
+  }
+  const stats = numstatLines(numstat.ok ? numstat.stdout : '')
+  const statuses = nameStatusLines(nameStatus.ok ? nameStatus.stdout : '')
+  const paths = new Set<string>([...stats.keys(), ...statuses.keys()])
+  const files: WorktreeFileChange[] = []
+  let additions = 0
+  let deletions = 0
+  for (const path of [...paths].sort()) {
+    const stat = stats.get(path) ?? { additions: 0, deletions: 0 }
+    files.push({ path, status: statuses.get(path) ?? 'M', additions: stat.additions, deletions: stat.deletions })
+    additions += stat.additions
+    deletions += stat.deletions
+  }
+  const text = diff.stdout
+  const truncated = text.length > MAX_DIFF_CHARS
+  return {
+    ok: true,
+    branch: handle.branch,
+    base: handle.base,
+    head: head.ok ? head.stdout.trim() : undefined,
+    files,
+    additions,
+    deletions,
+    diff: truncated ? text.slice(0, MAX_DIFF_CHARS) : text,
+    ...(truncated ? { truncated: true } : {})
+  }
+}
+
+/** Commit identity flags only when git has no user configured (fresh machines, smokes). */
+async function identityArgs(dir: string): Promise<string[]> {
+  const email = await runGit(dir, ['config', 'user.email'])
+  if (email.ok && email.stdout.trim().length > 0) return []
+  return ['-c', 'user.name=VibeCode2', '-c', 'user.email=vibecode2@localhost']
+}
+
+/**
+ * Merge the worktree branch into the project's current branch (DIRECTION/PLAN: review
+ * sheet → merge). Uncommitted worktree changes are committed on the session branch first;
+ * a conflicting merge is aborted so the project folder is left exactly as it was.
+ */
+export async function mergeWorktree(handle: WorktreeHandle, message: string): Promise<WorktreeActionResult> {
+  const problem = validateHandle(handle)
+  if (problem) return { ok: false, error: problem }
+
+  const status = await runGit(handle.dir, ['status', '--porcelain', ...USER_CHANGES])
+  if (!status.ok) return { ok: false, error: `Could not read the worktree status — ${detail(status)}` }
+  const dirty = status.stdout.trim().length > 0
+  let committed = false
+  if (dirty) {
+    const add = await runGit(handle.dir, ['add', '--all', ...USER_CHANGES])
+    if (!add.ok) return { ok: false, error: `Could not stage the worktree changes — ${detail(add)}` }
+    // Earlier reviews may have marked sidecar files intent-to-add; drop them from the
+    // index unless the project itself already tracks that folder.
+    const tracked = await runGit(handle.dir, ['ls-tree', '-r', '--name-only', 'HEAD', '--', SIDECAR_STATE_DIR])
+    if (tracked.ok && tracked.stdout.trim().length === 0) {
+      await runGit(handle.dir, ['reset', '-q', 'HEAD', '--', SIDECAR_STATE_DIR])
+    }
+    const identity = await identityArgs(handle.dir)
+    const commit = await runGit(handle.dir, [...identity, 'commit', '-m', message])
+    if (!commit.ok) return { ok: false, error: `Could not commit the worktree changes — ${detail(commit)}` }
+    committed = true
+  }
+
+  const identity = await identityArgs(handle.gitRoot)
+  const merge = await runGit(handle.gitRoot, [...identity, 'merge', '--no-ff', '--no-edit', '-m', message, handle.branch])
+  if (!merge.ok) {
+    await runGit(handle.gitRoot, ['merge', '--abort'])
+    return { ok: false, error: `Merge stopped — ${detail(merge)}` }
+  }
+
+  await runGit(handle.gitRoot, ['worktree', 'remove', '--force', handle.dir])
+  await runGit(handle.gitRoot, ['branch', '-d', handle.branch])
+  return { ok: true, detail: committed ? 'Committed the session branch and merged it.' : 'Merged the session branch.' }
+}
+
+/** Throw the worktree away: remove the checkout and force-delete the session branch. */
+export async function discardWorktree(handle: WorktreeHandle): Promise<WorktreeActionResult> {
+  const problem = validateHandle(handle)
+  if (problem) return { ok: false, error: problem }
+  const removed = await runGit(handle.gitRoot, ['worktree', 'remove', '--force', handle.dir])
+  if (!removed.ok) return { ok: false, error: `Could not remove the worktree — ${detail(removed)}` }
+  await runGit(handle.gitRoot, ['branch', '-D', handle.branch])
+  await runGit(handle.gitRoot, ['worktree', 'prune'])
+  return { ok: true, detail: 'Worktree discarded.' }
+}
+
+/** Absolute real path for a bound folder (falls back to the lexical path). */
+export function realDirectory(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
+}

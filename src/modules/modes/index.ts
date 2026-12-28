@@ -20,6 +20,7 @@ export {
   effortForModel,
   loadModes,
   modePatch,
+  modesProjectFromKey,
   modesStorageKey,
   parseModes,
   permissionDescription,

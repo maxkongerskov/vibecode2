@@ -9,7 +9,9 @@ export {
   Composer,
   contextLabel,
   modelDescription,
+  shortWorktreeBranch,
   type ComposerModel,
   type ComposerProps,
+  type ComposerWorktree,
   type ConnectionView
 } from './Composer'

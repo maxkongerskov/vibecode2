@@ -21,7 +21,14 @@ import {
   requestCancel,
   type InstrumentState
 } from '@modules/instrument'
-import { answerQuestion, applyEvent, decideApproval, emptyTranscript, type TranscriptState } from '@modules/transcript'
+import {
+  answerQuestion,
+  applyEvent,
+  decideApproval,
+  emptyTranscript,
+  hydrateTranscript,
+  type TranscriptState
+} from '@modules/transcript'
 import {
   DEFAULT_MODES,
   applyModePatch,
@@ -66,6 +73,8 @@ export interface DeskState {
   error: string | null
   sessionId: string | null
   projectRoot: string
+  /** Key for per-project mode memory: the bound project folder, not a session worktree. */
+  modesKey: string
   backend: BackendConfig | null
   connection: DeskConnection
   models: DeskModel[]
@@ -88,10 +97,16 @@ export interface DeskConnectInput {
   projectRoot: string
   backend: BackendConfig
   modelId?: string
+  /** Per-project mode memory key (the bound folder); defaults to projectRoot. */
+  modesKey?: string
   /** Start from fresh defaults instead of the stored per-project modes (smoke/tests). */
   resetModes?: boolean
   /** Explicit modes override (tests). */
   modes?: ModesState
+  /** Stored transcript blocks to restore instead of starting empty (Phase 6 relaunch). */
+  restoreBlocks?: unknown[]
+  /** Keep the current transcript across a reconnect (e.g. switching into a worktree). */
+  preserveTranscript?: boolean
 }
 
 export interface DeskControllerOptions {
@@ -114,6 +129,7 @@ export function initialDeskState(): DeskState {
     error: null,
     sessionId: null,
     projectRoot: '',
+    modesKey: '',
     backend: null,
     connection: { state: 'probing' },
     models: [],
@@ -254,6 +270,7 @@ export class DeskController {
     }
     const key = JSON.stringify([
       input.projectRoot,
+      input.modesKey ?? null,
       input.backend.kind,
       input.backend.baseURL ?? null,
       input.modelId ?? null,
@@ -279,7 +296,14 @@ export class DeskController {
   private async runConnect(input: DeskConnectInput): Promise<boolean> {
     const bridge = this.bridge
     if (!bridge) return false
-    const stored = input.modes ?? (input.resetModes ? { ...DEFAULT_MODES } : loadModes(this.storage, input.projectRoot))
+    const modesKey = input.modesKey ?? input.projectRoot
+    const stored = input.modes ?? (input.resetModes ? { ...DEFAULT_MODES } : loadModes(this.storage, modesKey))
+    const restored =
+      input.restoreBlocks !== undefined
+        ? hydrateTranscript(input.restoreBlocks)
+        : input.preserveTranscript
+          ? this.state.transcript
+          : emptyTranscript()
     const sessionId = this.makeSessionId()
     const rawURL = input.backend.baseURL ?? defaultBaseURL(input.backend.kind) ?? backendBaseURL(input.backend)
     this.set({
@@ -287,6 +311,7 @@ export class DeskController {
       error: null,
       sessionId: null,
       projectRoot: input.projectRoot,
+      modesKey,
       backend: input.backend,
       connection: { state: 'probing' },
       models: [],
@@ -294,12 +319,12 @@ export class DeskController {
       thinkingSupported: false,
       modes: stored,
       appliedModes: { permission: stored.permission, effort: null },
-      transcript: emptyTranscript(),
+      transcript: restored,
       instrument: createInstrument(),
       queued: null,
       lastError: null
     })
-    if (input.resetModes) saveModes(this.storage, input.projectRoot, stored)
+    if (input.resetModes) saveModes(this.storage, modesKey, stored)
 
     const probe = await bridge.probe(rawURL)
     const models = enrichModels(probe.models)
@@ -425,7 +450,7 @@ export class DeskController {
   updateModes(next: ModesState): void {
     if (sameModes(this.state.modes, next)) return
     this.set({ modes: next })
-    saveModes(this.storage, this.state.projectRoot, next)
+    saveModes(this.storage, this.state.modesKey || this.state.projectRoot, next)
     if (this.state.status !== 'ready' || !this.bridge) return
     const capability = capabilityOf(this.state)
     const patch = modePatch(this.state.appliedModes, next, capability)

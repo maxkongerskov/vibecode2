@@ -1,8 +1,10 @@
-// DeskView — the live gate stage for Phase 5 (#/desk). Composes the real transcript,
-// state line, HUD pill and Composer over one DeskController: the composer's chips drive
-// the engine's modes, the model picker lists the local backend's /v1/models, and every
-// protocol event flows through the transcript + instrument reducers.
-import { useEffect, useState, useSyncExternalStore } from 'react'
+// DeskView — the live desk: real transcript, state line, HUD pill and Composer over one
+// DeskController. The composer's chips drive the engine's modes, the model picker lists
+// the local backend's /v1/models, and every protocol event flows through the transcript +
+// instrument reducers. Phase 6 lets the shell hand in its own controller (so checkpoints
+// persist to VibeCode2's store), a session-title node, the worktree chip and a restored
+// transcript; the legacy #/desk gate route still builds its own controller.
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { BackendConfig } from '@modules/protocol'
 import { Composer } from '@modules/composer'
 import { HudPill, StateLine, isInstrumentActive } from '@modules/instrument'
@@ -11,16 +13,39 @@ import { Transcript } from '@modules/transcript'
 import { DeskController, activeModel, capabilityOf, modelLabel, type DeskControllerOptions } from './controller'
 import { backendLabel } from './defaults'
 
+export interface DeskWorktreeView {
+  branch: string
+  base?: string
+  onReview(): void
+}
+
+export interface DeskRestore {
+  blocks: unknown[]
+}
+
 export interface DeskViewProps {
+  /** Where the sidecar runs: the session worktree when isolated, else the project folder. */
   projectRoot: string
+  /** Per-project mode memory key (the bound folder); defaults to projectRoot. */
+  modesKey?: string
   backend: BackendConfig
   modelId?: string
   resetModes?: boolean
+  /** Stored transcript to show immediately (relaunch restore). */
+  restore?: DeskRestore
   /** undefined → window bridge (null outside Electron); null → no engine. */
   bridge?: DeskControllerOptions['bridge']
   storage?: DeskControllerOptions['storage']
   now?: () => number
-  title?: string
+  /** Shell-owned controller; DeskView creates its own when omitted (legacy gate route). */
+  controller?: DeskController
+  /** Session title node (the shell wraps it in the title menu). */
+  title?: ReactNode
+  /** Worktree chip on the composer row; clicking it opens the review sheet. */
+  worktree?: DeskWorktreeView | null
+  hint?: ReactNode
+  /** Called after a message is accepted (the shell titles an untitled chat from it). */
+  onFirstMessage?(text: string): void
 }
 
 function useLiveClock(active: boolean): number {
@@ -36,29 +61,58 @@ function useLiveClock(active: boolean): number {
 
 export function DeskView({
   projectRoot,
+  modesKey,
   backend,
   modelId,
   resetModes,
+  restore,
   bridge,
   storage,
   now,
-  title = 'New session'
+  controller,
+  title = 'New session',
+  worktree = null,
+  hint = 'Phase 5 gate · live desk · local models only',
+  onFirstMessage
 }: DeskViewProps) {
-  const [controller] = useState(
+  const [owned] = useState(
     () =>
+      controller ??
       new DeskController({
         bridge,
         storage: storage === undefined ? (typeof window !== 'undefined' ? window.localStorage : null) : storage,
         now
       })
   )
-  const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot)
+  const ctrl = controller ?? owned
+  const state = useSyncExternalStore(ctrl.subscribe, ctrl.getSnapshot, ctrl.getSnapshot)
   const [draft, setDraft] = useState('')
+  const rootRef = useRef<string | null>(null)
+  const restoreRef = useRef<unknown[] | undefined>(restore?.blocks)
+  const firstMessageRef = useRef(onFirstMessage)
+  firstMessageRef.current = onFirstMessage
 
   useEffect(() => {
-    void controller.connect({ projectRoot, backend, modelId, resetModes })
+    const changedRoot = rootRef.current !== null && rootRef.current !== projectRoot
+    rootRef.current = projectRoot
+    const pendingRestore = restoreRef.current
+    restoreRef.current = undefined
+    if (changedRoot) {
+      // The session moved into (or out of) its worktree: reconnect on the new folder
+      // but keep the conversation that is on screen.
+      void ctrl.connect({ projectRoot, modesKey, backend, modelId, resetModes, preserveTranscript: true })
+      return
+    }
+    void ctrl.connect({
+      projectRoot,
+      modesKey,
+      backend,
+      modelId,
+      resetModes,
+      ...(pendingRestore ? { restoreBlocks: pendingRestore } : {})
+    })
     // Primitives only: callers may rebuild the backend object every render.
-  }, [controller, projectRoot, backend.kind, backend.baseURL, modelId, resetModes])
+  }, [ctrl, projectRoot, modesKey, backend.kind, backend.baseURL, modelId, resetModes])
 
   const busy = isInstrumentActive(state.instrument)
   const nowMs = useLiveClock(busy)
@@ -69,8 +123,11 @@ export function DeskView({
   const view = viewOptions(state.modes)
 
   const submit = (text: string): void => {
-    void controller.send(text).then((result) => {
-      if (result.ok) setDraft((current) => (current.trim() === text.trim() ? '' : current))
+    void ctrl.send(text).then((result) => {
+      if (result.ok) {
+        setDraft((current) => (current.trim() === text.trim() ? '' : current))
+        firstMessageRef.current?.(text)
+      }
     })
   }
 
@@ -88,8 +145,14 @@ export function DeskView({
       data-thinking={state.thinkingSupported ? 'yes' : 'no'}
     >
       <header className="vc-desk__bar">
-        <span className="vc-desk__title">{title}</span>
-        {displayModel ? <span className="vc-desk__model" data-testid="desk-model-label">{displayModel}</span> : null}
+        <span className="vc-desk__title" data-testid="desk-title">
+          {title}
+        </span>
+        {displayModel ? (
+          <span className="vc-desk__model" data-testid="desk-model-label">
+            {displayModel}
+          </span>
+        ) : null}
         {state.backend ? <span className="vc-desk__backend">{backendLabel(state.backend.kind)}</span> : null}
         <span className="vc-desk__spacer" />
         {ready ? <HudPill state={state.instrument} nowMs={nowMs} compact={state.modes.focus} /> : null}
@@ -115,10 +178,10 @@ export function DeskView({
                   : 'Ask, plan, or paste a diff — your model runs on this machine.'
           }
           onAnswer={(questionId, answer) => {
-            void controller.answer(questionId, answer)
+            void ctrl.answer(questionId, answer)
           }}
           onDecideApproval={(requestId, decision) => {
-            void controller.approve(requestId, decision)
+            void ctrl.approve(requestId, decision)
           }}
         />
         <div className="vc-desk__dock">
@@ -134,27 +197,28 @@ export function DeskView({
             onSubmit={submit}
             onQueue={submit}
             queued={state.queued}
-            onClearQueue={() => controller.clearQueue()}
+            onClearQueue={() => ctrl.clearQueue()}
             busy={busy}
             onStop={() => {
-              void controller.stop()
+              void ctrl.stop()
             }}
             modes={state.modes}
-            onModesChange={(next) => controller.updateModes(next)}
+            onModesChange={(next) => ctrl.updateModes(next)}
             capability={capability}
             models={state.models}
             activeModelId={state.activeModelId}
             onPickModel={(id) => {
-              void controller.chooseModel(id)
+              void ctrl.chooseModel(id)
             }}
             connection={state.connection}
             onTestConnection={() => {
-              void controller.refreshModels()
+              void ctrl.refreshModels()
             }}
+            worktree={worktree}
             disabled={!ready}
           />
           <span className="vc-desk__hint" data-testid="desk-hint">
-            Phase 5 gate · live desk · local models only
+            {hint}
           </span>
         </div>
       </div>

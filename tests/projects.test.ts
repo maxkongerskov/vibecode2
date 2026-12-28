@@ -1,0 +1,351 @@
+// Phase 6: the main-only projects module — defensive validation, the on-disk store,
+// Markdown export and the git worktree operations (against real scratch repositories).
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  WorkspaceStore,
+  createWorktree,
+  discardWorktree,
+  exportFileName,
+  inspectProject,
+  isInside,
+  mergeWorktree,
+  renderConversationMarkdown,
+  reviewWorktree,
+  sanitizeConversation,
+  sanitizeExportPath,
+  sanitizeModesRaw,
+  sanitizeProjectRoot,
+  sanitizeSessionId,
+  sanitizeSessionPut,
+  sanitizeSettings,
+  worktreeBranch,
+  worktreeDir,
+  type ProjectRecord,
+  type SessionRecord,
+  type WorktreeHandle
+} from '@modules/projects'
+
+const scratchDirs: string[] = []
+const scratch = (prefix: string): string => {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  scratchDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  for (const dir of scratchDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+function git(cwd: string, args: string[]): string {
+  return execFileSync('git', ['-C', cwd, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' }
+  })
+}
+
+function makeRepo(): string {
+  const root = scratch('vc2-repo-')
+  git(root, ['init', '-q'])
+  git(root, ['config', 'user.email', 'test@example.com'])
+  git(root, ['config', 'user.name', 'Test User'])
+  writeFileSync(join(root, 'README.md'), '# alpha\n\nfirst line\n')
+  git(root, ['add', '-A'])
+  git(root, ['commit', '-q', '-m', 'init'])
+  return root
+}
+
+function sampleSession(overrides: Partial<SessionRecord> = {}): SessionRecord {
+  return {
+    id: 's-1',
+    title: 'Fix the tests',
+    projectId: 'p-1',
+    projectRoot: '/Users/max/Projects/alpha',
+    workdir: '/Users/max/Projects/alpha',
+    worktree: null,
+    backend: { kind: 'ollama', baseURL: 'http://127.0.0.1:11434/v1' },
+    modelId: 'qwen3-8b',
+    modes: { think: 'high', verbose: 'standard', focus: false, permission: 'build' },
+    createdAt: 1000,
+    updatedAt: 2000,
+    preview: 'Fix the failing tests',
+    turns: 1,
+    ...overrides
+  }
+}
+
+function sampleProject(overrides: Partial<ProjectRecord> = {}): ProjectRecord {
+  return {
+    id: 'p-1',
+    name: 'alpha',
+    root: '/Users/max/Projects/alpha',
+    gitRoot: '/Users/max/Projects/alpha',
+    branch: 'main',
+    isolateByDefault: true,
+    createdAt: 1000,
+    lastOpenedAt: 2000,
+    ...overrides
+  }
+}
+
+describe('projects validation', () => {
+  it('accepts safe session ids and rejects path-shaped ones', () => {
+    expect(sanitizeSessionId('s-abc_1.2')).toBe('s-abc_1.2')
+    expect(sanitizeSessionId('')).toBeNull()
+    expect(sanitizeSessionId('../escape')).toBeNull()
+    expect(sanitizeSessionId('a/b')).toBeNull()
+    expect(sanitizeSessionId('x'.repeat(200))).toBeNull()
+  })
+
+  it('requires absolute normalised project roots without NUL bytes', () => {
+    expect(sanitizeProjectRoot('/Users/max/Projects/alpha/')).toBe('/Users/max/Projects/alpha')
+    expect(sanitizeProjectRoot('relative/folder')).toBeNull()
+    expect(sanitizeProjectRoot('/tmp/a\0b')).toBeNull()
+  })
+
+  it('sanitizes modes strings only when they parse to the four known fields', () => {
+    const good = JSON.stringify({ think: 'high', verbose: 'verbose', focus: true, permission: 'plan' })
+    expect(sanitizeModesRaw(good)).toBe(good)
+    expect(sanitizeModesRaw('{"think":"turbo"}')).toBeNull()
+    expect(sanitizeModesRaw('not json')).toBeNull()
+  })
+
+  it('sanitizes settings and export paths', () => {
+    expect(sanitizeSettings({ backend: { kind: 'ollama' }, theme: 'dark' })).toEqual({
+      backend: { kind: 'ollama' },
+      theme: 'dark'
+    })
+    expect(sanitizeSettings({ backend: { kind: 'cloud' }, theme: 'dark' })).toBeNull()
+    expect(sanitizeSettings({ backend: { kind: 'ollama' }, theme: 'sepia' })).toBeNull()
+    expect(sanitizeExportPath(undefined)).toBeUndefined()
+    expect(sanitizeExportPath('/tmp/out.md')).toBe('/tmp/out.md')
+    expect(sanitizeExportPath('relative.md')).toBeNull()
+  })
+
+  it('rejects conversations whose block shape or id does not match the session', () => {
+    const base = { version: 1, id: 's-1', savedAt: 5, blocks: [{ id: 't1-u1', kind: 'user', turnId: 't1', content: 'hi' }] }
+    expect(sanitizeConversation(base, 's-1')).not.toBeNull()
+    expect(sanitizeConversation({ ...base, id: 's-2' }, 's-1')).toBeNull()
+    expect(sanitizeConversation({ ...base, blocks: [{ id: 'x', kind: 'mystery', turnId: 't1' }] })).toBeNull()
+    expect(sanitizeConversation({ ...base, blocks: [{ id: '', kind: 'user', turnId: 't1' }] })).toBeNull()
+    const put = sanitizeSessionPut({ record: sampleSession(), conversation: base })
+    expect(put?.conversation?.blocks.length).toBe(1)
+    expect(sanitizeSessionPut({ record: sampleSession(), conversation: { ...base, id: 'other' } })).toBeNull()
+    expect(sanitizeSessionPut({ record: { ...sampleSession(), turns: -1 } })).toBeNull()
+  })
+})
+
+describe('WorkspaceStore', () => {
+  it('round-trips projects, sessions, modes, settings and conversations', () => {
+    const dir = scratch('vc2-store-')
+    const store = new WorkspaceStore(dir)
+    store.writeProjects([sampleProject()])
+    store.writeSessions([sampleSession()])
+    store.writeModes({ '/Users/max/Projects/alpha': '{"think":"low"}' })
+    store.writeSettings({ backend: { kind: 'lmStudio', baseURL: 'http://127.0.0.1:1234/v1' }, theme: 'light' })
+    store.writeConversation({
+      version: 1,
+      id: 's-1',
+      savedAt: 42,
+      blocks: [{ id: 't1-u1', kind: 'user', turnId: 't1', content: 'hello' }]
+    })
+
+    const reopened = new WorkspaceStore(dir)
+    const snapshot = reopened.load()
+    expect(snapshot.ok).toBe(true)
+    expect(snapshot.storePath).toBe(dir)
+    expect(snapshot.projects).toHaveLength(1)
+    expect(snapshot.sessions[0]?.title).toBe('Fix the tests')
+    expect(snapshot.modes).toEqual({ '/Users/max/Projects/alpha': '{"think":"low"}' })
+    expect(snapshot.settings.theme).toBe('light')
+    expect(reopened.readConversation('s-1')?.blocks).toHaveLength(1)
+    expect(reopened.conversationFile('../bad')).toBeNull()
+  })
+
+  it('copies and deletes conversations and survives corrupt files', () => {
+    const dir = scratch('vc2-store-')
+    const store = new WorkspaceStore(dir)
+    store.writeConversation({ version: 1, id: 's-1', savedAt: 1, blocks: [{ id: 'b1', kind: 'user', turnId: 't1', content: 'x' }] })
+    expect(store.copyConversation('s-1', 's-2')).toBe(true)
+    expect(store.copyConversation('s-1', 's-1')).toBe(false)
+    expect(store.readConversation('s-2')?.blocks).toHaveLength(1)
+    store.deleteConversation('s-2')
+    expect(store.readConversation('s-2')).toBeNull()
+
+    writeFileSync(join(dir, 'sessions.json'), '{ not json')
+    writeFileSync(join(dir, 'projects.json'), JSON.stringify({ version: 1, projects: [{ bad: true }] }))
+    const after = new WorkspaceStore(dir).load()
+    expect(after.sessions).toEqual([])
+    expect(after.projects).toEqual([])
+    expect(after.settings).toEqual({ backend: { kind: 'ollama' }, theme: 'system' })
+  })
+})
+
+describe('conversation export', () => {
+  it('names files safely and renders every block kind to Markdown', () => {
+    expect(exportFileName('Fix the bug!')).toBe('Fix-the-bug.md')
+    expect(exportFileName('///')).toBe('session.md')
+    const markdown = renderConversationMarkdown(
+      sampleSession({
+        worktree: {
+          path: '/tmp/wt',
+          branch: 'vibecode2/s-1',
+          base: 'main',
+          createdAt: 1
+        }
+      }),
+      [
+        { id: 'u1', kind: 'user', turnId: 't1', content: 'Please fix README' },
+        { id: 'a1', kind: 'assistant', turnId: 't1', content: 'Done — edited README.' },
+        { id: 'th1', kind: 'thinking', turnId: 't1', content: 'Check the heading', durationSeconds: 4 },
+        { id: 'tl1', kind: 'tool', turnId: 't1', name: 'edit_file', state: 'ok', durationMs: 1200, resultContent: 'wrote README.md' },
+        { id: 'f1', kind: 'footer', turnId: 't1', durationMs: 5200, promptTokens: 120, completionTokens: 30, tokPerSecond: 5.8, model: 'qwen3-8b' }
+      ],
+      { exportedAt: Date.UTC(2026, 11, 28, 9, 30), projectName: 'alpha' }
+    )
+    expect(markdown.startsWith('# Fix the tests')).toBe(true)
+    expect(markdown).toContain('_alpha · qwen3-8b · 2026-12-28 09:30 UTC_')
+    expect(markdown).toContain('_Worktree branch: `vibecode2/s-1` from `main`_')
+    expect(markdown).toContain('## You')
+    expect(markdown).toContain('Done — edited README.')
+    expect(markdown).toContain('<summary>Thinking · 4s</summary>')
+    expect(markdown).toContain('> Tool `edit_file` · ok · 1.2 s')
+    expect(markdown).toContain('> wrote README.md')
+    expect(markdown).toContain('_5.2 s · 120↑ 30↓ · 5.8 tok/s · qwen3-8b_')
+    expect(markdown.endsWith('\n')).toBe(true)
+    expect(markdown).not.toContain('undefined')
+  })
+})
+
+describe('git worktrees', () => {
+  it('inspects a git repo and a plain folder', async () => {
+    const repo = makeRepo()
+    const inspected = await inspectProject(repo)
+    expect(inspected.ok).toBe(true)
+    expect(inspected.gitRoot).toBe(realpathSync(repo))
+    expect(inspected.branch).not.toBeNull()
+    const plain = scratch('vc2-plain-')
+    expect(await inspectProject(plain)).toEqual({ ok: true, gitRoot: null, branch: null })
+    expect((await inspectProject(join(plain, 'missing'))).ok).toBe(false)
+  })
+
+  it('creates a worktree, reviews its diff and merges it back', async () => {
+    const repo = makeRepo()
+    const storeDir = scratch('vc2-store-')
+    const worktreesRoot = join(storeDir, 'worktrees')
+    const dir = worktreeDir(worktreesRoot, 'p-1', 's-1')
+    const branch = worktreeBranch('s-1')
+    expect(branch).toBe('vibecode2/s-1')
+    expect(isInside(worktreesRoot, dir)).toBe(true)
+
+    const created = await createWorktree({ gitRoot: repo, dir, branch, worktreesRoot })
+    expect(created.ok).toBe(true)
+    expect(existsSync(dir)).toBe(true)
+
+    writeFileSync(join(dir, 'README.md'), '# alpha\n\nfirst line\nsecond line\n')
+    writeFileSync(join(dir, 'notes.txt'), 'session notes\n')
+    const handle: WorktreeHandle = { gitRoot: repo, dir, branch, worktreesRoot, base: created.base ?? 'HEAD' }
+
+    const review = await reviewWorktree(handle)
+    expect(review.ok).toBe(true)
+    expect(review.files.map((file) => file.path)).toEqual(['README.md', 'notes.txt'])
+    expect(review.files.find((file) => file.path === 'notes.txt')?.status).toBe('A')
+    expect(review.additions).toBeGreaterThanOrEqual(2)
+    expect(review.diff).toContain('diff --git a/notes.txt b/notes.txt')
+    expect(review.diff).toContain('+session notes')
+    expect(review.branch).toBe(branch)
+
+    const merged = await mergeWorktree(handle, 'Merge VibeCode2 session: s-1')
+    expect(merged.ok).toBe(true)
+    expect(readFileSync(join(repo, 'notes.txt'), 'utf8')).toBe('session notes\n')
+    expect(readFileSync(join(repo, 'README.md'), 'utf8')).toContain('second line')
+    expect(existsSync(dir)).toBe(false)
+    expect(git(repo, ['branch', '--list', branch]).trim()).toBe('')
+    expect(git(repo, ['log', '-1', '--format=%s']).trim()).toBe('Merge VibeCode2 session: s-1')
+    expect((await reviewWorktree(handle)).ok).toBe(false)
+  })
+
+  it('keeps sidecar checkpoint state out of the review and the merge', async () => {
+    const repo = makeRepo()
+    const worktreesRoot = join(scratch('vc2-store-'), 'worktrees')
+    const dir = worktreeDir(worktreesRoot, 'p-1', 's-sidecar')
+    const branch = worktreeBranch('s-sidecar')
+    const created = await createWorktree({ gitRoot: repo, dir, branch, worktreesRoot })
+    expect(created.ok).toBe(true)
+    writeFileSync(join(dir, 'notes.txt'), 'session notes\n')
+    mkdirSync(join(dir, '.vibecoder', 'checkpoints'), { recursive: true })
+    writeFileSync(join(dir, '.vibecoder', 'checkpoints', 'one.json'), '{"files":[]}\n')
+    const handle: WorktreeHandle = { gitRoot: repo, dir, branch, worktreesRoot, base: created.base ?? 'HEAD' }
+
+    const review = await reviewWorktree(handle)
+    expect(review.ok).toBe(true)
+    expect(review.files.map((file) => file.path)).toEqual(['notes.txt'])
+    expect(review.diff).not.toContain('.vibecoder')
+
+    // An older review (before the exclusion) may have marked the folder intent-to-add.
+    git(dir, ['add', '--intent-to-add', '--all'])
+    const merged = await mergeWorktree(handle, 'Merge sidecar session')
+    expect(merged.ok).toBe(true)
+    expect(existsSync(join(repo, 'notes.txt'))).toBe(true)
+    expect(existsSync(join(repo, '.vibecoder'))).toBe(false)
+    expect(git(repo, ['ls-files', 'HEAD'])).not.toContain('.vibecoder')
+  })
+
+  it('discards a worktree without touching the project folder', async () => {
+    const repo = makeRepo()
+    const worktreesRoot = join(scratch('vc2-store-'), 'worktrees')
+    const dir = worktreeDir(worktreesRoot, 'p-1', 's-2')
+    const branch = worktreeBranch('s-2')
+    const created = await createWorktree({ gitRoot: repo, dir, branch, worktreesRoot })
+    expect(created.ok).toBe(true)
+    writeFileSync(join(dir, 'scratch.txt'), 'throw me away\n')
+    const discarded = await discardWorktree({ gitRoot: repo, dir, branch, worktreesRoot, base: created.base ?? 'HEAD' })
+    expect(discarded.ok).toBe(true)
+    expect(existsSync(dir)).toBe(false)
+    expect(existsSync(join(repo, 'scratch.txt'))).toBe(false)
+    expect(git(repo, ['branch', '--list', branch]).trim()).toBe('')
+  })
+
+  it('refuses paths outside the store, bad branches and duplicate worktrees', async () => {
+    const repo = makeRepo()
+    const worktreesRoot = join(scratch('vc2-store-'), 'worktrees')
+    expect((await createWorktree({ gitRoot: repo, dir: repo, branch: 'vibecode2/s-1', worktreesRoot })).ok).toBe(false)
+    const dir = worktreeDir(worktreesRoot, 'p-1', 's-1')
+    expect((await createWorktree({ gitRoot: repo, dir, branch: 'main', worktreesRoot })).ok).toBe(false)
+    expect((await createWorktree({ gitRoot: repo, dir, branch: 'vibecode2/s-1', worktreesRoot })).ok).toBe(true)
+    expect((await createWorktree({ gitRoot: repo, dir, branch: 'vibecode2/s-1', worktreesRoot })).ok).toBe(false)
+    // A forged handle pointing at the project itself must never be reviewed or removed.
+    const forged: WorktreeHandle = { gitRoot: repo, dir: repo, branch: 'vibecode2/s-1', worktreesRoot, base: 'main' }
+    expect((await reviewWorktree(forged)).ok).toBe(false)
+    expect((await discardWorktree(forged)).ok).toBe(false)
+    expect(existsSync(repo)).toBe(true)
+  })
+
+  it('aborts a conflicting merge and leaves the project folder as it was', async () => {
+    const repo = makeRepo()
+    const worktreesRoot = join(scratch('vc2-store-'), 'worktrees')
+    const dir = worktreeDir(worktreesRoot, 'p-1', 's-3')
+    const branch = worktreeBranch('s-3')
+    const created = await createWorktree({ gitRoot: repo, dir, branch, worktreesRoot })
+    expect(created.ok).toBe(true)
+    writeFileSync(join(dir, 'README.md'), '# alpha\n\nCHANGED IN WORKTREE\n')
+    writeFileSync(join(repo, 'README.md'), '# alpha\n\nCHANGED ON MAIN\n')
+    git(repo, ['add', '-A'])
+    git(repo, ['commit', '-q', '-m', 'conflicting main change'])
+
+    const merged = await mergeWorktree(
+      { gitRoot: repo, dir, branch, worktreesRoot, base: created.base ?? 'HEAD' },
+      'Merge VibeCode2 session: s-3'
+    )
+    expect(merged.ok).toBe(false)
+    expect(merged.error).toContain('Merge stopped')
+    expect(existsSync(join(repo, '.git', 'MERGE_HEAD'))).toBe(false)
+    expect(readFileSync(join(repo, 'README.md'), 'utf8')).toContain('CHANGED ON MAIN')
+    expect(git(repo, ['status', '--porcelain']).trim()).toBe('')
+    expect(existsSync(dir)).toBe(true)
+    expect(git(repo, ['branch', '--list', branch]).trim()).not.toBe('')
+  })
+})

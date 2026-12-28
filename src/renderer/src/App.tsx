@@ -4,6 +4,7 @@ import { InstrumentStage } from '@modules/instrument'
 import { DeskView, parseDeskQuery } from '@modules/session'
 import { Gallery, type Verbosity } from '@modules/transcript'
 import { galleryFixtures } from './gallery-fixtures'
+import { WorkspaceShell } from './shell/WorkspaceShell'
 
 function useHashRoute(): string {
   const [hash, setHash] = useState(() => window.location.hash.replace(/^#\/?/, ''))
@@ -21,7 +22,8 @@ function readVerbosity(value: string | null): Verbosity | undefined {
 
 // Gate routes: #/kitchen (Phase 2 primitives), #/gallery (Phase 3 transcript),
 // #/instrument (Phase 4 HUD + state line), #/desk (Phase 5 composer + modes + model
-// picker over the live sidecar). Phase 6 replaces the empty stage with the app shell.
+// picker over the live sidecar, still reachable for its gate). #/empty keeps the blank
+// Phase-0 window probe. Everything else opens the Phase-6 app shell.
 export function App() {
   const route = useHashRoute()
   const [path, query = ''] = route.split('?')
@@ -80,5 +82,7 @@ export function App() {
     }
   }
 
-  return <div className="vc-titlebar-drag" aria-hidden="true" />
+  if (path === 'empty') return <div className="vc-titlebar-drag" aria-hidden="true" />
+
+  return <WorkspaceShell />
 }

@@ -10,6 +10,7 @@ export {
   decideApproval,
   effectiveVerbosity,
   emptyTranscript,
+  hydrateTranscript,
   isBlockHidden,
   replayEvents,
   type ApprovalBlock,

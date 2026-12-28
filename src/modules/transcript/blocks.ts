@@ -672,6 +672,31 @@ export function replayEvents(events: EventMessage[], clock?: (event: EventMessag
   return events.reduce((state, event, index) => applyEvent(state, event, clock?.(event, index)), emptyTranscript())
 }
 
+/**
+ * Restore a stored transcript (Phase 6 — resume/session reload from VibeCode2's store).
+ * Blocks come back from disk: malformed entries are dropped, anything still marked
+ * streaming is sealed (the app closed mid-turn), and the turn counter continues after
+ * the highest turn already present so new block ids never collide with restored ones.
+ */
+export function hydrateTranscript(raw: unknown[]): TranscriptState {
+  const base = emptyTranscript()
+  const blocks: TranscriptBlock[] = []
+  let maxTurn = 0
+  for (const entry of raw) {
+    if (typeof entry !== 'object' || entry === null) continue
+    const source = entry as TranscriptBlock
+    if (typeof source.id !== 'string' || typeof source.kind !== 'string' || typeof source.turnId !== 'string') continue
+    const match = /^t(\d+)-/.exec(source.id) ?? /^t(\d+)$/.exec(source.turnId)
+    if (match) maxTurn = Math.max(maxTurn, Number(match[1]))
+    if (source.kind === 'assistant' || source.kind === 'thinking') {
+      blocks.push({ ...source, streaming: false })
+    } else {
+      blocks.push(source)
+    }
+  }
+  return { ...base, blocks, turnKey: `t${maxTurn}`, running: false }
+}
+
 /* ── Client-side updates (the user acted before the engine echoed) ────────── */
 
 export function answerQuestion(state: TranscriptState, questionId: string, answer: string): TranscriptState {

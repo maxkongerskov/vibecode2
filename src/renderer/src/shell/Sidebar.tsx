@@ -1,0 +1,311 @@
+// Sidebar (DIRECTION §7): Chats, Projects, Models — search on top, Settings in the
+// footer, nothing else. Chats are the recents list; Projects bind folders and own the
+// isolate-in-worktree default; Models picks the default local backend for new chats.
+import { Button, Icon, IconButton } from '@modules/design-system'
+import type { BackendKind } from '@modules/protocol'
+import {
+  BACKEND_CHOICES,
+  CUSTOM_BASE_URL_DEFAULT,
+  filterProjects,
+  filterSessions,
+  relativeTimeLabel,
+  sortSessions,
+  type WorkspaceProject,
+  type WorkspaceSession,
+  type WorkspaceState
+} from '@modules/session'
+
+export type SidebarSection = 'chats' | 'projects' | 'models'
+
+export interface SidebarProps {
+  state: WorkspaceState
+  now: number
+  section: SidebarSection
+  onSection(section: SidebarSection): void
+  query: string
+  onQuery(query: string): void
+  binding: boolean
+  onNewChat(): void
+  onSelectSession(id: string): void
+  onBindProject(): void
+  onRemoveProject(id: string): void
+  onSetActiveProject(id: string): void
+  onSetIsolation(id: string, isolate: boolean): void
+  onDefaultBackend(kind: BackendKind): void
+  onOpenSettings(): void
+}
+
+const TABS: { id: SidebarSection; label: string; icon: 'chat' | 'folder' | 'cpu' }[] = [
+  { id: 'chats', label: 'Chats', icon: 'chat' },
+  { id: 'projects', label: 'Projects', icon: 'folder' },
+  { id: 'models', label: 'Models', icon: 'cpu' }
+]
+
+function worktreeLabel(session: WorkspaceSession): string | null {
+  const branch = session.worktree?.branch
+  if (!branch) return null
+  return branch.startsWith('vibecode2/') ? branch.slice('vibecode2/'.length) : branch
+}
+
+function ChatsList({
+  state,
+  now,
+  query,
+  onNewChat,
+  onSelectSession,
+  onBindProject
+}: Pick<SidebarProps, 'state' | 'now' | 'query' | 'onNewChat' | 'onSelectSession' | 'onBindProject'>) {
+  const sessions = filterSessions(sortSessions(state.sessions), query)
+  const projectName = (id: string): string => state.projects.find((project) => project.id === id)?.name ?? ''
+  return (
+    <div className="vc-sidebar__list" data-testid="chats-list">
+      <div className="vc-sidebar__list-head">
+        <span className="vc-sidebar__eyebrow">{query.trim() ? 'Search results' : 'Recents'}</span>
+        <Button
+          variant="ghost"
+          size="sm"
+          icon="plus"
+          data-testid="new-chat"
+          disabled={!state.activeProjectId}
+          title={state.activeProjectId ? 'Start a new chat' : 'Bind a project folder first'}
+          onClick={onNewChat}
+        >
+          New chat
+        </Button>
+      </div>
+      {sessions.length === 0 ? (
+        <div className="vc-sidebar__empty">
+          {state.projects.length === 0 ? (
+            <>
+              <p className="vc-sidebar__empty-text">Bind a project folder to start a chat.</p>
+              <Button variant="primary" size="sm" icon="folder-open" data-testid="sidebar-bind" onClick={onBindProject}>
+                Bind folder
+              </Button>
+            </>
+          ) : query.trim() ? (
+            <p className="vc-sidebar__empty-text">No chats match “{query.trim()}”.</p>
+          ) : (
+            <p className="vc-sidebar__empty-text">No chats yet. Start one in {state.projects[0]?.name ?? 'your project'}.</p>
+          )}
+        </div>
+      ) : (
+        <ul className="vc-recents">
+          {sessions.map((session) => {
+            const active = session.id === state.activeSessionId
+            const tree = worktreeLabel(session)
+            const meta = [projectName(session.projectId) || session.projectRoot, tree ? `worktree ${tree}` : null, session.turns ? `${session.turns} ${session.turns === 1 ? 'turn' : 'turns'}` : null]
+              .filter(Boolean)
+              .join(' · ')
+            return (
+              <li key={session.id}>
+                <button
+                  type="button"
+                  className={`vc-recent${active ? ' is-active' : ''}`}
+                  aria-current={active ? 'true' : undefined}
+                  data-testid="recent-session"
+                  data-session-id={session.id}
+                  onClick={() => onSelectSession(session.id)}
+                >
+                  <span className="vc-recent__row">
+                    <span className="vc-recent__title">{session.title}</span>
+                    <span className="vc-recent__time vc-num">{relativeTimeLabel(session.updatedAt, now)}</span>
+                  </span>
+                  <span className="vc-recent__meta">
+                    {session.worktree ? <Icon name="git-branch" size={11} /> : null}
+                    <span className="vc-recent__meta-text">{meta}</span>
+                  </span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+function ProjectsList({
+  state,
+  query,
+  binding,
+  onBindProject,
+  onRemoveProject,
+  onSetActiveProject,
+  onSetIsolation
+}: Pick<SidebarProps, 'state' | 'query' | 'binding' | 'onBindProject' | 'onRemoveProject' | 'onSetActiveProject' | 'onSetIsolation'>) {
+  const projects = filterProjects([...state.projects].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt), query)
+  return (
+    <div className="vc-sidebar__list" data-testid="projects-list">
+      <div className="vc-sidebar__list-head">
+        <span className="vc-sidebar__eyebrow">Projects</span>
+        <Button variant="ghost" size="sm" icon="folder-open" data-testid="bind-project" disabled={binding} onClick={onBindProject}>
+          Bind folder…
+        </Button>
+      </div>
+      {projects.length === 0 ? (
+        <div className="vc-sidebar__empty">
+          <p className="vc-sidebar__empty-text">
+            {query.trim() ? `No projects match “${query.trim()}”.` : 'No folders bound yet. Each project is a folder on this Mac.'}
+          </p>
+        </div>
+      ) : (
+        <ul className="vc-projects">
+          {projects.map((project: WorkspaceProject) => {
+            const active = project.id === state.activeProjectId
+            const git = project.gitRoot !== null
+            return (
+              <li key={project.id} className={`vc-project${active ? ' is-active' : ''}`} data-testid="project-row" data-project-id={project.id}>
+                <button type="button" className="vc-project__main" onClick={() => onSetActiveProject(project.id)}>
+                  <span className="vc-project__row">
+                    <span className="vc-project__name">{project.name}</span>
+                    {git ? (
+                      <span className="vc-project__badge">
+                        <Icon name="git-branch" size={11} />
+                        {project.branch ?? 'git'}
+                      </span>
+                    ) : (
+                      <span className="vc-project__badge vc-project__badge--plain">folder</span>
+                    )}
+                  </span>
+                  <span className="vc-project__root" title={project.root}>
+                    {project.root}
+                  </span>
+                </button>
+                <div className="vc-project__controls">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={git ? project.isolateByDefault : false}
+                    aria-label={`Isolate chats in worktrees — ${project.name}`}
+                    className="vc-project__isolate"
+                    data-testid="isolate-toggle"
+                    disabled={!git}
+                    title={git ? 'New chats get their own git worktree' : 'Worktree isolation needs a git project'}
+                    onClick={() => onSetIsolation(project.id, !project.isolateByDefault)}
+                  >
+                    <span className="vc-project__isolate-track" aria-hidden="true">
+                      <span className="vc-project__isolate-thumb" />
+                    </span>
+                    <span>Isolate chats</span>
+                  </button>
+                  <IconButton
+                    icon="trash"
+                    label="Remove project"
+                    variant="ghost"
+                    size="sm"
+                    className="vc-project__remove"
+                    data-testid="remove-project"
+                    onClick={() => onRemoveProject(project.id)}
+                  />
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+function ModelsList({
+  state,
+  onDefaultBackend
+}: Pick<SidebarProps, 'state' | 'onDefaultBackend'>) {
+  const current = state.settings.backend
+  return (
+    <div className="vc-sidebar__list" data-testid="models-list">
+      <div className="vc-sidebar__list-head">
+        <span className="vc-sidebar__eyebrow">Default for new chats</span>
+      </div>
+      <ul className="vc-backends">
+        {BACKEND_CHOICES.map((choice) => {
+          const active = current.kind === choice.kind
+          const url =
+            choice.baseURL ??
+            (choice.kind === 'custom' ? (active ? current.baseURL : undefined) ?? CUSTOM_BASE_URL_DEFAULT : '')
+          return (
+            <li key={choice.kind}>
+              <button
+                type="button"
+                className={`vc-backend${active ? ' is-active' : ''}`}
+                aria-pressed={active}
+                data-testid="backend-choice"
+                data-backend={choice.kind}
+                onClick={() => onDefaultBackend(choice.kind)}
+              >
+                <span className="vc-backend__row">
+                  <span className="vc-backend__label">{choice.label}</span>
+                  {active ? <Icon name="check" size={13} /> : null}
+                </span>
+                <span className="vc-backend__url">{url}</span>
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+      <p className="vc-sidebar__note">Local backends only — no cloud models, no telemetry.</p>
+    </div>
+  )
+}
+
+export function Sidebar(props: SidebarProps) {
+  const { state, section, onSection, query, onQuery, onOpenSettings } = props
+  return (
+    <aside className="vc-sidebar" data-testid="sidebar" aria-label="Workspace">
+      <div className="vc-sidebar__brand" aria-hidden="true">
+        VibeCode2
+      </div>
+      <div className="vc-sidebar__search">
+        <Icon name="search" size={14} />
+        <input
+          className="vc-sidebar__search-input"
+          type="search"
+          value={query}
+          placeholder="Search chats and projects"
+          aria-label="Search chats and projects"
+          data-testid="sidebar-search"
+          onChange={(event) => onQuery(event.target.value)}
+        />
+        {query ? (
+          <button type="button" className="vc-sidebar__clear" aria-label="Clear search" onClick={() => onQuery('')}>
+            <Icon name="close" size={12} />
+          </button>
+        ) : null}
+      </div>
+      <nav className="vc-sidebar__nav" role="tablist" aria-label="Sections">
+        {TABS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={section === tab.id}
+            className={`vc-sidebar__tab${section === tab.id ? ' is-active' : ''}`}
+            data-testid={`nav-${tab.id}`}
+            onClick={() => onSection(tab.id)}
+          >
+            <Icon name={tab.icon} size={15} />
+            <span>{tab.label}</span>
+          </button>
+        ))}
+      </nav>
+      <div className="vc-sidebar__body" role="tabpanel" aria-label={section}>
+        {section === 'chats' ? (
+          <ChatsList {...props} />
+        ) : section === 'projects' ? (
+          <ProjectsList {...props} />
+        ) : (
+          <ModelsList {...props} />
+        )}
+      </div>
+      <footer className="vc-sidebar__foot">
+        <button type="button" className="vc-sidebar__settings" data-testid="open-settings" onClick={onOpenSettings}>
+          <Icon name="settings" size={15} />
+          <span>Settings</span>
+        </button>
+        <span className="vc-sidebar__store" title={state.storePath}>
+          {state.persistent ? 'Stored on this Mac' : 'Store unavailable'}
+        </span>
+      </footer>
+    </aside>
+  )
+}

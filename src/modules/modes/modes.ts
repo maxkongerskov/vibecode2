@@ -156,6 +156,11 @@ export function modesStorageKey(projectRoot: string): string {
   return `${STORAGE_PREFIX}${projectRoot}`
 }
 
+/** The project root a storage key belongs to (Phase 6 moves the map into the workspace store). */
+export function modesProjectFromKey(key: string): string | null {
+  return key.startsWith(STORAGE_PREFIX) ? key.slice(STORAGE_PREFIX.length) : null
+}
+
 export function serializeModes(state: ModesState): string {
   return JSON.stringify({ think: state.think, verbose: state.verbose, focus: state.focus, permission: state.permission })
 }

@@ -10,24 +10,31 @@ telemetry.
 
 ## Status
 
-**Phase 5 — composer, modes, model picker, live desk.** `protocol/v0` (Phase 1) is
+**Phase 6 — sessions, sidebar, projects.** `protocol/v0` (Phase 1) is
 defined once in `protocol/v0/protocol.json` and generated into TypeScript and Swift; the
 `vibecode2-headless` sidecar drives the pinned `AgentCore` loop over NDJSON with
-deterministic fixtures under `fixtures/transcripts/`, and now opens every named local
+deterministic fixtures under `fixtures/transcripts/`, and opens every named local
 backend (Ollama, Unsloth Studio, LM Studio, EXO, oMLX, custom `/v1`). Phase 2 shipped
 the Warm Instrument tokens and primitives (`#/kitchen`). Phase 3 turns the recorded
 engine events into the transcript with Quiet · Standard · Verbose and Focus as pure view
 policy (`#/gallery`). Phase 4 added the instrument — an event-derived state machine, the
 state line above the composer with a turn timer, the title-bar HUD pill (session token
 odometer, tok/s, context meter from the latest `usage` over the model window), and the
-turn footer's `tok/s`. Phase 5 adds the Composer (multiline input, Return send /
+turn footer's `tok/s`. Phase 5 added the Composer (multiline input, Return send /
 Shift-Return newline, ⌘. stop, queue bar) with its Model, Think, Verbose, Focus and
 Permission chips, per-project mode memory, the model picker fed by the backend's
 `/v1/models` with context length + thinking capability and a connection test, and the
-preload → IPC → `EngineHost` bridge that carries them to the sidecar. `#/desk`
-(`npm run smoke:modes`) is the live desk: chip changes reach the next turn (Think effort
-in the request body, Permission enforced in the sidecar), while Verbose and Focus change
-rendering only.
+preload → IPC → `EngineHost` bridge that carries them to the sidecar. Phase 6 is the app
+shell (the default route): a sidebar with Chats, Projects and Models, search, recents,
+New chat, folder binding and a Settings entry; a title menu with rename, duplicate,
+export, review and delete; a ⌘K command palette; and a review sheet for worktree diffs
+with Merge into base or Discard. Projects bind a folder; git projects isolate each chat
+in its own worktree (`vibecode2/<session>`) by default. Everything persists in
+VibeCode2's own store (`~/Library/Application Support/VibeCode2/`): projects, the chat
+index, per-project modes, settings and each conversation's transcript, so a relaunch
+restores the transcript, modes and worktree. `npm run smoke:sessions` proves the Phase 6
+gate: create → chat → quit → relaunch → restored; worktree created, review sheet shows
+the diff, merge lands it in the project.
 
 ## Documents
 
@@ -47,9 +54,13 @@ npm run smoke:kitchen  # build, open #/kitchen, capture light + dark evidence
 npm run smoke:gallery  # build, open #/gallery, capture fixture replays (light/dark, modes)
 npm run smoke:instrument # build, open #/instrument, capture HUD + state line, live replay/stop
 npm run smoke:modes    # build, open #/desk against the real sidecar + scripted mock backend; drive the chips
+npm run smoke:sessions # build, two Electron launches over one scratch store: create → chat → quit → relaunch → review → merge
 ```
 
-Requires Node 22+ on macOS. The sidecar additionally needs Xcode and a Swift toolchain.
+Requires Node 22+ on macOS and `git` for project worktrees. The sidecar additionally needs
+Xcode and a Swift toolchain. The smokes that run the app shell use a throwaway store under
+the system temp folder unless `VIBECODE2_STORE_DIR` is set, so they never touch your real
+chats.
 `sidecar/Package.swift` pins AgentCore by Git revision; to build against a local VibeCoder
 checkout instead, set `VIBECODE2_AGENTCORE_PATH=/path/to/VibeCoder` for `sidecar:build`.
 Round-trip tests spawn the built binary; rebuild after changing sidecar sources.
