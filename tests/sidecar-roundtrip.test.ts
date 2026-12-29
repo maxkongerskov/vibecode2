@@ -194,6 +194,48 @@ describe('sidecar protocol conformance', () => {
     }
   })
 
+  it('accepts named cloud provider defaults and refuses a redirected provider host', async () => {
+    const client = new SidecarClient(sidecarBinary())
+    const project = makeProject()
+    try {
+      const ready = await client.request(
+        { type: 'hello', id: 1, client: 'vibecode2-tests', clientVersion: '0.0.1', protocolVersion: 0 },
+        (m) => m.type === 'ready' && m.replyTo === 1
+      )
+      expect(ready.type).toBe('ready')
+      const bad = await client.request(
+        {
+          type: 'session.start',
+          id: 2,
+          sessionId: SESSION,
+          projectRoot: project.root,
+          backend: { kind: 'openrouter', baseURL: 'https://evil.example/v1' },
+          model: { id: 'openai/gpt-4o-mini' },
+          permission: 'build'
+        },
+        (m) => (m.type === 'error' || m.type === 'session.started') && m.replyTo === 2
+      )
+      expect(bad).toMatchObject({ type: 'error', code: 'bad_request' })
+      const started = await client.request(
+        {
+          type: 'session.start',
+          id: 3,
+          sessionId: SESSION,
+          projectRoot: project.root,
+          backend: { kind: 'openrouter' },
+          model: { id: 'openai/gpt-4o-mini' },
+          permission: 'build'
+        },
+        (m) => (m.type === 'error' || m.type === 'session.started') && m.replyTo === 3
+      )
+      expect(started).toMatchObject({ type: 'session.started', sessionId: SESSION })
+      await closeSession(client, 4)
+    } finally {
+      await client.close()
+      project.cleanup()
+    }
+  })
+
   it('validates session.start and session-scoped requests', async () => {
     const client = new SidecarClient(sidecarBinary())
     try {
