@@ -14,6 +14,7 @@ export {
   hydrateTranscript,
   isBlockHidden,
   replayEvents,
+  turnCopyText,
   type ApprovalBlock,
   type AssistantBlock,
   type BlockBase,

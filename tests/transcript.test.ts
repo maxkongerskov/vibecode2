@@ -21,6 +21,7 @@ import {
   diffStats,
   replayEvents,
   Transcript,
+  turnCopyText,
   type ApprovalBlock,
   type AssistantBlock,
   type QuestionBlock,
@@ -410,6 +411,68 @@ describe('transcript renderer (SSR)', () => {
     expect(failed).toContain('vc-error')
     expect(failed).toContain('Turn failed')
     expect(failed).toContain('mock upstream said no')
+  })
+
+  it('renders the copy-answer action in the completed turn hover footer and keeps one turn group', () => {
+    const state = replayFixture('text-turn')
+    const footer = state.blocks.at(-1)
+    expect(footer?.kind).toBe('footer')
+    // The footer shares the turn identity of the prose so hover/focus reveals it with the turn.
+    if (footer?.kind === 'footer') expect(footer.turnId).toBe(state.blocks[1]?.turnId)
+
+    const html = render(state, { verbose: 'standard', focus: false })
+    expect((html.match(/class="vc-turn"/g) ?? []).length).toBe(1)
+    expect(html).toContain('data-testid="copy-turn-answer"')
+    expect(html).toContain('aria-label="Copy answer"')
+    expect(html).toContain('title="Copy answer"')
+    expect(html).toContain('type="button"')
+    expect(html).toContain('role="status"')
+    expect(html).not.toContain('data-copied="true"')
+  })
+
+  it('renders copy alongside fork when the turn can be forked', () => {
+    const html = renderToStaticMarkup(
+      createElement(Transcript, {
+        state: replayFixture('text-turn'),
+        view: { verbose: 'standard', focus: false },
+        onForkTurn: () => undefined
+      })
+    )
+    expect(html).toContain('data-testid="copy-turn-answer"')
+    expect(html).toContain('data-testid="fork-turn"')
+    expect(html.indexOf('data-testid="copy-turn-answer"')).toBeLessThan(html.indexOf('data-testid="fork-turn"'))
+  })
+
+  it('omits the copy action when a turn has no assistant prose', () => {
+    let state = emptyTranscript()
+    state = applyEvent(state, { type: 'turn.started', turnId: 'turn-1' }, 0)
+    state = applyEvent(state, { type: 'message.user', id: 'u1', content: 'Hi', timestamp: '2026-12-28T10:00:00Z' }, 10)
+    state = applyEvent(state, { type: 'turn.finished', reason: 'stop' }, 20)
+    const html = render(state, { verbose: 'standard', focus: false })
+    expect(html).not.toContain('data-testid="copy-turn-answer"')
+  })
+})
+
+describe('turnCopyText', () => {
+  it('copies only settled assistant prose for the matching turn', () => {
+    const state = replayFixture('tool-turn')
+    const turnId = state.blocks.find((block) => block.kind === 'assistant')?.turnId
+    expect(turnId).toBeTruthy()
+    const copy = turnCopyText(state.blocks, turnId!)
+    expect(copy).toBe('The folder contains hello.txt.')
+    expect(copy).not.toContain('List directory')
+
+    const blocks = [
+      { kind: 'user', id: 'u', turnId: 't1', content: 'User question', timestamp: '' },
+      { kind: 'thinking', id: 'th', turnId: 't1', content: 'Secret thinking', streaming: false },
+      { kind: 'assistant', id: 'a1', turnId: 't1', content: '  First paragraph.  ', streaming: false },
+      { kind: 'tool', id: 'tool', turnId: 't1', callId: 'c', name: 'grep', label: 'Grep', state: 'ok', resultContent: 'tool output' },
+      { kind: 'assistant', id: 'a2', turnId: 't1', content: 'Second paragraph.', streaming: false },
+      { kind: 'assistant', id: 'a3', turnId: 't1', content: 'Still streaming', streaming: true },
+      { kind: 'assistant', id: 'a4', turnId: 't2', content: 'Other turn', streaming: false }
+    ] as TranscriptState['blocks']
+    expect(turnCopyText(blocks, 't1')).toBe('First paragraph.\n\nSecond paragraph.')
+    expect(turnCopyText(blocks, 't3')).toBe('')
   })
 })
 

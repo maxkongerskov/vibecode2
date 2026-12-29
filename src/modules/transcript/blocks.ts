@@ -745,7 +745,9 @@ export function applyEvent(state: TranscriptState, event: EventMessage, nowMs?: 
       const footer: FooterBlock = {
         kind: 'footer',
         id: `${state.turnKey}-footer`,
-        turnId: state.turnKey,
+        // Same turn identity as the turn's prose/tool blocks so hover grouping and the
+        // copy-answer action find the matching answer.
+        turnId: state.activeTurnId ?? state.turnKey,
         reason: event.reason,
         durationMs,
         promptTokens: state.promptTokens,
@@ -840,6 +842,20 @@ export interface ViewOptions {
  */
 export function effectiveVerbosity(view: ViewOptions): Verbosity {
   return view.focus ? 'quiet' : view.verbose
+}
+
+/**
+ * The assistant's prose answer for one turn — what the copy-answer action puts on the
+ * clipboard. Tool output, thinking, user bubbles and other turns are deliberately excluded.
+ */
+export function turnCopyText(blocks: readonly TranscriptBlock[], turnId: string): string {
+  return blocks
+    .filter(
+      (block): block is AssistantBlock =>
+        block.kind === 'assistant' && block.turnId === turnId && !block.streaming && block.content.trim() !== ''
+    )
+    .map((block) => block.content.trim())
+    .join('\n\n')
 }
 
 /** Blocks hidden at this verbosity (the raw list stays intact — only the view narrows). */

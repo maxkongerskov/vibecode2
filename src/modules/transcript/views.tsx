@@ -23,7 +23,8 @@ import {
   type TranscriptState,
   type UserBlock,
   type Verbosity,
-  type ViewOptions
+  type ViewOptions,
+  turnCopyText
 } from './blocks'
 import { CodeBlock, DiffBlock } from './CodeBlock'
 import {
@@ -641,11 +642,14 @@ const TurnFooterView = memo(function TurnFooterView({
   block,
   verbosity,
   modelName,
+  copyText,
   onFork
 }: {
   block: FooterBlock
   verbosity: Verbosity
   modelName?: string
+  /** Assistant prose for this turn when it has a settled answer worth copying. */
+  copyText?: string
   onFork?: (turnId: string) => void
 }) {
   const meta = reasonMeta(block.reason)
@@ -653,6 +657,31 @@ const TurnFooterView = memo(function TurnFooterView({
   const total = block.promptTokens + block.completionTokens
   const model = block.model ?? modelName
   const normalStop = block.reason === 'stop'
+  const [copied, setCopied] = useState(false)
+  const copiedTimer = useRef<number | undefined>(undefined)
+
+  useEffect(
+    () => () => {
+      if (copiedTimer.current !== undefined) window.clearTimeout(copiedTimer.current)
+    },
+    []
+  )
+
+  const copyAnswer = (): void => {
+    if (!copyText) return
+    // SSR and plain-node renders have no navigator.clipboard; stay a quiet no-op there.
+    const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard
+    if (!clipboard) return
+    void clipboard
+      .writeText(copyText)
+      .then(() => {
+        setCopied(true)
+        if (copiedTimer.current !== undefined) window.clearTimeout(copiedTimer.current)
+        copiedTimer.current = window.setTimeout(() => setCopied(false), 1600)
+      })
+      .catch(() => undefined)
+  }
+
   return (
     <div className="vc-turn-footer" data-block="footer" data-reason={block.reason}>
       {!normalStop || verbosity === 'verbose' ? <Badge tone={meta.tone}>{meta.label}</Badge> : null}
@@ -670,6 +699,19 @@ const TurnFooterView = memo(function TurnFooterView({
         ) : null}
         {model ? <span className="vc-turn-footer__model">{model}</span> : null}
       </span>
+      {copyText ? (
+        <button
+          type="button"
+          className="vc-turn-footer__copy"
+          data-testid="copy-turn-answer"
+          data-copied={copied ? 'true' : undefined}
+          title={copied ? 'Copied' : 'Copy answer'}
+          aria-label={copied ? 'Copied' : 'Copy answer'}
+          onClick={copyAnswer}
+        >
+          <Icon name={copied ? 'check' : 'copy'} size={14} />
+        </button>
+      ) : null}
       {onFork ? (
         <button
           type="button"
@@ -681,6 +723,11 @@ const TurnFooterView = memo(function TurnFooterView({
         >
           <Icon name="git-branch" size={14} />
         </button>
+      ) : null}
+      {copyText ? (
+        <span className="vc-turn-footer__status" role="status" aria-live="polite">
+          {copied ? 'Copied' : ''}
+        </span>
       ) : null}
     </div>
   )
@@ -836,7 +883,8 @@ function renderBlock(
   block: TranscriptBlock,
   verbosity: Verbosity,
   actions: TranscriptActions,
-  modelName?: string
+  modelName?: string,
+  copyText?: string
 ): ReactNode {
   switch (block.kind) {
     case 'user':
@@ -870,7 +918,16 @@ function renderBlock(
     case 'info':
       return <InfoRowView key={block.id} block={block} verbosity={verbosity} />
     case 'footer':
-      return <TurnFooterView key={block.id} block={block} verbosity={verbosity} modelName={modelName} onFork={actions.onForkTurn} />
+      return (
+        <TurnFooterView
+          key={block.id}
+          block={block}
+          verbosity={verbosity}
+          modelName={modelName}
+          copyText={copyText}
+          onFork={actions.onForkTurn}
+        />
+      )
     case 'error':
       return <ErrorView key={block.id} block={block} />
     case 'diff':
@@ -958,7 +1015,13 @@ export function Transcript({
               entries.push({
                 key: block.id,
                 turnId: block.turnId,
-                node: renderBlock(block, verbosity, actions, modelName)
+                node: renderBlock(
+                  block,
+                  verbosity,
+                  actions,
+                  modelName,
+                  block.kind === 'footer' ? turnCopyText(state.blocks, block.turnId) : undefined
+                )
               })
             }
           }
