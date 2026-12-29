@@ -200,6 +200,14 @@ export interface ProjectDoc {
   error?: string
 }
 
+export interface McpProbeResult {
+  ok: boolean
+  serverId: string
+  tools: string[]
+  error?: string
+  durationMs: number
+}
+
 export interface ProjectDiagnostic {
   file: string
   line: number
@@ -288,6 +296,7 @@ export interface WorkspaceBridge {
   onTerminalExit?(listener: (id: string, code: number | null) => void): () => void
   computerUseProbe?(): Promise<{ installed: boolean; path: string | null; version: string | null; permissions: string | null }>
   runDiagnostics?(root: string): Promise<DiagnosticsReport>
+  probeMcp?(server: { id: string; transport: 'stdio' | 'http' | 'sse'; command?: string; args?: string[]; url?: string; env?: { name: string; value: string }[]; enabled: boolean }): Promise<McpProbeResult>
 }
 
 /** The preload workspace bridge, or null outside Electron (tests, plain browser). */

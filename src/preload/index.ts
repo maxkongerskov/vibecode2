@@ -87,6 +87,7 @@ const workspace: WorkspaceBridge = {
   },
   computerUseProbe: () => ipcRenderer.invoke('workspace:computer-use:probe'),
   runDiagnostics: (root) => ipcRenderer.invoke('workspace:diagnostics', root),
+  probeMcp: (server) => ipcRenderer.invoke('workspace:mcp:probe', server),
   onTerminalExit: (listener) => {
     const wrapped = (_event: IpcRendererEvent, payload: { id: string; code: number | null }) => listener(payload.id, payload.code)
     ipcRenderer.on('workspace:terminal:exit', wrapped)

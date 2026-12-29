@@ -39,6 +39,7 @@ export {
   type WorkspaceSnapshot
 } from './types'
 export { WorkspaceStore } from './store'
+export { probeMcpServer, type McpProbeResult, type McpProbeServer } from './mcp-probe'
 export {
   parseTscOutput,
   runProjectDiagnostics,

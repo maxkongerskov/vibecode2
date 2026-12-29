@@ -128,6 +128,7 @@ export {
   type WorkspaceWorktree,
   type WorkspaceWorktreeResult,
   type DiagnosticsReport,
+  type McpProbeResult,
   type ProjectAgent,
   type ProjectDiagnostic,
   type ProjectDoc,

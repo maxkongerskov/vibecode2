@@ -28,6 +28,8 @@ import {
   sanitizeMergeMessage,
   sanitizeModesRaw,
   sanitizeEngineSettings,
+  sanitizeMcpServer,
+  probeMcpServer,
   sanitizePermissionRules,
   sanitizeProjectId,
   sanitizeProjectRoot,
@@ -113,7 +115,8 @@ const CHANNELS = [
   'workspace:terminal:input',
   'workspace:terminal:stop',
   'workspace:computer-use:probe',
-  'workspace:diagnostics'
+  'workspace:diagnostics',
+  'workspace:mcp:probe'
 ] as const
 
 const SYNC_CHANNELS = ['workspace:session:put-sync'] as const
@@ -439,6 +442,12 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     }
     return null
   }
+
+  ipcMain.handle('workspace:mcp:probe', async (_event, rawServer: unknown) => {
+    const server = sanitizeMcpServer(rawServer)
+    if (!server) return { ok: false, serverId: '', tools: [], error: 'Invalid MCP server config.', durationMs: 0 }
+    return probeMcpServer(server)
+  })
 
   ipcMain.handle('workspace:diagnostics', async (_event, rawRoot: unknown) => {
     const root = commandRoot(rawRoot)

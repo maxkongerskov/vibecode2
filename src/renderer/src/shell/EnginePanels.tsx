@@ -46,6 +46,7 @@ import {
   withoutBrowserHost,
   type HookDraft,
   type McpDraft,
+  type McpProbeResult,
   type ProjectAgent,
   type ProjectDocKind,
   type WorkspaceBrowserVisit,
@@ -566,6 +567,19 @@ export function McpPanel({
   refreshing
 }: EnginePanelProps) {
   const toast = useToast()
+  const [probes, setProbes] = useState<Record<string, McpProbeResult | 'loading'>>({})
+  const runProbe = (server: WorkspaceEngineSettings['mcp'][number]): void => {
+    const workspace = windowWorkspace()
+    if (!workspace?.probeMcp) {
+      toast.push('MCP probe is available in the desktop app.', 'err')
+      return
+    }
+    setProbes((current) => ({ ...current, [server.id]: 'loading' }))
+    void workspace
+      .probeMcp(server)
+      .then((result) => setProbes((current) => ({ ...current, [server.id]: result })))
+      .catch(() => setProbes((current) => ({ ...current, [server.id]: { ok: false, serverId: server.id, tools: [], error: 'Probe failed.', durationMs: 0 } })))
+  }
   const [draft, setDraft] = useState<McpDraft>(EMPTY_MCP_DRAFT)
   const [adding, setAdding] = useState(false)
   const error = adding ? mcpDraftError(draft) : null
@@ -610,6 +624,15 @@ export function McpPanel({
             checked={server.enabled}
             onChange={(next) => onChange(withMcpEnabled(settings, server.id, next))}
           />
+          <Button
+            size="sm"
+            variant="ghost"
+            data-testid="mcp-probe"
+            disabled={probes[server.id] === 'loading'}
+            onClick={() => runProbe(server)}
+          >
+            {probes[server.id] === 'loading' ? 'Testing…' : 'Test'}
+          </Button>
           <IconButton
             icon="trash"
             label={`Remove ${server.id}`}
@@ -622,6 +645,14 @@ export function McpPanel({
               toast.push(`Removed MCP server “${server.id}”.`, 'ok')
             }}
           />
+          {probes[server.id] && probes[server.id] !== 'loading' ? (() => {
+            const result = probes[server.id] as McpProbeResult
+            return (
+              <div className="vc-engine__path" data-testid="mcp-probe-result" data-ok={String(result.ok)}>
+                {result.ok ? `Connected · ${result.tools.length} tool${result.tools.length === 1 ? '' : 's'}` : result.error ?? 'Probe failed.'}
+              </div>
+            )
+          })() : null}
         </div>
       ))}
       {adding ? (

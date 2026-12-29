@@ -331,6 +331,7 @@ export interface WorkspaceBridge {
   onTerminalExit?(listener: (id: string, code: number | null) => void): () => void
   computerUseProbe(): Promise<{ installed: boolean; path: string | null; version: string | null; permissions: string | null }>
   runDiagnostics(root: string): Promise<DiagnosticsReportView>
+  probeMcp(server: MCPServerSpecView): Promise<McpProbeResultView>
 }
 
 export type ProjectDocKindView = 'instructions' | 'agents' | 'claude' | 'memory' | 'decisions'
@@ -342,6 +343,14 @@ export interface ProjectDocView {
   exists?: boolean
   content?: string
   error?: string
+}
+
+export interface McpProbeResultView {
+  ok: boolean
+  serverId: string
+  tools: string[]
+  error?: string
+  durationMs: number
 }
 
 export interface ProjectDiagnosticView {
