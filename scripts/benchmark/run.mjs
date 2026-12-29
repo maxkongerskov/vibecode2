@@ -5,7 +5,7 @@
 // live-config.mjs); no network or cloud calls happen unless that opt-in is explicit. Writes a
 // machine-readable JSON report and a compact Markdown score.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { arch, cpus, platform, release, tmpdir, totalmem } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BenchClient } from './client.mjs'
@@ -540,6 +540,14 @@ function renderMarkdown(report) {
     const key = report.target.apiKeyConfigured ? ' · API key from env' : ''
     lines.push(`Target: ${report.target.backendKind} · ${report.target.baseURL} · model ${report.target.model}${key}`)
   }
+  if (report.environment) {
+    const env = report.environment
+    lines.push(`Environment: ${env.platform} ${env.release} ${env.arch} · ${env.cpu} · ${Math.round(env.memoryBytes / 1024 ** 3)} GiB · Node ${env.node}`)
+  }
+  if (report.configuration) {
+    const c = report.configuration
+    lines.push(`Configuration: timeout ${c.timeoutMs}ms · context ${c.contextLength ?? 'model default'} · params ${c.parameterCountB ?? 'unset'} · key ${c.apiKeyConfigured ? 'env' : 'none'}`)
+  }
   lines.push('')
   lines.push('## Score')
   lines.push('')
@@ -612,6 +620,25 @@ const report = {
   version: 1,
   mode: live ? 'live' : long ? 'long-horizon' : 'scripted-local',
   ...(live ? { target: liveConfig.target } : {}),
+  environment: {
+    platform: platform(),
+    release: release(),
+    arch: arch(),
+    cpu: cpus()[0]?.model?.trim() ?? 'unknown',
+    memoryBytes: totalmem(),
+    node: process.version,
+    sidecar: process.env.VIBECODE2_SIDECAR_BIN ? 'custom-path' : 'sidecar/.build/debug/vibecode2-headless'
+  },
+  ...(live
+    ? {
+        configuration: {
+          timeoutMs: liveConfig.timeoutMs,
+          contextLength: liveConfig.contextLength,
+          parameterCountB: liveConfig.parameterCountB,
+          apiKeyConfigured: liveConfig.apiKeyPresent
+        }
+      }
+    : {}),
   generatedAt: new Date().toISOString(),
   durationMs: Date.now() - startedAt,
   summary: summarize(results),

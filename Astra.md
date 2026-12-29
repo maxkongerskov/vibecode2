@@ -26,7 +26,7 @@ The full original report is preserved below unchanged. Update checkboxes as work
 - [x] **Checkpoint outcomes/partial restore reporting:** partial checkpoint restore returns an error, reports failed paths, and remains retryable (`CheckpointHistory.swift`, `Sidecar.swift`).
 - [ ] **AgentCore CheckpointStore write failures:** `try?` in upstream store still swallows primary-write errors; VibeCode2 surface is fixed.
 - [x] **Migration fixtures for old store files:** archived v1 settings/sessions/permissions/blocked fixture loads with safe defaults and leaves originals untouched (`tests/projects.test.ts`).
-- [ ] **Concurrent writer / read-only full IPC fault fixtures:** store/session/settings/modes writes return false and surface `saveError`; checkpoint partial failure tested; end-to-end read-only/rename fault test still pending.
+- [x] **Concurrent writer / read-only full IPC fault fixtures:** `tests/workspace-ipc-fault.test.ts` exercises read-only settings/modes writes returning false and recovery; `tests/projects.test.ts` exercises interleaved writers leaving valid JSON and no temp files; checkpoint partial failure covered.
 
 ## Phase 2 — Context
 - [x] **Final-wire instrumentation:** `ContextAudit.swift` records per-request system/schema/history tokens, output reserve, tool/message counts, over-budget and `impossibleBudget` when `VIBECODE2_CONTEXT_AUDIT` is set; tiny-window fallback no longer fails silently.
@@ -41,8 +41,10 @@ The full original report is preserved below unchanged. Update checkboxes as work
 - [x] **Docs/claim corrections:** README local-first/cloud opt-in wording, `docs/PLUGINS.md` executable-tool contract, `docs/AGENT-HARNESS-PLAYBOOK.md` status/missing-list updates.
 - [x] **Test-flakiness cleanup:** full suite rerun twice clean; LSP/workspace timeouts from prior run covered by focused reruns.
 - [ ] **Realistic held-out multi-file/ambiguous tasks, sustained 100-turn endurance, repeated compaction, provider replay matrix (T6–T8).**
-- [ ] **Live scorecard protocol** with frozen model/hardware/toolchain metadata and independent grading; qualification gates and rollback/kill conditions.
-- [ ] **Remaining specific gaps:** evidence-backed completion contract, process-tree cleanup after abrupt parent exit, ACL/provenance audit completeness, accessibility/onboarding checks, notarization/rollback, hardware qualification.
+- [x] **Live scorecard metadata (partial):** benchmark JSON/Markdown reports now include environment (OS/release/arch/CPU/memory/Node/sidecar) and live configuration (timeout/context/params/key presence).
+- [ ] **Reproducible repeated-scorecard protocol:** frozen model digest/quantization, seeded repeats, independent grading; qualification gates and rollback/kill conditions.
+- [x] **Provenance documentation note:** `THIRD_PARTY_NOTICES.md` records bundled dependency provenance via lockfile and direct dependency license families.
+- [ ] **Remaining specific gaps:** evidence-backed completion contract, process-tree cleanup after abrupt parent exit, full transitive license reconciliation, accessibility/onboarding checks, notarization/rollback, hardware qualification.
 
 ## Explicit do-not-build list
 - Another orchestrator, more provider brands, plugin marketplace, automatic cloud fallback, another summarizer, autonomous mutation replay, larger activity dashboard, more arithmetic benchmark variants.

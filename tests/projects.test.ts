@@ -1,7 +1,7 @@
 // Phase 6: the main-only projects module — defensive validation, the on-disk store,
 // Markdown export and the git worktree operations (against real scratch repositories).
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -241,6 +241,29 @@ describe('WorkspaceStore', () => {
     expect(snapshot.blocked).toHaveLength(1)
     // Loading never mutates archived input files.
     expect(JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')).settings.legacyKey).toBe(true)
+  })
+
+  it('keeps JSON valid across interleaved store writers and leaves no temp files', () => {
+    const dir = scratch('vc2-store-concurrent-')
+    const first = new WorkspaceStore(dir)
+    const second = new WorkspaceStore(dir)
+    for (let index = 0; index < 12; index += 1) {
+      const target = index % 2 === 0 ? first : second
+      target.writeSettings({
+        backend: { kind: 'ollama' },
+        theme: index % 3 === 0 ? 'dark' : 'light',
+        fontScale: 'default',
+        modelContext: {},
+        sandbox: true,
+        allowCloudProviders: false
+      })
+    }
+    const reopened = new WorkspaceStore(dir)
+    expect(['light', 'dark']).toContain(reopened.readSettings().theme)
+    const parsed = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')) as { version: number }
+    expect(parsed.version).toBe(1)
+    const leftovers = readdirSync(dir).filter((name) => name.endsWith('.tmp'))
+    expect(leftovers).toEqual([])
   })
 
   it('copies and deletes conversations and survives corrupt files', () => {
