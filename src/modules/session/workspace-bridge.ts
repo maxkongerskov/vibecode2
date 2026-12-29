@@ -200,6 +200,23 @@ export interface ProjectDoc {
   error?: string
 }
 
+export interface ProjectDiagnostic {
+  file: string
+  line: number
+  column?: number
+  severity: 'error' | 'warning' | 'info'
+  message: string
+  source: string
+}
+
+export interface DiagnosticsReport {
+  ok: boolean
+  command: string | null
+  diagnostics: ProjectDiagnostic[]
+  error?: string
+  durationMs: number
+}
+
 export interface ProjectAgent {
   name: string
   description: string
@@ -270,6 +287,7 @@ export interface WorkspaceBridge {
   onTerminalData?(listener: (id: string, data: string) => void): () => void
   onTerminalExit?(listener: (id: string, code: number | null) => void): () => void
   computerUseProbe?(): Promise<{ installed: boolean; path: string | null; version: string | null; permissions: string | null }>
+  runDiagnostics?(root: string): Promise<DiagnosticsReport>
 }
 
 /** The preload workspace bridge, or null outside Electron (tests, plain browser). */

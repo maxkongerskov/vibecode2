@@ -39,6 +39,12 @@ export {
   type WorkspaceSnapshot
 } from './types'
 export { WorkspaceStore } from './store'
+export {
+  parseTscOutput,
+  runProjectDiagnostics,
+  type ProjectDiagnostic,
+  type DiagnosticsReport
+} from './diagnostics'
 export { createProjectSkill, defaultSkillContent } from './skills'
 export {
   defaultAgentTemplate,

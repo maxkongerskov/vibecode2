@@ -330,6 +330,7 @@ export interface WorkspaceBridge {
   onTerminalData?(listener: (id: string, data: string) => void): () => void
   onTerminalExit?(listener: (id: string, code: number | null) => void): () => void
   computerUseProbe(): Promise<{ installed: boolean; path: string | null; version: string | null; permissions: string | null }>
+  runDiagnostics(root: string): Promise<DiagnosticsReportView>
 }
 
 export type ProjectDocKindView = 'instructions' | 'agents' | 'claude' | 'memory' | 'decisions'
@@ -341,6 +342,23 @@ export interface ProjectDocView {
   exists?: boolean
   content?: string
   error?: string
+}
+
+export interface ProjectDiagnosticView {
+  file: string
+  line: number
+  column?: number
+  severity: 'error' | 'warning' | 'info'
+  message: string
+  source: string
+}
+
+export interface DiagnosticsReportView {
+  ok: boolean
+  command: string | null
+  diagnostics: ProjectDiagnosticView[]
+  error?: string
+  durationMs: number
 }
 
 export interface ProjectAgentView {

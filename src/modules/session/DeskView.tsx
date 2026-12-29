@@ -26,7 +26,7 @@ import { Transcript } from '@modules/transcript'
 import { upsertRule, type BlockedEntry } from '@modules/permissions'
 import { DeskController, activeModel, capabilityOf, modelLabel, type DeskControllerOptions } from './controller'
 import { backendLabel } from './defaults'
-import { windowWorkspace, type WorkspaceAttachment } from './workspace-bridge'
+import { windowWorkspace, type DiagnosticsReport, type WorkspaceAttachment } from './workspace-bridge'
 
 export interface DeskWorktreeView {
   branch: string
@@ -135,6 +135,9 @@ export function DeskView({
   const [attachments, setAttachments] = useState<WorkspaceAttachment[]>([])
   const [jobs, setJobs] = useState<BackgroundJobView[]>([])
   const [terminalOpen, setTerminalOpen] = useState(false)
+  const [problemsOpen, setProblemsOpen] = useState(false)
+  const [diagnostics, setDiagnostics] = useState<DiagnosticsReport | null>(null)
+  const [diagnosticsBusy, setDiagnosticsBusy] = useState(false)
   const rootRef = useRef<string | null>(null)
   const restoreRef = useRef<DeskRestore | undefined>(restore)
   const blockedBrowseRef = useRef(onBrowseVisit)
@@ -347,6 +350,18 @@ export function DeskView({
       .catch(() => send(text, 0))
   }
 
+  const refreshDiagnostics = (): void => {
+    const workspace = windowWorkspace()
+    const root = mainCheckout ?? projectRoot
+    if (!workspace?.runDiagnostics) return
+    setDiagnosticsBusy(true)
+    void workspace
+      .runDiagnostics(root)
+      .then((report) => setDiagnostics(report))
+      .catch(() => setDiagnostics({ ok: false, command: null, diagnostics: [], error: 'Diagnostics failed.', durationMs: 0 }))
+      .finally(() => setDiagnosticsBusy(false))
+  }
+
   const runCommand = (name: string, args: string): void => {
     if (name === 'compact') {
       void ctrl.compactContext()
@@ -426,6 +441,21 @@ export function DeskView({
         <span className="vc-desk__spacer" />
         <button
           type="button"
+          className={`vc-desk__terminal-toggle${problemsOpen ? ' is-active' : ''}`}
+          data-testid="problems-toggle"
+          aria-pressed={problemsOpen}
+          title="TypeScript problems"
+          onClick={() => {
+            const next = !problemsOpen
+            setProblemsOpen(next)
+            if (next) refreshDiagnostics()
+          }}
+        >
+          <Icon name="shield" size={13} />
+          <span>Problems{diagnostics ? ` ${diagnostics.diagnostics.length}` : ''}</span>
+        </button>
+        <button
+          type="button"
           className={`vc-desk__terminal-toggle${terminalOpen ? ' is-active' : ''}`}
           data-testid="terminal-toggle"
           aria-pressed={terminalOpen}
@@ -469,6 +499,38 @@ export function DeskView({
           onAddRule={onOpenPermissions || onRulesChange ? addRule : undefined}
         />
         <div className="vc-desk__dock">
+          {problemsOpen ? (
+            <div className="vc-problems" data-testid="problems-panel">
+              <div className="vc-problems__head">
+                <span className="vc-problems__title">Problems</span>
+                <span className="vc-problems__meta">
+                  {diagnostics?.command ?? 'tsc --noEmit'}
+                  {diagnostics ? ` · ${diagnostics.durationMs} ms` : ''}
+                </span>
+                <button type="button" className="vc-problems__refresh" disabled={diagnosticsBusy} onClick={refreshDiagnostics}>
+                  {diagnosticsBusy ? 'Checking…' : 'Refresh'}
+                </button>
+                <button type="button" className="vc-problems__close" aria-label="Close problems" onClick={() => setProblemsOpen(false)}>
+                  <Icon name="close" size={13} />
+                </button>
+              </div>
+              {diagnostics?.error ? <div className="vc-problems__error">{diagnostics.error}</div> : null}
+              {diagnostics && diagnostics.diagnostics.length === 0 && !diagnostics.error ? (
+                <div className="vc-problems__clean">No TypeScript errors.</div>
+              ) : null}
+              {diagnostics && diagnostics.diagnostics.length > 0 ? (
+                <ul className="vc-problems__list">
+                  {diagnostics.diagnostics.map((item, index) => (
+                    <li key={`${item.file}:${item.line}:${item.column ?? 0}:${index}`} className={`vc-problem vc-problem--${item.severity}`}>
+                      <span className="vc-problem__loc">{item.file}:{item.line}{item.column ? `:${item.column}` : ''}</span>
+                      <span className="vc-problem__msg">{item.message}</span>
+                      <span className="vc-problem__code">{item.source}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
           {terminalOpen ? <TerminalPanel cwd={projectRoot} onClose={() => setTerminalOpen(false)} /> : null}
           {state.lastError ? (
             <div className="vc-desk__notice" data-testid="desk-notice" role="status">

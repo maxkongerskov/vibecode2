@@ -127,7 +127,9 @@ export {
   type WorkspaceSnapshot,
   type WorkspaceWorktree,
   type WorkspaceWorktreeResult,
+  type DiagnosticsReport,
   type ProjectAgent,
+  type ProjectDiagnostic,
   type ProjectDoc,
   type ProjectDocKind,
   type WorkspaceSearchResult

@@ -40,6 +40,7 @@ import {
   writeProjectAgent,
   isProjectDocKind,
   readProjectDoc,
+  runProjectDiagnostics,
   saveImageAttachment,
   searchConversations,
   writeProjectDoc,
@@ -111,7 +112,8 @@ const CHANNELS = [
   'workspace:terminal:start',
   'workspace:terminal:input',
   'workspace:terminal:stop',
-  'workspace:computer-use:probe'
+  'workspace:computer-use:probe',
+  'workspace:diagnostics'
 ] as const
 
 const SYNC_CHANNELS = ['workspace:session:put-sync'] as const
@@ -437,6 +439,12 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     }
     return null
   }
+
+  ipcMain.handle('workspace:diagnostics', async (_event, rawRoot: unknown) => {
+    const root = commandRoot(rawRoot)
+    if (!root) return { ok: false, command: null, diagnostics: [], error: 'No project is bound.', durationMs: 0 }
+    return runProjectDiagnostics(root)
+  })
 
   ipcMain.handle('workspace:computer-use:probe', async () => {
     const path = findCuaDriver()
