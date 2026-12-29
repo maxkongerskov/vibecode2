@@ -523,7 +523,7 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
           timer = setTimeout(() => {
             if (pending.get(messageId) === entry) {
               pending.delete(messageId)
-              finish('Timed out waiting for the active chat to finish.')
+              finish('Timed out waiting for the active chat to finish.', 'refusal')
             }
           }, 5 * 60_000)
         })
@@ -910,13 +910,15 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
     target.events(rawEvent as Record<string, unknown>)
     return true
   })
-  ipcMain.handle('remote:reply', async (_event, rawId: unknown, rawText: unknown) => {
+  ipcMain.handle('remote:reply', async (_event, rawId: unknown, rawText: unknown, rawStopReason?: unknown) => {
     const id = typeof rawId === 'string' ? rawId : ''
     const text = typeof rawText === 'string' ? rawText : ''
     const target = pending.get(id)
     if (!target) return false
     pending.delete(id)
-    target.resolve?.(text, target.cancelling ? 'cancelled' : 'end_turn')
+    const allowed = new Set(['end_turn', 'max_tokens', 'max_turn_requests', 'refusal', 'cancelled'])
+    const requested = typeof rawStopReason === 'string' && allowed.has(rawStopReason) ? rawStopReason : null
+    target.resolve?.(text, requested ?? (target.cancelling ? 'cancelled' : 'end_turn'))
     if (target.reply) await target.reply(text)
     else if (target.chatId) await telegramReply(target.chatId, text)
     return true

@@ -56,6 +56,7 @@ class FakeWorkspace implements WorkspaceBridge {
   discardError: string | null = null
   worktreeError: string | null = null
   review: WorkspaceReview = { ok: true, branch: 'vibecode2/s-1', base: 'main', head: 'abc1234', files: [], additions: 0, deletions: 0, diff: '' }
+  failWrites = false
   private projectSeq = 0
 
   constructor(initial: Partial<WorkspaceSnapshot> = {}) {
@@ -132,6 +133,7 @@ class FakeWorkspace implements WorkspaceBridge {
   }
   async putSession(record: WorkspaceSession, conversation?: WorkspaceConversation): Promise<boolean> {
     this.calls.push(`putSession ${record.id}`)
+    if (this.failWrites) return false
     if (conversation) this.conversations.set(conversation.id, conversation)
     this.putRecord(record)
     return true
@@ -158,11 +160,13 @@ class FakeWorkspace implements WorkspaceBridge {
   }
   async setModes(projectRoot: string, serialized: string): Promise<boolean> {
     this.calls.push(`setModes ${projectRoot}`)
+    if (this.failWrites) return false
     this.store.modes = { ...this.store.modes, [projectRoot]: serialized }
     return true
   }
   async putSettings(settings: WorkspaceSettings): Promise<boolean> {
     this.calls.push('putSettings')
+    if (this.failWrites) return false
     this.store.settings = settings
     return true
   }
@@ -577,6 +581,35 @@ describe('WorkspaceController', () => {
     expect(bridge.store.settings.theme).toBe('dark')
     await controller.setTheme('system')
     expect(bridge.store.settings.theme).toBe('system')
+
+    // Background save failures surface and clear on a later successful save.
+    bridge.failWrites = true
+    await controller.setTheme('dark')
+    expect(controller.getSnapshot().saveError).toContain('Could not save settings')
+    bridge.failWrites = false
+    await controller.setTheme('system')
+    expect(controller.getSnapshot().saveError).toBeNull()
+
+    bridge.failWrites = true
+    controller.noteDeskState(chat.id, {
+      transcript: { ...emptyTranscript(), blocks: textBlocks('saved?', 'yes') },
+      modes: DEFAULT_MODES,
+      backend: { kind: 'unslothStudio' },
+      activeModelId: 'qwen3-8b',
+      status: 'ready'
+    })
+    await controller.flush()
+    expect(controller.getSnapshot().saveError).toContain('Could not save this chat')
+    bridge.failWrites = false
+    controller.noteDeskState(chat.id, {
+      transcript: { ...emptyTranscript(), blocks: textBlocks('saved again', 'yes') },
+      modes: DEFAULT_MODES,
+      backend: { kind: 'unslothStudio' },
+      activeModelId: 'qwen3-8b',
+      status: 'ready'
+    })
+    await controller.flush()
+    expect(controller.getSnapshot().saveError).toBeNull()
   })
 
   it('exports the active chat after flushing and passes errors through', async () => {

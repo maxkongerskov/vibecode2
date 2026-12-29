@@ -11,6 +11,7 @@ import {
   DeskController,
   DeskView,
   WorkspaceController,
+  acpStopReasonForOutcome,
   approvalDecisionFromRemote,
   defaultEngineSettings,
   patchDecisionFromRemote,
@@ -224,6 +225,10 @@ export function WorkspaceShell() {
   useEffect(() => {
     void controller.load()
   }, [controller])
+
+  useEffect(() => {
+    if (ws.saveError) toast.push(ws.saveError, 'err')
+  }, [ws.saveError, toast])
 
   useEffect(() => {
     const onUnload = (): void => {
@@ -472,7 +477,10 @@ export function WorkspaceShell() {
           const text = terminal
             ? last?.content?.trim() || (phase === 'error' ? snapshot.lastError ?? 'Turn failed.' : 'Done.')
             : 'Still working — check VibeCode2.'
-          void workspace.remoteReply?.(message.id, text)
+          const stopReason = terminal
+            ? acpStopReasonForOutcome(phase, snapshot.instrument.lastReason)
+            : 'refusal'
+          void workspace.remoteReply?.(message.id, text, stopReason)
         }, 120)
       })
     })

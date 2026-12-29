@@ -165,7 +165,7 @@ enum CheckpointHistory {
             }
         }
         var updated = entry.turn
-        updated.restored = true
+        updated.restored = failed.isEmpty
         if let data = try? encoder().encode(updated) {
             try? data.write(to: entry.url, options: .atomic)
         }

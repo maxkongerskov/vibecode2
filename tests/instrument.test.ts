@@ -177,6 +177,18 @@ describe('instrument state machine', () => {
     expect(direct.phase).toBe('error')
   })
 
+  it('only clean stop is Done; caps, timeouts and unknown finish reasons are errors', () => {
+    for (const reason of ['tool call limit (24)', 'iteration cap (16)', 'timeout', 'length', 'completed']) {
+      let state = createInstrument()
+      state = applyInstrumentEvent(state, { type: 'turn.started', turnId: 't' }, 0)
+      state = applyInstrumentEvent(state, { type: 'text.delta', text: 'partial' }, 100)
+      state = applyInstrumentEvent(state, { type: 'turn.finished', reason }, 300)
+      expect(state.phase, reason).toBe('error')
+      expect(state.lastReason, reason).toBe(reason)
+      expect(isInstrumentActive(state), reason).toBe(false)
+    }
+  })
+
   it('cancel mid-stream → Interrupted; the timer stops and cannot drift', () => {
     let state = createInstrument()
     state = applyInstrumentEvent(state, { type: 'turn.started', turnId: 't' }, 1000)

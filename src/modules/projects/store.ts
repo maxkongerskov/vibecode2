@@ -226,8 +226,12 @@ export class WorkspaceStore {
     const source = this.readConversation(fromId)
     const target = this.conversationFile(toId)
     if (!source || !target) return false
-    writeJson(target, { ...source, id: toId, savedAt: Date.now() })
-    return true
+    try {
+      writeJson(target, { ...source, id: toId, savedAt: Date.now() })
+      return true
+    } catch {
+      return false
+    }
   }
 
   readPermissionRules(): Record<string, PermissionRule[]> {
@@ -244,8 +248,12 @@ export class WorkspaceStore {
     const map = this.readPermissionRules()
     if (rules.length === 0) delete map[projectRoot]
     else map[projectRoot] = rules
-    this.writePermissionRules(map)
-    return true
+    try {
+      this.writePermissionRules(map)
+      return true
+    } catch {
+      return false
+    }
   }
 
   readEngineSettings(): Record<string, ProjectEngineSettings> {
@@ -262,8 +270,12 @@ export class WorkspaceStore {
     const map = this.readEngineSettings()
     if (isDefaultEngineSettings(settings)) delete map[projectRoot]
     else map[projectRoot] = settings
-    this.writeEngineSettings(map)
-    return true
+    try {
+      this.writeEngineSettings(map)
+      return true
+    } catch {
+      return false
+    }
   }
 
   readBlocked(): BlockedEntry[] {
@@ -280,13 +292,21 @@ export class WorkspaceStore {
     const safe = sanitizeBlockedEntry(entry)
     if (!safe) return false
     const next = [safe, ...this.readBlocked().filter((existing) => existing.id !== safe.id)].slice(0, 200)
-    this.writeBlocked(next)
-    return true
+    try {
+      this.writeBlocked(next)
+      return true
+    } catch {
+      return false
+    }
   }
 
   clearBlocked(): boolean {
-    this.writeBlocked([])
-    return true
+    try {
+      this.writeBlocked([])
+      return true
+    } catch {
+      return false
+    }
   }
 
   /** Directory holding per-project browse logs. */
@@ -315,13 +335,21 @@ export class WorkspaceStore {
     if (!safe) return false
     const existing = this.readBrowse(safe.projectRoot)
     const next = [safe, ...existing.filter((e) => e.id !== safe.id)].slice(0, 500)
-    this.writeBrowse(safe.projectRoot, next)
-    return true
+    try {
+      this.writeBrowse(safe.projectRoot, next)
+      return true
+    } catch {
+      return false
+    }
   }
 
   clearBrowse(projectRoot: string): boolean {
-    this.writeBrowse(projectRoot, [])
-    return true
+    try {
+      this.writeBrowse(projectRoot, [])
+      return true
+    } catch {
+      return false
+    }
   }
 
   /** Drop every piece of per-project state when a project is removed from the sidebar. */

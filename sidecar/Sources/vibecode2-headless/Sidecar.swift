@@ -585,11 +585,16 @@ actor Sidecar {
             report = await CheckpointStore.shared.restoreLatest(conversationID: live.conversation.id)
         }
         let message = checkpointReportMessage(report)
-        if report.statusSummary == "No file checkpoint for this turn" || report.failedPaths.isEmpty && report.restoredFileCount == 0 {
+        if report.statusSummary == "No file checkpoint for this turn" ||
+            report.failedPaths.isEmpty && report.restoredFileCount == 0 && report.deletedPaths.isEmpty {
             sendError(replyTo, .invalid_state, message.isEmpty ? "Nothing to restore" : message)
             return
         }
         outbox.send(ProtocolV0.InfoEvent(message: message))
+        if !report.failedPaths.isEmpty {
+            sendError(replyTo, .internal, "Checkpoint restore incomplete: \(message)")
+            return
+        }
         ack(replyTo)
     }
 

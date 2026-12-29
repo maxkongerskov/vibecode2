@@ -135,6 +135,14 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
   const store = new WorkspaceStore(options.storeDir)
   mkdirSync(join(store.storePath, 'scratch'), { recursive: true })
   const terminals = new Map<string, ChildProcessWithoutNullStreams>()
+  const attempt = (write: () => void): boolean => {
+    try {
+      write()
+      return true
+    } catch {
+      return false
+    }
+  }
 
   const sessionFor = (raw: unknown): SessionRecord | null => {
     const id = sanitizeSessionId(raw)
@@ -206,8 +214,12 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
           createdAt: now,
           lastOpenedAt: now
         }
-    store.writeProjects(existing ? projects.map((project) => (project.id === id ? record : project)) : [...projects, record])
-    return { ok: true, project: record }
+    const saved = attempt(() =>
+      store.writeProjects(
+        existing ? projects.map((project) => (project.id === id ? record : project)) : [...projects, record]
+      )
+    )
+    return saved ? { ok: true, project: record } : { ok: false, error: 'Could not save the project.' }
   })
 
   ipcMain.handle('workspace:project:update', (_event, rawId: unknown, rawPatch: unknown) => {
@@ -221,8 +233,10 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
       return { ok: false, error: 'Worktree isolation needs a git project.' }
     }
     const record: ProjectRecord = { ...existing, isolateByDefault: patch.isolateByDefault, lastOpenedAt: Date.now() }
-    store.writeProjects(projects.map((project) => (project.id === id ? record : project)))
-    return { ok: true, project: record }
+    const saved = attempt(() =>
+      store.writeProjects(projects.map((project) => (project.id === id ? record : project)))
+    )
+    return saved ? { ok: true, project: record } : { ok: false, error: 'Could not save the project.' }
   })
 
   ipcMain.handle('workspace:project:remove', (_event, rawId: unknown) => {
@@ -230,7 +244,7 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     if (!id) return false
     const projects = store.readProjects()
     const removed = projects.find((project) => project.id === id)
-    store.writeProjects(projects.filter((project) => project.id !== id))
+    if (!attempt(() => store.writeProjects(projects.filter((project) => project.id !== id)))) return false
     if (removed) store.removeProjectData(removed.root)
     return true
   })
@@ -265,12 +279,17 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     if (!input) return false
     const sessions = store.readSessions()
     const exists = sessions.some((session) => session.id === input.record.id)
-    store.writeSessions(exists ? sessions.map((session) => (session.id === input.record.id ? input.record : session)) : [...sessions, input.record])
-    if (input.conversation) {
-      const conversation = input.conversation
-      store.writeConversation(conversation as Parameters<WorkspaceStore['writeConversation']>[0])
-    }
-    return true
+    return attempt(() => {
+      if (input.conversation) {
+        const conversation = input.conversation
+        store.writeConversation(conversation as Parameters<WorkspaceStore['writeConversation']>[0])
+      }
+      store.writeSessions(
+        exists
+          ? sessions.map((session) => (session.id === input.record.id ? input.record : session))
+          : [...sessions, input.record]
+      )
+    })
   }
 
   ipcMain.handle('workspace:session:put', (_event, raw: unknown) => {
@@ -289,9 +308,10 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
   ipcMain.handle('workspace:session:delete', (_event, rawId: unknown) => {
     const id = sanitizeSessionId(rawId)
     if (!id) return false
-    store.writeSessions(store.readSessions().filter((session) => session.id !== id))
-    store.deleteConversation(id)
-    return true
+    return attempt(() => {
+      store.writeSessions(store.readSessions().filter((session) => session.id !== id))
+      store.deleteConversation(id)
+    })
   })
 
   ipcMain.handle('workspace:conversation:get', (_event, rawId: unknown) => {
@@ -362,15 +382,13 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     const raw = sanitizeModesRaw(rawModes)
     if (!root || !raw) return false
     const modes = store.readModes()
-    store.writeModes({ ...modes, [root]: raw })
-    return true
+    return attempt(() => store.writeModes({ ...modes, [root]: raw }))
   })
 
   ipcMain.handle('workspace:settings:put', (_event, raw: unknown) => {
     const settings = sanitizeSettings(raw)
     if (!settings) return false
-    store.writeSettings(settings)
-    return true
+    return attempt(() => store.writeSettings(settings))
   })
 
   ipcMain.handle('workspace:worktree:create', async (_event, raw: unknown) => {

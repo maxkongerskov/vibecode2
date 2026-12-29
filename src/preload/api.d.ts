@@ -357,7 +357,7 @@ export interface WorkspaceBridge {
   onMcpTaskUpdate?(listener: (task: McpTaskView) => void): () => void
   remoteStatus(): Promise<RemoteStatusView>
   remoteConfigure(patch: Record<string, unknown>): Promise<RemoteStatusView>
-  remoteReply(id: string, text: string): Promise<boolean>
+  remoteReply(id: string, text: string, stopReason?: string): Promise<boolean>
   remoteEvent?(id: string, event: Record<string, unknown>): Promise<boolean>
   remoteControlReply?(requestId: string, result: RemoteControlResultView): Promise<boolean>
   onRemoteMessage?(listener: (message: RemoteMessageView) => void): () => void

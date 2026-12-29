@@ -423,7 +423,7 @@ describe('DeskController turns', () => {
       event('text.delta', { text: 'Hi there' }),
       event('message.assistant', { id: 'a1', content: 'Hi there', toolCalls: [], timestamp: '2026-12-28T10:00:01Z' }),
       event('usage', { promptTokens: 42, completionTokens: 7 }),
-      event('turn.finished', { reason: 'completed' })
+      event('turn.finished', { reason: 'stop' })
     )
     const state = controller.getSnapshot()
     expect(state.instrument.phase).toBe('done')
@@ -445,7 +445,7 @@ describe('DeskController turns', () => {
     expect(controller.getSnapshot().queued).toBe('second')
     expect(bridge.ofType('user.message')).toHaveLength(1)
 
-    bridge.emit(event('turn.finished', { reason: 'completed' }))
+    bridge.emit(event('turn.finished', { reason: 'stop' }))
     expect(controller.getSnapshot().queued).toBeNull()
     expect(bridge.ofType('user.message')).toEqual([
       { type: 'user.message', text: 'first' },
@@ -471,7 +471,7 @@ describe('DeskController turns', () => {
     // A steer still pending when the turn ends clears with the turn.
     expect(await controller.steer('second steer')).toEqual({ ok: true })
     expect(controller.getSnapshot().pendingSteer).toBe('second steer')
-    bridge.emit(event('turn.finished', { reason: 'completed' }))
+    bridge.emit(event('turn.finished', { reason: 'stop' }))
     expect(controller.getSnapshot().pendingSteer).toBeNull()
     // Idle steer falls back to a normal user.message and shows no pending steer.
     expect(await controller.steer('next task')).toEqual({ ok: true })
@@ -502,7 +502,7 @@ describe('DeskController turns', () => {
     bridge.emit(event('turn.started', { turnId: 'turn-1' }))
     await controller.send('second')
     controller.clearQueue()
-    bridge.emit(event('turn.finished', { reason: 'completed' }))
+    bridge.emit(event('turn.finished', { reason: 'stop' }))
     expect(bridge.ofType('user.message')).toHaveLength(1)
     expect(controller.getSnapshot().queued).toBeNull()
     controller.dispose()

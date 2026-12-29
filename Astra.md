@@ -15,8 +15,8 @@ The full original report is preserved below unchanged. Update checkboxes as work
 - [x] **Independent cloud opt-in enforcement:** `engine:probe`, `engine:start`, and `model.set` independently refuse cloud kinds unless `workspace-ipc.allowCloudProviders()` is true (`engine-ipc.ts`, `workspace-ipc.ts`, `main/index.ts`; tested in `tests/engine-ipc.test.ts`).
 
 ## Phase 0 — Trust
-- [ ] Typed end-to-end turn outcomes; budget stop/backend error/timeout must never become Done or ACP `end_turn` (`instrument.ts`, `WorkspaceShell.tsx`, `remote-ipc.ts`).
-- [ ] Surface persistence failures; no acknowledged lost save or silent checkpoint/conversation write failure (`workspace.ts`, `CheckpointStore.swift`).
+- [x] Typed end-to-end turn outcomes; only clean `stop` becomes Done/`end_turn`; caps map to `max_turn_requests`, length to `max_tokens`, errors/timeouts/unknown to non-success (`instrument.ts`, `remote-outcome.ts`, `WorkspaceShell.tsx`, `remote-ipc.ts`; tests `instrument`, `remote-outcome`).
+- [x] Surface persistence failures: workspace store/session/settings/modes write failures return false and surface `saveError`; partial checkpoint restore reports failed paths, returns an error, and stays retryable (`workspace.ts`, `workspace-ipc.ts`, `projects/store.ts`, `CheckpointHistory.swift`, `Sidecar.swift`; tests `workspace`, `sidecar-roundtrip`). Note: AgentCore's internal `CheckpointStore` still swallows some writes upstream.
 - [ ] First milestone: one typed approved-edit outcome through AgentCore → sidecar → protocol → controller/shell/ACP; acceptance T1–T3 on one edit.
 
 ## Phase 1 — Recoverability

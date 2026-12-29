@@ -1766,6 +1766,52 @@ describe('sidecar security layers', () => {
     }
   })
 
+  it('reports partial checkpoint restore failures and leaves the checkpoint retryable', async () => {
+    const checkpointRoot = mkdtempSync(join(tmpdir(), 'vibecode2-checkpoints-fail-'))
+    const conversationId = '33333333-3333-4333-8333-333333333333'
+    const turnId = '44444444-4444-4444-8444-444444444444'
+    const scenario = await startScenario([], 'build', undefined, { checkpointRoot })
+    try {
+      const { client } = scenario
+      const good = join(scenario.projectRoot, 'good.txt')
+      const bad = join(scenario.projectRoot, 'bad-dir')
+      writeFileSync(good, 'after\n')
+      mkdirSync(bad, { recursive: true })
+      const dir = join(checkpointRoot, conversationId)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(
+        join(dir, `${turnId}.json`),
+        JSON.stringify({
+          id: turnId,
+          conversationID: conversationId,
+          createdAt: '2026-01-02T03:04:05Z',
+          restored: false,
+          files: [
+            { path: good, existed: true, content: 'before\n', isDirectory: false, skipped: false },
+            { path: bad, existed: true, content: 'x\n', isDirectory: false, skipped: false }
+          ]
+        })
+      )
+      client.send({ type: 'checkpoint.restore', id: 4, sessionId: SESSION, turnId })
+      const info = await client.next((m) => m.type === 'info' && m.message.includes('good.txt'))
+      expect(info).toMatchObject({ type: 'info' })
+      expect((info as { message: string }).message).toContain('failed')
+      const reply = await client.next((m) => (m.type === 'error' || m.type === 'ack') && m.replyTo === 4)
+      expect(reply).toMatchObject({ type: 'error', code: 'internal' })
+      expect((reply as { message: string }).message).toContain('incomplete')
+      expect(readFileSync(good, 'utf8')).toBe('before\n')
+      const listed = await client.request(
+        { type: 'checkpoint.list', id: 5, sessionId: SESSION },
+        (m) => m.type === 'checkpoints' && m.replyTo === 5
+      )
+      expect(listed).toMatchObject({ type: 'checkpoints', checkpoints: [{ id: turnId, restored: false }] })
+      await closeSession(client, 6)
+    } finally {
+      await scenario.finish()
+      rmSync(checkpointRoot, { recursive: true, force: true })
+    }
+  })
+
 describe('sidecar execute_code runner', () => {
   it('offers execute_code, runs JS with call_tool RPC inside Seatbelt and blocks outside writes', async () => {
     const outside = join(tmpdir(), `vibecode2-escape-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`)

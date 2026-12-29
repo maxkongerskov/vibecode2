@@ -40,6 +40,8 @@ export interface WorkspaceState {
   persistent: boolean
   storePath: string
   error: string | null
+  /** Most recent background save failure; null once a later save succeeds. */
+  saveError: string | null
   projects: WorkspaceProject[]
   sessions: WorkspaceSession[]
   /** Per-project modes as stored: raw serialized strings keyed by project root. */
@@ -244,6 +246,7 @@ export class WorkspaceController {
     persistent: false,
     storePath: '',
     error: null,
+    saveError: null,
     projects: [],
     sessions: [],
     modes: {},
@@ -304,7 +307,13 @@ export class WorkspaceController {
   private persistModes(root: string, raw: string): void {
     if (this.state.modes[root] === raw) return
     this.set({ modes: { ...this.state.modes, [root]: raw } })
-    if (this.bridge) void this.bridge.setModes(root, raw).catch(() => undefined)
+    if (!this.bridge) return
+    void this.bridge
+      .setModes(root, raw)
+      .then(
+        (ok) => this.set({ saveError: ok ? null : 'Could not save mode settings — changes may be lost on restart.' }),
+        () => this.set({ saveError: 'Could not save mode settings — changes may be lost on restart.' })
+      )
   }
 
   /* ── Load / lifecycle ─────────────────────────────────────────────────────── */
@@ -435,9 +444,12 @@ export class WorkspaceController {
 
   /* ── Settings ─────────────────────────────────────────────────────────────── */
 
-  private async putSettings(settings: WorkspaceSettings): Promise<void> {
+  private async putSettings(settings: WorkspaceSettings): Promise<boolean> {
     this.set({ settings })
-    if (this.bridge) await this.bridge.putSettings(settings).catch(() => false)
+    if (!this.bridge) return true
+    const ok = await this.bridge.putSettings(settings).catch(() => false)
+    this.set({ saveError: ok ? null : 'Could not save settings — changes may be lost when VibeCode2 closes.' })
+    return ok
   }
 
   private localFallback(current: BackendConfig): BackendConfig {
@@ -1070,7 +1082,8 @@ export class WorkspaceController {
     const write = this.prepareWrite(sessionId, note)
     if (!write) return
     this.replaceSession(write.record)
-    await bridge.putSession(write.record, write.conversation).catch(() => false)
+    const ok = await bridge.putSession(write.record, write.conversation).catch(() => false)
+    this.set({ saveError: ok ? null : 'Could not save this chat — recent turns may not be restored.' })
   }
 
   /**
@@ -1093,12 +1106,20 @@ export class WorkspaceController {
       this.replaceSession(write.record)
       if (bridge.putSessionSync) {
         try {
-          bridge.putSessionSync(write.record, write.conversation)
+          if (!bridge.putSessionSync(write.record, write.conversation)) {
+            this.set({ saveError: 'Could not save this chat — recent turns may not be restored.' })
+          }
         } catch {
+          this.set({ saveError: 'Could not save this chat — recent turns may not be restored.' })
           void bridge.putSession(write.record, write.conversation).catch(() => false)
         }
       } else {
-        void bridge.putSession(write.record, write.conversation).catch(() => false)
+        void bridge
+          .putSession(write.record, write.conversation)
+          .catch(() => false)
+          .then((ok) =>
+            this.set({ saveError: ok ? null : 'Could not save this chat — recent turns may not be restored.' })
+          )
       }
     }
   }

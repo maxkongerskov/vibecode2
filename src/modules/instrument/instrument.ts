@@ -289,9 +289,9 @@ export function applyInstrumentEvent(state: InstrumentState, event: EventMessage
       const wasCancelled = state.cancelRequested || event.reason === 'cancelled'
       const phase: InstrumentPhase = wasCancelled
         ? 'interrupted'
-        : event.reason.startsWith('error') || state.phase === 'error'
-          ? 'error'
-          : 'done'
+        : event.reason === 'stop' && state.phase !== 'error'
+          ? 'done'
+          : 'error'
       return {
         ...state,
         phase,
