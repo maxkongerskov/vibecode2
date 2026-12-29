@@ -41,6 +41,13 @@ export {
 export { WorkspaceStore } from './store'
 export { exportFileName, renderConversationMarkdown } from './export'
 export {
+  canonicalCommandRoot,
+  listProjectCommands,
+  parseCommandFile,
+  type CustomCommand,
+  type CustomCommandSource
+} from './commands'
+export {
   createWorktree,
   discardWorktree,
   inspectProject,

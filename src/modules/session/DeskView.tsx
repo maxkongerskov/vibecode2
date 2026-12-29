@@ -9,13 +9,24 @@ import type { BackendConfig, EngineReport, EngineSettings, PermissionRule,
   EventMessage
 } from '@modules/protocol'
 import { Badge, Icon } from '@modules/design-system'
-import { Composer } from '@modules/composer'
+import { Composer, type SlashCommand } from '@modules/composer'
 import { HudPill, StateLine, contextView, isInstrumentActive } from '@modules/instrument'
-import { viewOptions } from '@modules/modes'
+import {
+  THINK_EFFORTS,
+  setPermission,
+  setThink,
+  setVerbose,
+  toggleFocus,
+  viewOptions,
+  type PermissionMode,
+  type ThinkEffort,
+  type Verbosity
+} from '@modules/modes'
 import { Transcript } from '@modules/transcript'
 import { upsertRule, type BlockedEntry } from '@modules/permissions'
 import { DeskController, activeModel, capabilityOf, modelLabel, type DeskControllerOptions } from './controller'
 import { backendLabel } from './defaults'
+import { windowWorkspace } from './workspace-bridge'
 
 export interface DeskWorktreeView {
   branch: string
@@ -119,6 +130,7 @@ export function DeskView({
   const ctrl = controller ?? owned
   const state = useSyncExternalStore(ctrl.subscribe, ctrl.getSnapshot, ctrl.getSnapshot)
   const [draft, setDraft] = useState('')
+  const [customCommands, setCustomCommands] = useState<SlashCommand[]>([])
   const rootRef = useRef<string | null>(null)
   const restoreRef = useRef<DeskRestore | undefined>(restore)
   const blockedBrowseRef = useRef(onBrowseVisit)
@@ -204,6 +216,36 @@ export function DeskView({
     void ctrl.updateEngine(JSON.parse(serializedEngine) as EngineSettings)
   }, [ctrl, engine, serializedEngine])
 
+  // Project/user custom slash commands (Markdown templates) live beside the project.
+  useEffect(() => {
+    const workspace = windowWorkspace()
+    if (!workspace?.listCommands) {
+      setCustomCommands([])
+      return
+    }
+    let live = true
+    void workspace
+      .listCommands(mainCheckout ?? projectRoot)
+      .then((list) => {
+        if (!live) return
+        setCustomCommands(
+          list.map((command) => ({
+            name: command.name,
+            description: command.description,
+            source: command.source,
+            ...(command.args ? { args: command.args } : {}),
+            ...(command.template !== undefined ? { template: command.template } : {})
+          }))
+        )
+      })
+      .catch(() => {
+        if (live) setCustomCommands([])
+      })
+    return () => {
+      live = false
+    }
+  }, [projectRoot, mainCheckout])
+
   // The shell reads capabilities through the desk that owns the session.
   useEffect(() => {
     onCapabilitiesReady?.(() => ctrl.inspectCapabilities())
@@ -235,6 +277,48 @@ export function DeskView({
         firstMessageRef.current?.(text)
       }
     })
+  }
+
+  const runCommand = (name: string, args: string): void => {
+    if (name === 'compact') {
+      void ctrl.compactContext()
+      return
+    }
+    if (name === 'stop') {
+      void ctrl.stop()
+      return
+    }
+    if (name === 'plan' || name === 'build' || name === 'edit' || name === 'yolo') {
+      ctrl.updateModes(setPermission(state.modes, name as PermissionMode))
+      return
+    }
+    if (name === 'focus') {
+      ctrl.updateModes(toggleFocus(state.modes))
+      return
+    }
+    if (name === 'think') {
+      const effort = args.toLowerCase() as ThinkEffort
+      if ((THINK_EFFORTS as readonly string[]).includes(effort)) ctrl.updateModes(setThink(state.modes, effort))
+      return
+    }
+    if (name === 'verbose') {
+      const level = args.toLowerCase() as Verbosity
+      if (level === 'quiet' || level === 'standard' || level === 'verbose') {
+        ctrl.updateModes(setVerbose(state.modes, level))
+      }
+      return
+    }
+    if (name === 'model') {
+      const wanted = args.trim().toLowerCase()
+      if (!wanted) return
+      const target = state.models.find(
+        (entry) =>
+          entry.id.toLowerCase() === wanted ||
+          (entry.displayName ?? '').toLowerCase() === wanted ||
+          entry.id.toLowerCase().endsWith(`/${wanted}`)
+      )
+      if (target) void ctrl.chooseModel(target.id)
+    }
   }
 
   return (
@@ -339,6 +423,8 @@ export function DeskView({
             onCompactContext={() => {
               void ctrl.compactContext()
             }}
+            commands={customCommands}
+            onCommand={runCommand}
             disabled={!ready}
           />
           <span className="vc-desk__hint" data-testid="desk-hint">

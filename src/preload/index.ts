@@ -64,7 +64,8 @@ const workspace: WorkspaceBridge = {
   clearBlocked: () => ipcRenderer.invoke('workspace:blocked:clear'),
   setEngineSettings: (projectRoot, settings) => ipcRenderer.invoke('workspace:engine:set', projectRoot, settings),
   recordBrowse: (entry) => ipcRenderer.invoke('workspace:browse:record', entry),
-  clearBrowse: (projectRoot) => ipcRenderer.invoke('workspace:browse:clear', projectRoot)
+  clearBrowse: (projectRoot) => ipcRenderer.invoke('workspace:browse:clear', projectRoot),
+  listCommands: (root) => ipcRenderer.invoke('workspace:commands', root)
 }
 
 const vibe: VibeBridge = Object.freeze({ platform: process.platform, engine, workspace })

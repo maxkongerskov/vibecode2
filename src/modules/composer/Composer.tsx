@@ -2,10 +2,19 @@
 // ⌘. stop, queue bar for a follow-up typed mid-turn, attachment + mention affordances,
 // and the mode chips left of Send: Model, Think, Verbose, Focus, Permission.
 // Verbose and Focus are presentation-only; Think and Permission reach the engine.
-import { useEffect, useRef, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Chip, Icon, IconButton, type ChipItem, type IconName } from '@modules/design-system'
 import type { ContextView } from '@modules/instrument'
 import { ContextButton } from './ContextButton'
+import {
+  BUILTIN_COMMANDS,
+  expandCommandTemplate,
+  findCommand,
+  matchingCommands,
+  parseSlashCommand,
+  slashQuery,
+  type SlashCommand
+} from './commands'
 import {
   PERMISSION_OPTIONS,
   THINK_CHIP_VALUES,
@@ -77,6 +86,10 @@ export interface ComposerProps {
   /** True while a manual "Compact now" request is in flight. */
   contextCompacting?: boolean
   onCompactContext?(): void
+  /** Project/user custom slash commands (built-ins are always included). */
+  commands?: SlashCommand[]
+  /** Run a built-in slash command; the composer clears the draft. */
+  onCommand?(name: string, args: string): void
   onAttach?(): void
   onMention?(): void
   placeholder?: string
@@ -130,6 +143,8 @@ export function Composer({
   context = null,
   contextCompacting = false,
   onCompactContext,
+  commands = [],
+  onCommand,
   onAttach,
   onMention,
   placeholder = 'Message your model — plan, edit, or paste a diff…',
@@ -138,8 +153,18 @@ export function Composer({
   className
 }: ComposerProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const [slashIndex, setSlashIndex] = useState(0)
+  const [slashDismissed, setSlashDismissed] = useState<string | null>(null)
   const trimmed = value.trim()
   const activeModel = models.find((model) => model.id === activeModelId) ?? null
+  const allCommands = [...BUILTIN_COMMANDS, ...commands]
+  const query = disabled ? null : slashQuery(value)
+  const slashItems = query !== null && slashDismissed !== value ? matchingCommands(allCommands, query) : []
+  const activeSlashIndex = slashItems.length > 0 ? Math.min(slashIndex, slashItems.length - 1) : 0
+
+  useEffect(() => {
+    if (slashDismissed !== null && slashDismissed !== value) setSlashDismissed(null)
+  }, [value, slashDismissed])
 
   // Auto-grow the textarea up to six lines (layout effect-free: runs after each edit).
   useEffect(() => {
@@ -161,8 +186,29 @@ export function Composer({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [busy, onStop])
 
+  const chooseSlash = (command: SlashCommand) => {
+    onChange(`/${command.name}${command.args ? ' ' : ''}`)
+    setSlashIndex(0)
+    inputRef.current?.focus()
+  }
+
   const submitDraft = () => {
     if (disabled || !trimmed) return
+    const parsed = parseSlashCommand(trimmed)
+    if (parsed) {
+      const command = findCommand(allCommands, parsed.name)
+      if (command?.template !== undefined) {
+        const expanded = expandCommandTemplate(command.template, parsed.args)
+        if (busy) onQueue?.(expanded)
+        else onSubmit(expanded)
+        return
+      }
+      if (command?.source === 'builtin' && onCommand) {
+        onCommand(command.name, parsed.args)
+        onChange('')
+        return
+      }
+    }
     if (busy) {
       onQueue?.(trimmed)
       return
@@ -171,6 +217,36 @@ export function Composer({
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (slashItems.length > 0) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        setSlashIndex((activeSlashIndex + 1) % slashItems.length)
+        return
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        setSlashIndex((activeSlashIndex - 1 + slashItems.length) % slashItems.length)
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setSlashDismissed(value)
+        return
+      }
+      if (event.key === 'Tab') {
+        event.preventDefault()
+        chooseSlash(slashItems[activeSlashIndex]!)
+        return
+      }
+      if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+        const exact = query !== null && slashItems.length === 1 && slashItems[0]!.name === query
+        if (!exact) {
+          event.preventDefault()
+          chooseSlash(slashItems[activeSlashIndex]!)
+          return
+        }
+      }
+    }
     // Return sends (or queues while a turn runs); Shift-Return inserts a newline.
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault()
@@ -223,6 +299,30 @@ export function Composer({
         </div>
       ) : null}
       <div className="vc-composer" data-testid="composer" data-busy={busy ? 'true' : 'false'}>
+        {slashItems.length > 0 ? (
+          <div className="vc-slash" data-testid="slash-menu" role="listbox" aria-label="Slash commands">
+            {slashItems.map((command, index) => (
+              <button
+                key={`${command.source}:${command.name}`}
+                type="button"
+                role="option"
+                aria-selected={index === activeSlashIndex}
+                className={`vc-slash__item${index === activeSlashIndex ? ' is-active' : ''}`}
+                data-testid="slash-item"
+                data-command={command.name}
+                onMouseDown={(event) => {
+                  event.preventDefault()
+                  chooseSlash(command)
+                }}
+                onMouseEnter={() => setSlashIndex(index)}
+              >
+                <span className="vc-slash__name">/{command.name}</span>
+                {command.args ? <span className="vc-slash__args">{command.args}</span> : null}
+                <span className="vc-slash__desc">{command.description}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
         <div className="vc-composer__entry">
           <textarea
             ref={inputRef}
@@ -233,7 +333,10 @@ export function Composer({
             disabled={disabled}
             placeholder={placeholder}
             aria-label="Message"
-            onChange={(event) => onChange(event.target.value)}
+            onChange={(event) => {
+              setSlashIndex(0)
+              onChange(event.target.value)
+            }}
             onKeyDown={onKeyDown}
           />
           <div className="vc-composer__actions">

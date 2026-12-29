@@ -44,6 +44,7 @@
 /* ── The card: input + send only ─────────────────────────────────────────── */
 
 .vc-composer {
+  position: relative;
   display: flex;
   flex-direction: column;
   padding: 14px 14px 12px;
@@ -670,6 +671,73 @@
 .vc-composer__conn-test:disabled {
   color: var(--vc-composer-send-disabled);
   cursor: default;
+}
+
+
+/* ── Slash command menu: quiet keyboard-driven picker above the card ───────── */
+
+.vc-slash {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 280px;
+  padding: 6px;
+  overflow-y: auto;
+  border: var(--vc-hairline-width) solid var(--vc-composer-border);
+  border-radius: 12px;
+  background: var(--vc-surface);
+  box-shadow: var(--vc-shadow-sheet);
+  font-family: var(--vc-font-ui);
+}
+
+.vc-slash__item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--vc-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.vc-slash__item.is-active {
+  background: var(--vc-composer-hover);
+}
+
+.vc-slash__name {
+  flex: none;
+  font-family: var(--vc-font-mono);
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--vc-accent);
+}
+
+.vc-slash__args {
+  flex: none;
+  font-family: var(--vc-font-mono);
+  font-size: 11px;
+  color: var(--vc-muted);
+}
+
+.vc-slash__desc {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-size: 11.5px;
+  color: var(--vc-muted);
 }
 
 @media (prefers-reduced-motion: reduce) {

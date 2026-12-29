@@ -28,6 +28,8 @@ import {
   sanitizeProjectId,
   sanitizeProjectRoot,
   sanitizeSessionId,
+  canonicalCommandRoot,
+  listProjectCommands,
   sanitizeSessionPut,
   sanitizeSettings,
   worktreeBranch,
@@ -76,7 +78,8 @@ const CHANNELS = [
   'workspace:blocked:clear',
   'workspace:engine:set',
   'workspace:browse:record',
-  'workspace:browse:clear'
+  'workspace:browse:clear',
+  'workspace:commands'
 ] as const
 
 const SYNC_CHANNELS = ['workspace:session:put-sync'] as const
@@ -366,6 +369,18 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     const entry = sanitizeBrowserVisitEntry(rawEntry)
     if (!entry) return false
     return store.recordBrowse(entry)
+  })
+
+  ipcMain.handle('workspace:commands', async (_event, rawRoot: unknown) => {
+    const root = sanitizeProjectRoot(rawRoot)
+    if (!root) return []
+    const allowed = [
+      ...store.readProjects().map((project) => project.root),
+      ...store.readSessions().map((session) => session.workdir)
+    ]
+    const resolved = canonicalCommandRoot(root, allowed)
+    if (!resolved) return []
+    return listProjectCommands(resolved, store.storePath)
   })
 
   ipcMain.handle('workspace:browse:clear', (_event, rawRoot: unknown) => {

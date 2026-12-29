@@ -1,0 +1,90 @@
+// Slash commands and reusable Markdown command templates for the composer.
+// Built-ins drive existing desk actions; custom commands come from project `.vibecoder/
+// commands/*.md` (and compatible `.claude/commands`, `.opencode/commands`) or the store's
+// global `commands/` folder via main IPC.
+
+export type SlashCommandSource = 'builtin' | 'project' | 'user'
+
+export interface SlashCommand {
+  /** Canonical command name without the leading slash. */
+  name: string
+  description: string
+  /** Placeholder shown after the command, e.g. `off|low|medium|high|max`. */
+  args?: string
+  source: SlashCommandSource
+  /** Markdown template for custom commands; expanded with `$ARGUMENTS`. */
+  template?: string
+}
+
+export const BUILTIN_COMMANDS: readonly SlashCommand[] = [
+  { name: 'compact', description: 'Compact older context, keeping recent turns', source: 'builtin' },
+  { name: 'plan', description: 'Switch to Plan only (read-only)', source: 'builtin' },
+  { name: 'build', description: 'Switch to Ask first', source: 'builtin' },
+  { name: 'edit', description: 'Switch to Auto-edit', source: 'builtin' },
+  { name: 'yolo', description: 'Switch to Yolo — no permission gates', source: 'builtin' },
+  {
+    name: 'think',
+    description: 'Set thinking effort',
+    args: 'off|low|medium|high|max',
+    source: 'builtin'
+  },
+  {
+    name: 'verbose',
+    description: 'Set transcript verbosity',
+    args: 'quiet|standard|verbose',
+    source: 'builtin'
+  },
+  { name: 'focus', description: 'Toggle Focus mode', source: 'builtin' },
+  {
+    name: 'model',
+    description: 'Switch to another local model',
+    args: '<model id or name>',
+    source: 'builtin'
+  },
+  { name: 'stop', description: 'Stop the active turn', source: 'builtin' }
+]
+
+const COMMAND_RE = /^\/([A-Za-z0-9][A-Za-z0-9_-]*)(?:\s+([\s\S]*))?$/
+
+export interface ParsedSlashCommand {
+  name: string
+  args: string
+}
+
+/** Parse a submitted draft as `/name args…`; returns null when it is not a slash command. */
+export function parseSlashCommand(text: string): ParsedSlashCommand | null {
+  const match = COMMAND_RE.exec(text.trim())
+  if (!match) return null
+  return { name: match[1]!.toLowerCase(), args: (match[2] ?? '').trim() }
+}
+
+/** The command token being typed (`/co` → `co`) while the caret is still in the command name. */
+export function slashQuery(value: string): string | null {
+  if (!value.startsWith('/') || value.includes('\n')) return null
+  const token = value.slice(1)
+  if (/\s/.test(token)) return null
+  return token.toLowerCase()
+}
+
+/** Filter the command menu by command-name prefix (empty query lists everything). */
+export function matchingCommands(commands: readonly SlashCommand[], query: string): SlashCommand[] {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return [...commands]
+  return commands.filter((command) => command.name.toLowerCase().startsWith(needle))
+}
+
+/** Case-insensitive lookup of a slash command by its canonical name. */
+export function findCommand(commands: readonly SlashCommand[], name: string): SlashCommand | null {
+  const needle = name.toLowerCase()
+  return commands.find((command) => command.name.toLowerCase() === needle) ?? null
+}
+
+/** Expand a custom Markdown command template with the user's arguments. */
+export function expandCommandTemplate(template: string, args: string): string {
+  const trimmed = args.trim()
+  if (template.includes('$ARGUMENTS')) return template.replaceAll('$ARGUMENTS', trimmed).trim()
+  if (!trimmed) return template.trim()
+  return `${template.trim()}\n\n${trimmed}`
+}
+
+export const OFFERED_SLASH_COMMANDS = BUILTIN_COMMANDS

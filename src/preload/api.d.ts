@@ -307,6 +307,15 @@ export interface WorkspaceBridge {
   setEngineSettings(projectRoot: string, settings: EngineSettingsView): Promise<boolean>
   recordBrowse(entry: BrowserVisitEntryView): Promise<boolean>
   clearBrowse(projectRoot: string): Promise<boolean>
+  listCommands(root: string): Promise<SlashCommandView[]>
+}
+
+export interface SlashCommandView {
+  name: string
+  description: string
+  args?: string
+  source: 'builtin' | 'project' | 'user'
+  template?: string
 }
 
 export interface VibeBridge {

@@ -6,6 +6,17 @@
 import './composer.css'
 
 export {
+  BUILTIN_COMMANDS,
+  expandCommandTemplate,
+  findCommand,
+  matchingCommands,
+  parseSlashCommand,
+  slashQuery,
+  type ParsedSlashCommand,
+  type SlashCommand,
+  type SlashCommandSource
+} from './commands'
+export {
   Composer,
   contextLabel,
   modelDescription,

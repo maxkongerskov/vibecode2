@@ -179,6 +179,14 @@ export interface WorkspaceActionResult {
   detail?: string
 }
 
+export interface WorkspaceCommand {
+  name: string
+  description: string
+  args?: string
+  source: 'builtin' | 'project' | 'user'
+  template?: string
+}
+
 export interface WorkspaceBridge {
   load(): Promise<WorkspaceSnapshot>
   pickFolder(): Promise<string | null>
@@ -203,6 +211,7 @@ export interface WorkspaceBridge {
   clearBlocked(): Promise<boolean>
   recordBrowse?(entry: WorkspaceBrowserVisit): Promise<boolean>
   clearBrowse?(projectRoot: string): Promise<boolean>
+  listCommands?(root: string): Promise<WorkspaceCommand[]>
 }
 
 /** The preload workspace bridge, or null outside Electron (tests, plain browser). */
