@@ -630,9 +630,9 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
           fail(-32602, 'session/approval needs requestId and decision (once|always|never|deny|acceptAll|rejectAll)')
           return
         }
-        const delivered = sendChannel('workspace:remote:decision', { requestId, decision })
-        if (!delivered) fail(-32000, 'VibeCode2 window is not open.')
-        else ok({ delivered: true })
+        const result = await requestRenderer('workspace:remote:decision', { approvalRequestId: requestId, decision }, 8000)
+        if (!result.ok) fail(-32000, result.error ?? 'The decision was not accepted.')
+        else ok({ delivered: true, settled: true })
         return
       }
       fail(-32601, `Unknown ACP method: ${method || '(missing)'}`)

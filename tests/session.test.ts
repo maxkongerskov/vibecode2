@@ -572,6 +572,42 @@ describe('DeskController turns', () => {
     expect(question && question.kind === 'question' ? question.answer : undefined).toBe('a')
     controller.dispose()
   })
+
+  it('acknowledges approval and patch decisions only after the settled event arrives', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    await controller.send('change it')
+    bridge.emit(
+      event('turn.started', { turnId: 'turn-1' }),
+      event('approval.requested', { id: 'req-1', toolName: 'run_shell', reason: 'run', detail: 'ls' }),
+      event('patch.requested', { id: 'pa-1', path: 'a.ts', diff: '+x', fileCount: 1 })
+    )
+    let approvalSettled = false
+    const approval = controller.approveAndWait('req-1', 'deny').then((ok) => {
+      approvalSettled = ok
+      return ok
+    })
+    await flush()
+    expect(approvalSettled).toBe(false)
+    bridge.emit(event('approval.settled', { id: 'req-1', decision: 'deny' }))
+    await expect(approval).resolves.toBe(true)
+
+    let patchSettled = false
+    const patch = controller.approvePatchAndWait('pa-1', 'rejectAll').then((ok) => {
+      patchSettled = ok
+      return ok
+    })
+    await flush()
+    expect(patchSettled).toBe(false)
+    bridge.emit(event('patch.settled', { id: 'pa-1', decision: 'rejectAll' }))
+    await expect(patch).resolves.toBe(true)
+    expect(bridge.commands.slice(-2)).toEqual([
+      { type: 'approval.decision', requestId: 'req-1', decision: 'deny' },
+      { type: 'patch.decision', requestId: 'pa-1', decision: 'rejectAll' }
+    ])
+    controller.dispose()
+  })
 })
 
 describe('portable history', () => {

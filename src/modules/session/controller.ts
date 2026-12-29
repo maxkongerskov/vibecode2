@@ -349,6 +349,10 @@ export class DeskController {
   private connectKey: string | null = null
   private deferredSwitch?: { input: DeskConnectInput; resolve: (ok: boolean) => void }
   private connectPromise: Promise<boolean> | null = null
+  private decisionWaiters = new Map<
+    string,
+    { expected: string; resolve: (ok: boolean) => void; timer: ReturnType<typeof setTimeout> }
+  >()
 
   constructor(options: DeskControllerOptions = {}) {
     this.bridge = options.bridge === undefined ? windowBridge() : options.bridge
@@ -755,15 +759,31 @@ export class DeskController {
     if (!result.ok) this.set({ lastError: result.message ?? result.code ?? 'Could not stop the turn' })
   }
 
-  async approve(requestId: string, decision: ApprovalDecision): Promise<void> {
-    if (!this.bridge || this.state.status !== 'ready') return
+  async approve(requestId: string, decision: ApprovalDecision): Promise<boolean> {
+    if (!this.bridge || this.state.status !== 'ready') return false
     const request = this.approvalRequest(requestId)
     if (request && (decision === 'deny' || decision === 'never')) {
       this.recordBlocked(blockedFromApproval(request, decision))
     }
     this.set({ transcript: decideApproval(this.state.transcript, requestId, decision) })
     const result = await this.command({ type: 'approval.decision', requestId, decision })
-    if (!result.ok) this.set({ lastError: result.message ?? result.code ?? 'Could not send the approval' })
+    if (!result.ok) {
+      this.set({ lastError: result.message ?? result.code ?? 'Could not send the approval' })
+      return false
+    }
+    return true
+  }
+
+  /** Send an approval and resolve only when the engine's approval.settled confirms it. */
+  async approveAndWait(requestId: string, decision: ApprovalDecision, timeoutMs = 8000): Promise<boolean> {
+    if (!this.bridge || this.state.status !== 'ready') return false
+    const settled = this.awaitDecision('approval', requestId, decision, timeoutMs)
+    const sent = await this.approve(requestId, decision)
+    if (!sent) {
+      this.resolveDecision('approval', requestId, null)
+      return false
+    }
+    return settled
   }
 
   async answer(questionId: string, answer: string): Promise<void> {
@@ -875,13 +895,63 @@ export class DeskController {
   }
 
   /** Accept or reject a pending Ask-mode patch review. */
-  async approvePatch(requestId: string, decision: PatchDecision): Promise<void> {
-    if (!this.bridge || this.state.status !== 'ready') return
+  async approvePatch(requestId: string, decision: PatchDecision): Promise<boolean> {
+    if (!this.bridge || this.state.status !== 'ready') return false
     const pending = this.pendingPatch(requestId)
     this.set({ transcript: decidePatch(this.state.transcript, requestId, decision) })
     if (decision === 'rejectAll' && pending) this.recordBlocked(blockedFromPatch(pending.path))
     const result = await this.command({ type: 'patch.decision', requestId, decision })
-    if (!result.ok) this.set({ lastError: result.message ?? result.code ?? 'Could not send the patch decision' })
+    if (!result.ok) {
+      this.set({ lastError: result.message ?? result.code ?? 'Could not send the patch decision' })
+      return false
+    }
+    return true
+  }
+
+  /** Send a patch decision and resolve only when patch.settled confirms it. */
+  async approvePatchAndWait(requestId: string, decision: PatchDecision, timeoutMs = 8000): Promise<boolean> {
+    if (!this.bridge || this.state.status !== 'ready') return false
+    const settled = this.awaitDecision('patch', requestId, decision, timeoutMs)
+    const sent = await this.approvePatch(requestId, decision)
+    if (!sent) {
+      this.resolveDecision('patch', requestId, null)
+      return false
+    }
+    return settled
+  }
+
+  private awaitDecision(
+    kind: 'approval' | 'patch',
+    requestId: string,
+    expected: string,
+    timeoutMs: number
+  ): Promise<boolean> {
+    const key = `${kind}:${requestId}`
+    const existing = this.decisionWaiters.get(key)
+    if (existing) {
+      clearTimeout(existing.timer)
+      this.decisionWaiters.delete(key)
+      existing.resolve(false)
+    }
+    return new Promise<boolean>((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | null = null
+      const done = (ok: boolean): void => {
+        const waiter = this.decisionWaiters.get(key)
+        if (!waiter || waiter.resolve !== done) return
+        if (timer) clearTimeout(timer)
+        this.decisionWaiters.delete(key)
+        resolve(ok)
+      }
+      timer = setTimeout(() => done(false), timeoutMs)
+      this.decisionWaiters.set(key, { expected, resolve: done, timer })
+    })
+  }
+
+  private resolveDecision(kind: 'approval' | 'patch', requestId: string, decision: string | null): void {
+    const key = `${kind}:${requestId}`
+    const waiter = this.decisionWaiters.get(key)
+    if (!waiter) return
+    waiter.resolve(decision !== null && decision === waiter.expected)
   }
 
   private pendingPatch(requestId: string): PatchBlock | null {
@@ -940,6 +1010,8 @@ export class DeskController {
       return
     }
     if (event.type === 'browser.visit') this.browseSink?.(event)
+    if (event.type === 'approval.settled') this.resolveDecision('approval', event.id, event.decision)
+    if (event.type === 'patch.settled') this.resolveDecision('patch', event.id, event.decision)
     const pendingSteer = this.nextPendingSteer(event)
     const transcript = applyEvent(this.state.transcript, event, stamp)
     const instrument = applyInstrumentEvent(this.state.instrument, event, stamp)

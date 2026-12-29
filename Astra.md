@@ -11,7 +11,7 @@ The full original report is preserved below unchanged. Update checkboxes as work
 
 ## P0 — Immediate trust fixes
 - [x] **ACP decision mapping:** typed approval/patch decision boundary; `deny` and patch-only/approval-only values are rejected in `WorkspaceShell.tsx` (`remote-decision.ts`), so a patch `deny` can never become `acceptAll` (tested in `tests/remote-decision.test.ts`).
-- [ ] **ACP settlement acknowledgement:** `session/approval` still returns `{delivered:true}` before the engine settles; add a typed acknowledgement that follows engine settlement and reject invalid block/decision combinations at the boundary (T1).
+- [x] **ACP settlement acknowledgement:** `session/approval` now waits for the renderer to validate the live block and reply after `approval.settled`/`patch.settled` (`controller.ts` `approveAndWait`/`approvePatchAndWait`), returning `{delivered:true, settled:true}` only on engine settlement or a JSON-RPC error on invalid/stale decisions (tests: `remote-api`, `session`, `remote-decision`).
 - [x] **Independent cloud opt-in enforcement:** `engine:probe`, `engine:start`, and `model.set` independently refuse cloud kinds unless `workspace-ipc.allowCloudProviders()` is true (`engine-ipc.ts`, `workspace-ipc.ts`, `main/index.ts`; tested in `tests/engine-ipc.test.ts`).
 
 ## Phase 0 — Trust

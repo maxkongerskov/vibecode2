@@ -565,27 +565,45 @@ export function WorkspaceShell() {
     })
   }, [remoteControlReply])
 
-  // ACP session/approval: answer the matching approval or patch row on the live desk.
+  // ACP session/approval: answer the matching live approval or patch row and reply
+  // only after the engine's *.settled event confirms the decision.
   useEffect(() => {
     const workspace = windowWorkspace()
     if (!workspace?.onRemoteDecision) return
     return workspace.onRemoteDecision((payload) => {
+      const approvalRequestId = payload.approvalRequestId ?? payload.requestId
+      const reply = (result: { ok: boolean; error?: string }): void => {
+        remoteControlReply(payload.requestId, result)
+      }
       for (const desk of desksRef.current.values()) {
         for (const block of desk.getSnapshot().transcript.blocks) {
-          if (block.kind === 'approval' && block.requestId === payload.requestId && block.decision === undefined) {
+          if (block.kind === 'approval' && block.requestId === approvalRequestId && block.decision === undefined) {
             const decision = approvalDecisionFromRemote(payload.decision)
-            if (decision) void desk.approve(payload.requestId, decision)
+            if (!decision) {
+              reply({ ok: false, error: 'Invalid approval decision.' })
+              return
+            }
+            void desk.approveAndWait(approvalRequestId, decision).then((ok) => {
+              reply(ok ? { ok: true } : { ok: false, error: 'The engine did not settle that approval.' })
+            })
             return
           }
-          if (block.kind === 'patch' && block.requestId === payload.requestId && block.decision === undefined) {
+          if (block.kind === 'patch' && block.requestId === approvalRequestId && block.decision === undefined) {
             const decision = patchDecisionFromRemote(payload.decision)
-            if (decision) void desk.approvePatch(payload.requestId, decision)
+            if (!decision) {
+              reply({ ok: false, error: 'Invalid patch decision.' })
+              return
+            }
+            void desk.approvePatchAndWait(approvalRequestId, decision).then((ok) => {
+              reply(ok ? { ok: true } : { ok: false, error: 'The engine did not settle that patch decision.' })
+            })
             return
           }
         }
       }
+      reply({ ok: false, error: 'No pending approval or patch matches that requestId.' })
     })
-  }, [])
+  }, [remoteControlReply])
 
   // ⌘K / Ctrl-K opens the command palette from anywhere in the shell.
   useEffect(() => {

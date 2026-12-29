@@ -412,7 +412,7 @@ export interface WorkspaceBridge {
   onRemoteSelect?(listener: (request: RemoteSelectRequest) => void): () => void
   onRemoteNew?(listener: (request: RemoteNewRequest) => void): () => void
   onRemoteClose?(listener: (request: RemoteCloseRequest) => void): () => void
-  onRemoteDecision?(listener: (payload: { requestId: string; decision: string }) => void): () => void
+  onRemoteDecision?(listener: (payload: { requestId: string; approvalRequestId?: string; decision: string }) => void): () => void
   listPlugins?(root: string): Promise<ProjectPlugin[]>
 }
 

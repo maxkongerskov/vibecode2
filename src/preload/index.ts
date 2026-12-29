@@ -133,7 +133,10 @@ const workspace: WorkspaceBridge = {
     return () => ipcRenderer.removeListener('workspace:remote:close', wrapped)
   },
   onRemoteDecision: (listener) => {
-    const wrapped = (_event: IpcRendererEvent, payload: { requestId: string; decision: string }) => listener(payload)
+    const wrapped = (
+      _event: IpcRendererEvent,
+      payload: { requestId: string; approvalRequestId?: string; decision: string }
+    ) => listener(payload)
     ipcRenderer.on('workspace:remote:decision', wrapped)
     return () => ipcRenderer.removeListener('workspace:remote:decision', wrapped)
   },

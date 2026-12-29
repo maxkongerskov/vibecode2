@@ -300,17 +300,42 @@ describe('local remote API', () => {
     await handlers.get('remote:reply')!({} as never, messages[messages.length - 1]!.id, 'cancelled')
     await cancelPrompt
 
-    const approval = await call({
+    const approval = call({
       jsonrpc: '2.0',
       id: 5,
       method: 'session/approval',
       params: { requestId: 'req-1', decision: 'once' }
     })
-    expect(await approval.json()).toMatchObject({ id: 5, result: { delivered: true } })
-    expect(channels.find((entry) => entry.channel === 'workspace:remote:decision')?.payload).toEqual({
-      requestId: 'req-1',
-      decision: 'once'
+    const decisionStarted = Date.now()
+    while (!channels.some((entry) => entry.channel === 'workspace:remote:decision') && Date.now() - decisionStarted < 2000) {
+      await new Promise((resolve) => setTimeout(resolve, 15))
+    }
+    const decisionRequest = channels.find((entry) => entry.channel === 'workspace:remote:decision')?.payload as {
+      requestId: string; approvalRequestId: string; decision: string
+    }
+    expect(decisionRequest).toMatchObject({ approvalRequestId: 'req-1', decision: 'once' })
+    await handlers.get('remote:control-reply')!({} as never, decisionRequest.requestId, { ok: true })
+    expect(await (await approval).json()).toMatchObject({ id: 5, result: { delivered: true, settled: true } })
+
+    const rejected = call({
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'session/approval',
+      params: { requestId: 'missing', decision: 'deny' }
     })
+    const rejectedStarted = Date.now()
+    let rejectedDecision: { requestId: string; approvalRequestId: string; decision: string } | undefined
+    while (!rejectedDecision && Date.now() - rejectedStarted < 2000) {
+      const decisions = channels.filter((entry) => entry.channel === 'workspace:remote:decision')
+      rejectedDecision = decisions[1]?.payload as typeof rejectedDecision
+      if (!rejectedDecision) await new Promise((resolve) => setTimeout(resolve, 15))
+    }
+    expect(rejectedDecision).toMatchObject({ approvalRequestId: 'missing', decision: 'deny' })
+    await handlers.get('remote:control-reply')!({} as never, rejectedDecision!.requestId, {
+      ok: false,
+      error: 'No pending approval or patch matches that requestId.'
+    })
+    expect(await (await rejected).json()).toMatchObject({ id: 6, error: { message: 'No pending approval or patch matches that requestId.' } })
 
     handlers.get('remote:configure')!({} as never, { enabled: false })
     ipc.dispose()
