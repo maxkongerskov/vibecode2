@@ -98,8 +98,20 @@
 }
 
 .vc-desk__hint {
-  font-family: var(--vc-font-mono);
-  font-size: 10.5px;
+  font-family: var(--vc-font-ui);
+  font-size: 11px;
+  letter-spacing: 0.012em;
   color: var(--vc-muted);
-  text-align: right;
+  opacity: 0.72;
+  text-align: center;
+}
+
+/* The idle state line is chrome without information; keep it in the DOM for probes
+   and the instrument stage, hide it above an empty composer. */
+.vc-desk__dock .vc-stateline--idle {
+  display: none;
+}
+
+.vc-desk__dock {
+  gap: 10px;
 }

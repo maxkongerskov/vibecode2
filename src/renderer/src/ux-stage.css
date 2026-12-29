@@ -98,13 +98,17 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 16px;
+  padding: 16px 16px 14px;
   border: var(--vc-hairline-width) solid var(--vc-hairline);
-  border-radius: var(--vc-radius-composer);
-  background: var(--vc-surface);
+  border-radius: 24px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--vc-surface) 94%, var(--vc-ink)) 0%,
+    var(--vc-surface) 42%
+  );
   box-shadow: var(--vc-shadow-composer);
   font-family: var(--vc-font-ui);
-  font-size: var(--vc-text-ui);
+  font-size: 15px;
   color: var(--vc-muted);
 }
 

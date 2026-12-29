@@ -122,7 +122,7 @@ export function Composer({
   onOpenPermissions,
   onAttach,
   onMention,
-  placeholder = 'Ask, plan, or paste a diff…',
+  placeholder = 'Message your model — plan, edit, or paste a diff…',
   disabled = false,
   showModel = true,
   className
@@ -213,18 +213,47 @@ export function Composer({
         </div>
       ) : null}
       <div className="vc-composer" data-testid="composer" data-busy={busy ? 'true' : 'false'}>
-        <textarea
-          ref={inputRef}
-          className="vc-composer__input"
-          data-testid="composer-input"
-          rows={1}
-          value={value}
-          disabled={disabled}
-          placeholder={placeholder}
-          aria-label="Message"
-          onChange={(event) => onChange(event.target.value)}
-          onKeyDown={onKeyDown}
-        />
+        <div className="vc-composer__entry">
+          <textarea
+            ref={inputRef}
+            className="vc-composer__input"
+            data-testid="composer-input"
+            rows={1}
+            value={value}
+            disabled={disabled}
+            placeholder={placeholder}
+            aria-label="Message"
+            onChange={(event) => onChange(event.target.value)}
+            onKeyDown={onKeyDown}
+          />
+          <div className="vc-composer__actions">
+            {onAttach ? (
+              <IconButton
+                icon={attachAffordance}
+                label="Attach a file"
+                size="sm"
+                onClick={onAttach}
+              />
+            ) : null}
+            {onMention ? (
+              <IconButton
+                icon="at"
+                label="Mention a file"
+                size="sm"
+                onClick={onMention}
+              />
+            ) : null}
+            {busy ? (
+              <Button variant="danger" size="sm" icon="stop" onClick={onStop} disabled={!onStop} data-testid="composer-stop">
+                Stop
+              </Button>
+            ) : (
+              <Button variant="primary" size="sm" icon="arrow-up" onClick={submitDraft} disabled={disabled || trimmed.length === 0} data-testid="composer-send">
+                Send
+              </Button>
+            )}
+          </div>
+        </div>
         <div className="vc-composer__bar">
           <div className="vc-composer__chips">
             {showModel ? (
@@ -286,31 +315,6 @@ export function Composer({
                 ariaLabel="Worktree"
               />
             ) : null}
-          </div>
-          <div className="vc-composer__actions">
-            <IconButton
-              icon={attachAffordance}
-              label={onAttach ? 'Attach a file' : 'Attach a file — arrives with project files'}
-              size="sm"
-              disabled={!onAttach}
-              onClick={onAttach}
-            />
-            <IconButton
-              icon="at"
-              label={onMention ? 'Mention a file' : 'Mention a file — arrives with project files'}
-              size="sm"
-              disabled={!onMention}
-              onClick={onMention}
-            />
-            {busy ? (
-              <Button variant="danger" size="sm" icon="stop" onClick={onStop} disabled={!onStop} data-testid="composer-stop">
-                Stop
-              </Button>
-            ) : (
-              <Button variant="primary" size="sm" icon="arrow-up" onClick={submitDraft} disabled={disabled || trimmed.length === 0} data-testid="composer-send">
-                Send
-              </Button>
-            )}
           </div>
         </div>
       </div>
