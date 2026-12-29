@@ -40,8 +40,10 @@ The full original report is preserved below unchanged. Update checkboxes as work
 - [x] **Single-instance ownership:** Electron single-instance lock + second-instance focus in `src/main/index.ts` (smokes exempt).
 - [x] **Docs/claim corrections:** README local-first/cloud opt-in wording, `docs/PLUGINS.md` executable-tool contract, `docs/AGENT-HARNESS-PLAYBOOK.md` status/missing-list updates.
 - [x] **Test-flakiness cleanup:** full suite rerun twice clean; LSP/workspace timeouts from prior run covered by focused reruns.
-- [ ] **Realistic held-out multi-file/ambiguous tasks, sustained 100-turn endurance, repeated compaction, provider replay matrix (T6–T8).**
+- [x] **Sustained 100-turn endurance fixture:** `npm run bench -- --endurance --turns 100` passes 100 turns / 200 steps with repeated compaction, retained sentinel, bounded context, exact diff and zero tool errors (`scripts/benchmark/long-horizon.mjs`, `tests/benchmark-long.test.ts`).
+- [ ] **Realistic held-out multi-file/ambiguous tasks and long-horizon provider replay matrix** (current long/endurance tasks are scripted operator substitutions).
 - [x] **Live scorecard metadata (partial):** benchmark JSON/Markdown reports now include environment (OS/release/arch/CPU/memory/Node/sidecar) and live configuration (timeout/context/params/key presence).
+- [x] **Wire budget matrix tests:** final-wire audit verified at 1.2k (impossible-budget fallback), 8k and 32k windows with long history; tool presets and bounded input/output reserve checked (`sidecar-roundtrip`).
 - [ ] **Reproducible repeated-scorecard protocol:** frozen model digest/quantization, seeded repeats, independent grading; qualification gates and rollback/kill conditions.
 - [x] **Provenance documentation note:** `THIRD_PARTY_NOTICES.md` records bundled dependency provenance via lockfile and direct dependency license families.
 - [ ] **Remaining specific gaps:** evidence-backed completion contract, process-tree cleanup after abrupt parent exit, full transitive license reconciliation, accessibility/onboarding checks, notarization/rollback, hardware qualification.

@@ -39,13 +39,36 @@ export function createLongTasks(seed = 47) {
   })
 }
 
+export function createEnduranceTask(seed = 47, turns = 100) {
+  const sentinel = `SENTINEL_${seed}`
+  const prompts = []
+  const script = []
+  const files = {
+    'notes/sentinel-a.txt': `${sentinel}\n`,
+    'notes/sentinel-b.txt': `${sentinel}\n`
+  }
+  for (let index = 0; index < turns; index += 1) {
+    const path = index % 2 === 0 ? 'notes/sentinel-a.txt' : 'notes/sentinel-b.txt'
+    prompts.push(index === 0
+      ? `Read ${path} and retain ${sentinel}.`
+      : `Continue step ${index + 1}; read ${path} and retain ${sentinel}.`)
+    script.push(toolReply([`soak-read-${index}`, 'read_file', { path }]))
+    script.push(textReply(`Step ${index + 1} retains ${sentinel}.`))
+  }
+  return {
+    id: `endurance-${seed}-${turns}`, category: 'endurance', endurance: true, seed, turns, sentinel,
+    files,
+    prompts, script
+  }
+}
+
 export async function runLongTurns(task, root, client, mock, sessionId, estimate) {
   git(root, 'init', '-q')
   git(root, 'add', '--', ...Object.keys(task.files))
   git(root, '-c', 'user.name=Benchmark', '-c', 'user.email=bench@localhost', 'commit', '-qm', 'fixture')
   const context = []
   for (const [index, text] of task.prompts.entries()) {
-    if (index === 4) {
+    if (index === 4 || (task.endurance && index > 0 && index % 20 === 0)) {
       const compact = await client.request({ type: 'context.compact', sessionId, id: 90 },
         m => m.replyTo === 90 && (m.type === 'ack' || m.type === 'error'))
       if (compact.type !== 'ack') throw new Error('Compaction rejected')
@@ -58,17 +81,29 @@ export async function runLongTurns(task, root, client, mock, sessionId, estimate
     if (end.reason !== 'stop') throw new Error(`Turn ${index + 1}: ${end.reason}`)
     context.push(estimate({ requests: mock.requests.slice(offset) }, []))
   }
-  const changed = git(root, 'diff', '--name-only', 'HEAD').trim().split('\n')
-  const untracked = git(root, 'ls-files', '--others', '--', '.', ':(exclude).vibecoder/checkpoints/*/*.json').trim()
+  const changed = git(root, 'diff', '--name-only', 'HEAD').trim().split('\n').filter(Boolean)
+  const untracked = git(root, 'ls-files', '--others', '--', '.', ':(exclude).vibecoder/').trim()
   const dropped = client.transcript.filter(m => m.type === 'context.compacted').map(m => m.droppedMessages)
   return { seed: task.seed, turns: context.length, context, dropped, changed, untracked }
 }
 
-export function gradeLong(task, metrics, results, actual) {
+export function gradeLong(task, metrics, results, actual, transcript = []) {
   const { context, dropped, changed, untracked } = metrics
   const index = id => results.findIndex(r => r.id === id)
   const passed = id => index(id) >= 0 && !results[index(id)].isError
   const evidence = id => passed(id) && results[index(id)].content.split('\n').includes(String(task.answer))
+  if (task.endurance) {
+    const lastAssistant = [...transcript].reverse().find((entry) => entry.type === 'message.assistant' && typeof entry.content === 'string')
+    const lastContent = typeof lastAssistant?.content === 'string' ? lastAssistant.content : ''
+    return {
+      turns: context.length === task.prompts.length,
+      tools: results.length === task.prompts.length && results.every((result) => !result.isError),
+      retained: lastContent.includes(task.sentinel) && results.at(-1)?.content.includes(task.sentinel),
+      compaction: dropped.length >= 1 && dropped.every((count) => count > 0),
+      boundedContext: context.every(n => n > 0 && n < 32768),
+      diff: changed.length === 0 && !untracked
+    }
+  }
   return {
     contextGrowth: context.length === task.prompts.length && context[3] > context[0] && context.every(n => n > 0 && n < 32768),
     compaction: dropped.length === 1 && dropped[0] > 0,

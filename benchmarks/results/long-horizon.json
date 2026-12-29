@@ -1,23 +1,32 @@
 {
   "version": 1,
   "mode": "long-horizon",
-  "generatedAt": "2026-12-29T22:57:07.892Z",
-  "durationMs": 4134,
+  "environment": {
+    "platform": "darwin",
+    "release": "27.3.0",
+    "arch": "arm64",
+    "cpu": "Apple M3 Ultra",
+    "memoryBytes": 549755813888,
+    "node": "v26.8.2",
+    "sidecar": "sidecar/.build/debug/vibecode2-headless"
+  },
+  "generatedAt": "2026-12-29T23:27:37.492Z",
+  "durationMs": 3753,
   "summary": {
     "tasks": 3,
     "passed": 3,
     "failed": 0,
     "successRate": 1,
     "avgSteps": 19,
-    "avgWallMs": 1366,
+    "avgWallMs": 1231,
     "toolCalls": 33,
     "toolErrors": 4,
     "wrongToolRate": 0,
     "repeatedFailedCalls": 0,
     "errorRecoveryRate": 1,
     "tasksWithErrors": 3,
-    "contextTokensAvg": 6118,
-    "contextTokensMax": 6119,
+    "contextTokensAvg": 6119,
+    "contextTokensMax": 6120,
     "prematureStopRate": 0,
     "verificationSuccessRate": 1,
     "verificationTasks": 3
@@ -36,13 +45,13 @@
       "category": "long_horizon",
       "ok": true,
       "detail": "",
-      "wallMs": 1521,
+      "wallMs": 1154,
       "steps": 17,
       "toolCalls": 10,
       "toolErrors": 2,
       "wrongToolCalls": 0,
       "repeatedFailedCalls": 0,
-      "contextTokens": 6119,
+      "contextTokens": 6120,
       "prematureStop": false,
       "verification": true,
       "errorRecovery": "recovered",
@@ -54,11 +63,11 @@
         "context": [
           4520,
           4603,
-          4705,
-          4796,
-          6119,
+          4706,
+          4797,
+          6120,
           5197,
-          5297
+          5298
         ],
         "dropped": [
           11
@@ -81,7 +90,7 @@
       "category": "long_horizon",
       "ok": true,
       "detail": "",
-      "wallMs": 1237,
+      "wallMs": 1200,
       "steps": 19,
       "toolCalls": 11,
       "toolErrors": 1,
@@ -98,13 +107,13 @@
         "turns": 8,
         "context": [
           4520,
-          4603,
+          4604,
           4709,
           4800,
           6118,
           5141,
           5294,
-          5394
+          5395
         ],
         "dropped": [
           11
@@ -127,13 +136,13 @@
       "category": "long_horizon",
       "ok": true,
       "detail": "",
-      "wallMs": 1341,
+      "wallMs": 1339,
       "steps": 21,
       "toolCalls": 12,
       "toolErrors": 1,
       "wrongToolCalls": 0,
       "repeatedFailedCalls": 0,
-      "contextTokens": 6117,
+      "contextTokens": 6118,
       "prematureStop": false,
       "verification": true,
       "errorRecovery": "recovered",
@@ -145,13 +154,13 @@
         "context": [
           4520,
           4603,
-          4704,
-          4795,
-          6117,
+          4705,
+          4796,
+          6118,
           4942,
-          5239,
+          5240,
           5393,
-          5493
+          5494
         ],
         "dropped": [
           11

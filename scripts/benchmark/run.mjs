@@ -12,7 +12,7 @@ import { BenchClient } from './client.mjs'
 import { parseLiveConfig } from './live-config.mjs'
 import { createLiveBenchmarkTasks } from './live-tasks.mjs'
 import { createBenchmarkTasks } from './tasks.mjs'
-import { createLongTasks, gradeLong, runLongTurns } from './long-horizon.mjs'
+import { createEnduranceTask, createLongTasks, gradeLong, runLongTurns } from './long-horizon.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const sidecarBinary =
@@ -43,7 +43,8 @@ if (!liveConfig.ok) {
   process.exit(1)
 }
 const live = liveConfig.live
-const long = args.includes('--long-horizon')
+const endurance = args.includes('--endurance')
+const long = args.includes('--long-horizon') || endurance
 if (long && live) throw new Error('Long-horizon scenarios require offline mode')
 
 const fakeCuaServer = `import readline from 'node:readline'
@@ -258,7 +259,8 @@ async function runTask(task, index) {
         exists: (path) => existsSync(join(root, path))
       }
       if (horizon) {
-        horizon.checks = gradeLong(task, horizon, results, verifyContext.read(task.path))
+        horizon.checks = gradeLong(
+          task, horizon, results, task.path ? verifyContext.read(task.path) : undefined, transcript)
         const failed = Object.keys(horizon.checks).filter(key => !horizon.checks[key])
         if (failed.length) throw new Error(`Failed: ${failed.join(', ')}`)
       }
@@ -588,7 +590,17 @@ function renderMarkdown(report) {
 
 const seed = Number(argValue('--seed') ?? 47)
 if (long && (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)) throw new Error('Invalid seed')
-let selected = live ? createLiveBenchmarkTasks() : long ? createLongTasks(seed) : createBenchmarkTasks()
+const enduranceTurns = Number(argValue('--turns') ?? 100)
+if (endurance && (!Number.isInteger(enduranceTurns) || enduranceTurns < 1 || enduranceTurns > 1000)) {
+  throw new Error('Invalid endurance turn count')
+}
+let selected = live
+  ? createLiveBenchmarkTasks()
+  : endurance
+    ? [createEnduranceTask(seed, enduranceTurns)]
+    : long
+      ? createLongTasks(seed)
+      : createBenchmarkTasks()
 if (category) selected = selected.filter((task) => task.category === category)
 if (onlyId) selected = selected.filter((task) => task.id === onlyId)
 if (limit !== undefined) selected = selected.slice(0, limit)
@@ -618,7 +630,7 @@ const categorySummary = Object.fromEntries(
 )
 const report = {
   version: 1,
-  mode: live ? 'live' : long ? 'long-horizon' : 'scripted-local',
+  mode: live ? 'live' : endurance ? 'endurance' : long ? 'long-horizon' : 'scripted-local',
   ...(live ? { target: liveConfig.target } : {}),
   environment: {
     platform: platform(),
@@ -646,7 +658,7 @@ const report = {
   results
 }
 mkdirSync(outDir, { recursive: true })
-const reportBase = live ? 'live-latest' : long ? 'long-horizon' : 'latest'
+const reportBase = live ? 'live-latest' : endurance ? 'endurance' : long ? 'long-horizon' : 'latest'
 const jsonPath = join(outDir, `${reportBase}.json`)
 const markdownPath = join(outDir, `${reportBase}.md`)
 writeFileSync(jsonPath, `${JSON.stringify(report, null, 2)}\n`)

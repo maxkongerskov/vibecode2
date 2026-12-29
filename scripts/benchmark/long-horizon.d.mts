@@ -4,9 +4,14 @@ interface Repair {
   path: string
   answer: number
   expected: string
+  endurance?: boolean
+  sentinel?: string
+  turns?: number
 }
 export function createLongTasks(seed?: number): Repair[]
+export function createEnduranceTask(seed?: number, turns?: number): Repair & { endurance: true; sentinel: string; turns: number; script: unknown[] }
 export function gradeLong(task: Repair,
   metrics: { context: number[]; dropped: number[]; changed: string[]; untracked: string },
-  results: { id: string; isError: boolean; content: string }[], actual: string
+  results: { id: string; isError: boolean; content: string }[], actual?: string,
+  transcript?: Array<{ type?: string; content?: string }>
 ): Record<string, boolean>

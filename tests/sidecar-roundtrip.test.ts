@@ -2639,3 +2639,33 @@ describe('turn journal', () => {
     }
   })
 })
+
+describe('wire budget matrix', () => {
+  it.each([8192, 32768])('records a fitted final-wire audit for a long-history %i context', async (window) => {
+    const auditDir = mkdtempSync(join(tmpdir(), 'vibecode2-wire-matrix-'))
+    const auditPath = join(auditDir, 'audit.jsonl')
+    const history = JSON.stringify(
+      Array.from({ length: 20 }, (_, index) => ({
+        role: index % 2 === 0 ? 'user' : 'assistant',
+        content: `turn ${index} ${'detail '.repeat(80)}`
+      }))
+    )
+    const scenario = await startScenario(
+      [{ chunks: [{ content: 'Bounded reply.' }, { finish: 'stop' }] }],
+      'build',
+      undefined,
+      { history, model: { id: 'mock-model', contextLength: window }, extraEnv: { VIBECODE2_CONTEXT_AUDIT: auditPath } }
+    )
+    try {
+      await runTurn(scenario.client, 3, 'Continue within the budget.')
+      const audit = JSON.parse(readFileSync(auditPath, 'utf8').trim().split('\n').at(-1)!) as Record<string, number | boolean>
+      expect(audit).toMatchObject({ window, impossibleBudget: false, overBudget: false })
+      expect(Number(audit.inputTokens) + Number(audit.outputReserve)).toBeLessThanOrEqual(window)
+      expect(Number(audit.messageCount)).toBeGreaterThan(0)
+      expect(Number(audit.toolCount)).toBeGreaterThan(0)
+    } finally {
+      await scenario.finish()
+      rmSync(auditDir, { recursive: true, force: true })
+    }
+  })
+})
