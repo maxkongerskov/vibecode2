@@ -279,12 +279,14 @@ export function sanitizeSettings(raw: unknown): AppSettings | null {
   const modelContext = sanitizeModelContext(raw.modelContext)
   if (modelContext === null) return null
   if (raw.sandbox !== undefined && typeof raw.sandbox !== 'boolean') return null
+  if (raw.allowCloudProviders !== undefined && typeof raw.allowCloudProviders !== 'boolean') return null
   return {
     backend,
     theme: raw.theme as AppSettings['theme'],
     fontScale: (raw.fontScale as FontScale | undefined) ?? 'default',
     modelContext,
-    sandbox: raw.sandbox === undefined ? true : raw.sandbox
+    sandbox: raw.sandbox === undefined ? true : raw.sandbox,
+    allowCloudProviders: raw.allowCloudProviders === true
   }
 }
 

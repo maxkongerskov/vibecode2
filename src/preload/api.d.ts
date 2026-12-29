@@ -159,6 +159,7 @@ export interface AppSettingsView {
   fontScale?: 'small' | 'default' | 'large'
   modelContext?: Record<string, number>
   sandbox?: boolean
+  allowCloudProviders?: boolean
 }
 
 export interface ConversationView {

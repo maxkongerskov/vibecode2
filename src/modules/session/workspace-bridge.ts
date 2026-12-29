@@ -70,6 +70,8 @@ export interface WorkspaceSettings {
   modelContext: Record<string, number>
   /** Seatbelt sandbox for the engine sidecar (default on). */
   sandbox: boolean
+  /** Opt-in to remote/cloud model providers. */
+  allowCloudProviders: boolean
 }
 
 /**

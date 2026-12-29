@@ -70,6 +70,7 @@ export interface SettingsSheetProps {
   onTheme(theme: ThemeChoice): void
   onFontScale(scale: WorkspaceFontScale): void
   onSandbox(enabled: boolean): void
+  onAllowCloudProviders(enabled: boolean): void
   automations?: import('@modules/session').Automation[]
   onAutomationsChange?(tasks: import('@modules/session').Automation[]): void
   onRunAutomation?(task: import('@modules/session').Automation): void
@@ -176,6 +177,7 @@ export function SettingsSheet({
   onTheme,
   onFontScale,
   onSandbox,
+  onAllowCloudProviders,
   automations,
   onAutomationsChange,
   onRunAutomation,
@@ -307,7 +309,8 @@ export function SettingsSheet({
   const scoped = meta?.needsProject === true && projectRoot !== ''
   const engineSummary = scoped ? engineSettingsSummary(engine) : ''
   const localBackends = BACKEND_CHOICES.filter((choice) => !isCloudBackendKind(choice.kind))
-  const cloudBackends = BACKEND_CHOICES.filter((choice) => isCloudBackendKind(choice.kind))
+  const allowCloud = settings.allowCloudProviders === true
+  const cloudBackends = allowCloud ? BACKEND_CHOICES.filter((choice) => isCloudBackendKind(choice.kind)) : []
   const backendButton = (choice: (typeof BACKEND_CHOICES)[number]) => {
     const active = backend.kind === choice.kind
     const url = choice.baseURL ?? (active ? baseURL : CUSTOM_BASE_URL_DEFAULT)
@@ -351,17 +354,22 @@ export function SettingsSheet({
             </div>
             <div className="vc-settings__provider-group">
               <h3 className="vc-settings__heading">Cloud providers</h3>
-              <p className="vc-settings__note vc-settings__note--tight">
-                Save an API key below, then Check now to load the provider&apos;s
-                models.
-              </p>
-              <ul
-                className="vc-settings__backends"
-                role="group"
-                aria-label="Cloud providers"
-              >
-                {cloudBackends.map(backendButton)}
-              </ul>
+              <Switch
+                label="Allow cloud providers"
+                hint="Off by default: VibeCode2 stays local-only. Enabling reveals remote provider endpoints; keys are stored locally."
+                checked={allowCloud}
+                onChange={onAllowCloudProviders}
+              />
+              {allowCloud ? (
+                <>
+                  <p className="vc-settings__note vc-settings__note--tight">
+                    Save an API key below, then Check now to load the provider&apos;s models.
+                  </p>
+                  <ul className="vc-settings__backends" role="group" aria-label="Cloud providers">
+                    {cloudBackends.map(backendButton)}
+                  </ul>
+                </>
+              ) : null}
             </div>
             <div className="vc-settings__probe" data-testid="connection-probe">
               <label className="vc-engine__field vc-engine__field--wide">

@@ -84,6 +84,8 @@ export interface AppSettings {
   modelContext: Record<string, number>
   /** Seatbelt sandbox for the engine sidecar (default on). */
   sandbox: boolean
+  /** Opt-in to remote/cloud model providers; local servers only by default. */
+  allowCloudProviders: boolean
 }
 
 export interface ConversationFile {
@@ -258,5 +260,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
   fontScale: 'default',
   modelContext: {},
-  sandbox: true
+  sandbox: true,
+  allowCloudProviders: false
 }

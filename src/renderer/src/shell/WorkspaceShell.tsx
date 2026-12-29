@@ -716,6 +716,7 @@ export function WorkspaceShell() {
         onTheme={(theme: ThemeChoice) => void controller.setTheme(theme)}
         onFontScale={(scale) => void controller.setFontScale(scale)}
         onSandbox={(enabled) => void controller.setSandbox(enabled)}
+        onAllowCloudProviders={(enabled) => void controller.setAllowCloudProviders(enabled)}
         automations={automations}
         onAutomationsChange={setAutomations}
         onRunAutomation={runAutomationNow}

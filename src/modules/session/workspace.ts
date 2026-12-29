@@ -100,7 +100,8 @@ const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = {
   theme: 'system',
   fontScale: 'default',
   modelContext: {},
-  sandbox: true
+  sandbox: true,
+  allowCloudProviders: false
 }
 
 function errorText(error: unknown, fallback: string): string {
@@ -441,6 +442,12 @@ export class WorkspaceController {
     applyTheme(theme)
     if (this.state.settings.theme === theme) return
     await this.putSettings({ ...this.state.settings, theme })
+  }
+
+  /** Opt in/out of cloud model providers (local-only by default). */
+  async setAllowCloudProviders(enabled: boolean): Promise<void> {
+    if (this.state.settings.allowCloudProviders === enabled) return
+    await this.putSettings({ ...this.state.settings, allowCloudProviders: enabled })
   }
 
   /** Enable or disable the engine sidecar's Seatbelt sandbox for new sessions. */
