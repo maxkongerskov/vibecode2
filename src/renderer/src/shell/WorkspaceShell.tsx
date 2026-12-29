@@ -335,6 +335,7 @@ export function WorkspaceShell() {
       const emit = (update: { sessionUpdate: string; [key: string]: unknown }): void => {
         if (message.stream) void workspace.remoteEvent?.(message.id, update)
       }
+      if (!requested) emit({ sessionUpdate: 'session_bound', sessionId: session.id })
       const seen = new Map<string, { kind: string; content?: string; state?: string; decision?: string; answer?: string }>()
       for (const block of desk.getSnapshot().transcript.blocks) {
         seen.set(block.id, {
@@ -523,7 +524,7 @@ export function WorkspaceShell() {
       void (async () => {
         try {
           await controller.flush()
-          const result = await controller.createSession()
+          const result = request.forkFrom ? await controller.forkSession(request.forkFrom) : await controller.createSession()
           if (!result.ok || !result.session) {
             remoteControlReply(request.requestId, { ok: false, error: result.error ?? 'Could not create a chat.' })
             return

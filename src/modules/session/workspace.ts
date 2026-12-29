@@ -731,7 +731,11 @@ export class WorkspaceController {
     }
     const saved = await bridge.putSession(copy)
     if (!saved) return { ok: false, error: 'Could not save the fork.' }
-    await bridge.copyConversation(source.id, newSessionId).catch(() => false)
+    const copied = await bridge.copyConversation(source.id, newSessionId).catch(() => false)
+    if (!copied && (source.turns > 0 || this.engineHistory.has(source.id))) {
+      await bridge.deleteSession(newSessionId).catch(() => false)
+      return { ok: false, error: 'Could not copy the conversation.' }
+    }
     this.set({
       sessions: sortSessions([copy, ...this.state.sessions]),
       activeSessionId: newSessionId,

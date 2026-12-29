@@ -3,6 +3,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AcpEvents, writeAcpFrame } from '../src/main/acp-events'
 
 const handlers = new Map<string, (...args: unknown[]) => unknown>()
 vi.mock('electron', () => ({
@@ -31,6 +32,24 @@ afterEach(() => {
 })
 
 describe('local remote API', () => {
+  it('pages durable ACP cursors independently after restart and disconnects a saturated reader', () => {
+    const root = mkdtempSync(join(tmpdir(), 'acp-events-'))
+    const events = new AcpEvents(root)
+    try {
+      for (let n = 0; n < 130; n++) events.append('parent', { n })
+      events.close()
+      expect(events.append('fork', { n: 9 })).toBe(1)
+      expect(events.replay('fork', 1).events).toEqual([])
+      const first = events.replay('parent', 0)
+      expect(first).toMatchObject({ cursor: 128, hasMore: true })
+      expect(events.replay('parent', 0)).toEqual(first)
+      expect(events.replay('parent', first.cursor).events.map(e => e.cursor)).toEqual([129, 130])
+      const reader = { writableLength: 256 * 1024, destroy: vi.fn(), write: vi.fn() }
+      writeAcpFrame(reader as never, 'blocked')
+      expect(reader.destroy).toHaveBeenCalledOnce()
+      expect(reader.write).not.toHaveBeenCalled()
+    } finally { events.close(); rmSync(root, { recursive: true, force: true }) }
+  })
   it('serves health, enforces the bearer token and forwards authorized messages', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'vibecode2-remote-'))
     dirs.push(dir)
@@ -446,12 +465,25 @@ describe('local remote API', () => {
     const started = Date.now()
     while (messages.length === 0 && Date.now() - started < 2000) await new Promise((resolve) => setTimeout(resolve, 15))
     expect(messages[0]).toMatchObject({ text: 'target alpha', sessionId: 's-one' })
+    const update = (sessionUpdate: string) => handlers.get('remote:event')!({}, messages[0]!.id, { sessionUpdate, approvalId: 'a' })
+    update('approval_requested')
+    const replay = async (cursor: number, method = 'session/replay') =>
+      (await (await call({ jsonrpc: '2.0', id: 101, method, params: { sessionId: 's-one', cursor } })).json()).result
+    expect(await replay(0, 'session/resume')).toMatchObject({ cursor: 1, events: [{ cursor: 1, update: { sessionUpdate: 'approval_requested' } }] })
+    expect((await replay(1)).events).toEqual([])
+    update('approval_settled')
     expect(await handlers.get('remote:reply')!({} as never, messages[0]!.id, 'alpha reply')).toBe(true)
     expect(await (await targeted).json()).toMatchObject({
       id: 10,
       result: { stopReason: 'end_turn', _meta: { text: 'alpha reply' } }
     })
     const statusAfterLoad = (await (await statusCall(`Bearer ${token}`)).json()) as Record<string, unknown>
+    expect((await replay(1)).events).toMatchObject([
+      { cursor: 2, update: { sessionUpdate: 'approval_settled' } }, { cursor: 3, update: { sessionUpdate: 'turn_finished' } }
+    ])
+    const fork = await call({ jsonrpc: '2.0', id: 102, method: 'session/fork', params: { sessionId: 's-one' } })
+    expect(await fork.json()).toMatchObject({ result: { parentSessionId: 's-one', sessionId: 's-new', cursor: 0 } })
+    expect(channels.some(c => c.channel === 'workspace:remote:new' && c.payload.forkFrom === 's-one')).toBe(true)
     expect(statusAfterLoad).toMatchObject({
       activeSessionId: 's-one',
       activeSession: { sessionId: 's-one', title: 'Alpha chat', projectRoot: '/tmp/alpha' }
@@ -470,6 +502,8 @@ describe('local remote API', () => {
     expect(messages[messages.length - 1]).toMatchObject({ sessionId: 's-one', text: 'long thing' })
     const pendingStatus = (await (await statusCall(`Bearer ${token}`)).json()) as Record<string, unknown>
     expect(pendingStatus).toMatchObject({ pendingRequests: 1, pendingSessionIds: ['s-one'] })
+    await call({ jsonrpc: '2.0', id: 103, method: 'session/cancel', params: { sessionId: 's-one' } })
+    expect((await replay(3)).events).toMatchObject([{ cursor: 4, update: { sessionUpdate: 'cancel_requested' } }])
 
     const closeBad = await call({ jsonrpc: '2.0', id: 12, method: 'session/close', params: { sessionId: '/tmp/alpha' } })
     expect(await closeBad.json()).toMatchObject({ id: 12, error: { code: -32602 } })

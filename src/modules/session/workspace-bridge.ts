@@ -255,6 +255,7 @@ export interface RemoteSelectRequest {
 
 export interface RemoteNewRequest {
   requestId: string
+  forkFrom?: string
 }
 
 export interface RemoteCloseRequest {

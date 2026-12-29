@@ -6,6 +6,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { ipcMain, type BrowserWindow } from 'electron'
+import { AcpEvents, writeAcpFrame } from './acp-events'
 
 export interface RemoteConfig {
   enabled: boolean
@@ -63,6 +64,8 @@ interface PendingEntry {
   resolve?: (text: string, stopReason?: string) => void
   reply?: (text: string) => Promise<void>
   acpSessionId?: string
+  boundSessionId?: string
+  cancelling?: boolean
   events?: (event: Record<string, unknown>) => void
   cleanup?: () => void
 }
@@ -119,6 +122,7 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
   let lastError: string | null = null
   let activeSessionId: string | null = null
   const pending = new Map<string, PendingEntry>()
+  const journal = new AcpEvents(options.storeDir)
   const controlPending = new Map<string, (result: ControlResult) => void>()
 
   const readStoredSessions = (): StoredSessionEntry[] => {
@@ -330,7 +334,8 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
       }
       const id = rpc.id ?? null
       const method = typeof rpc.method === 'string' ? rpc.method : ''
-      if (!('id' in rpc)) {
+      const notification = !('id' in rpc)
+      if (notification && method !== 'session/cancel') {
         // ACP notifications (e.g. session/cancel) get no JSON-RPC response body.
         res.writeHead(202, { 'content-type': 'application/json' })
         res.end()
@@ -344,7 +349,7 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
           agentCapabilities: {
             loadSession: true,
             promptCapabilities: { image: false, audio: false, embeddedContext: false },
-            sessionCapabilities: { list: true, resume: true, close: true }
+            sessionCapabilities: { list: true, resume: true, close: true, fork: true, replay: true }
           },
           authMethods: []
         })
@@ -382,8 +387,8 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
         fail(-32000, created.error ?? 'Could not create a chat.')
         return
       }
-      if (method === 'session/load' || method === 'session/resume') {
-        const params = (rpc.params ?? {}) as { sessionId?: unknown }
+      if (method === 'session/load' || method === 'session/resume' || method === 'session/replay' || method === 'session/fork') {
+        const params = (rpc.params ?? {}) as { sessionId?: unknown; cursor?: unknown }
         const sessionId = safeSessionId(params.sessionId)
         if (!sessionId) {
           fail(-32602, `${method} needs a valid sessionId`)
@@ -391,6 +396,23 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
         }
         if (!storedSessionExists(sessionId)) {
           fail(-32004, `No such session: ${sessionId}`)
+          return
+        }
+        const cursor = params.cursor === undefined ? 0 : params.cursor
+        if (typeof cursor !== 'number' || !Number.isSafeInteger(cursor) || cursor < 0) {
+          fail(-32602, 'cursor must be a nonnegative integer')
+          return
+        }
+        if (method === 'session/replay') {
+          ok({ sessionId, ...journal.replay(sessionId, cursor) })
+          return
+        }
+        if (method === 'session/fork') {
+          const fork = await requestRenderer('workspace:remote:new', { forkFrom: sessionId })
+          const child = safeSessionId(fork.sessionId)
+          if (!fork.ok || !child || child === sessionId) { fail(-32000, fork.error ?? 'Could not fork chat'); return }
+          activeSessionId = child
+          ok({ sessionId: child, parentSessionId: sessionId, cursor: 0 })
           return
         }
         const selected = await requestRenderer('workspace:remote:select', { sessionId })
@@ -407,6 +429,7 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
         const stored = storedSession(resolvedId)
         ok({
           sessionId: resolvedId,
+          ...(method === 'session/resume' ? journal.replay(resolvedId, cursor) : {}),
           title: selected.title ?? stored?.title ?? '',
           projectRoot: selected.projectRoot ?? stored?.projectRoot ?? ''
         })
@@ -451,7 +474,7 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
           }
         }
         const wantsStream = (req.headers.accept ?? '').includes('text/event-stream')
-        const sessionId = targetSessionId ?? ACP_ACTIVE_SESSION_ID
+        let sessionId = targetSessionId ?? ACP_ACTIVE_SESSION_ID
         const messageId = randomBytes(8).toString('hex')
         if (wantsStream) {
           res.writeHead(200, {
@@ -461,27 +484,35 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
           })
           res.flushHeaders?.()
         }
-        const events = wantsStream
-          ? (update: Record<string, unknown>): void => {
-              if (res.writableEnded) return
-              res.write(`event: session/update\ndata: ${JSON.stringify({
-                jsonrpc: '2.0',
-                method: 'session/update',
-                params: { sessionId, update }
-              })}\n\n`)
+        const events = (update: Record<string, unknown>): void => {
+          if (update.sessionUpdate === 'session_bound') {
+            const bound = safeSessionId(update.sessionId)
+            const entry = pending.get(messageId)
+            if (entry && bound && !targetSessionId && storedSessionExists(bound)) {
+              sessionId = bound
+              entry.boundSessionId = bound
             }
-          : undefined
+            return
+          }
+          const cursor = journal.append(sessionId, update)
+          if (wantsStream) writeAcpFrame(res, `id: ${cursor}\nevent: session/update\ndata: ${JSON.stringify({
+            jsonrpc: '2.0', method: 'session/update', params: { sessionId, cursor, update }
+          })}\n\n`)
+        }
         const pendingEntry: { current: PendingEntry | null } = { current: null }
-        const reply = new Promise<{ text: string; stopReason: string }>((resolvePromise) => {
+        const reply = new Promise<{ text: string; stopReason: string; cursor: number }>((resolvePromise, reject) => {
           let settled = false
           let timer: NodeJS.Timeout | null = null
           const finish = (value: string, stopReason = 'end_turn'): void => {
             if (settled) return
             settled = true
             if (timer) clearTimeout(timer)
-            resolvePromise({ text: value, stopReason })
+            try {
+              const cursor = journal.append(sessionId, { sessionUpdate: 'turn_finished', stopReason, _meta: { text: value } })
+              resolvePromise({ text: value, stopReason, cursor })
+            } catch (error) { reject(error) }
           }
-          const entry: PendingEntry = { chatId: null, acpSessionId: sessionId, ...(events ? { events } : {}) }
+          const entry: PendingEntry = { chatId: null, acpSessionId: sessionId, events }
           entry.resolve = finish
           entry.cleanup = () => {
             if (timer) clearTimeout(timer)
@@ -501,7 +532,7 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
           chatId: null,
           text,
           sessionId: targetSessionId,
-          ...(wantsStream ? { stream: true } : {})
+          stream: true
         })) {
           pending.delete(messageId)
           pendingEntry.current?.cleanup?.()
@@ -515,9 +546,10 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
         if (targetSessionId) activeSessionId = targetSessionId
         const answer = await reply
         const result = { stopReason: answer.stopReason, _meta: { text: answer.text } }
+        const cursor = answer.cursor
         if (wantsStream) {
-          if (!res.writableEnded) {
-            res.write(`event: result\ndata: ${JSON.stringify({ jsonrpc: '2.0', id, result })}\n\n`)
+          if (!res.writableEnded && !res.destroyed) {
+            writeAcpFrame(res, `id: ${cursor}\nevent: result\ndata: ${JSON.stringify({ jsonrpc: '2.0', id, result })}\n\n`)
             res.end()
           }
         } else {
@@ -539,10 +571,15 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
         let cancelled = 0
         for (const [id, target] of pending) {
           if (!target.acpSessionId) continue
-          if (wanted && target.acpSessionId !== wanted) continue
-          if (sendChannel('workspace:remote:cancel', { id })) cancelled += 1
+          if (wanted && target.acpSessionId !== wanted && target.boundSessionId !== wanted) continue
+          if (!target.cancelling && sendChannel('workspace:remote:cancel', { id })) {
+            target.cancelling = true
+            target.events?.({ sessionUpdate: 'cancel_requested' })
+            cancelled += 1
+          }
         }
-        ok({ cancelled: cancelled > 0 })
+        if (notification) { res.writeHead(202); res.end() }
+        else ok({ cancelled: cancelled > 0 })
         return
       }
       if (method === 'session/close') {
@@ -568,7 +605,7 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
         let closedRequests = 0
         for (const [id, target] of [...pending]) {
           if (!target.acpSessionId) continue
-          if (targetSession && target.acpSessionId !== targetSession) continue
+          if (targetSession && target.acpSessionId !== targetSession && target.boundSessionId !== targetSession) continue
           pending.delete(id)
           target.resolve?.('Session closed.', 'cancelled')
           closedRequests += 1
@@ -608,7 +645,10 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
     if (server) return
     try {
       server = createServer((req, res) => {
-        void handleRequest(req, res).catch(() => sendJson(res, 500, { ok: false, error: 'Internal error' }))
+        void handleRequest(req, res).catch(() => {
+          if (res.headersSent) res.destroy()
+          else sendJson(res, 500, { ok: false, error: 'Internal error' })
+        })
       })
       server.on('error', (error) => {
         lastError = error.message
@@ -876,7 +916,7 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
     const target = pending.get(id)
     if (!target) return false
     pending.delete(id)
-    target.resolve?.(text)
+    target.resolve?.(text, target.cancelling ? 'cancelled' : 'end_turn')
     if (target.reply) await target.reply(text)
     else if (target.chatId) await telegramReply(target.chatId, text)
     return true
@@ -907,6 +947,9 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
         settle({ ok: false, error: 'VibeCode2 is shutting down.', reason: 'window-closed' })
       }
       controlPending.clear()
+      for (const entry of pending.values()) entry.cleanup?.()
+      pending.clear()
+      journal.close()
       ipcMain.removeHandler('remote:status')
       ipcMain.removeHandler('remote:configure')
       ipcMain.removeHandler('remote:event')
