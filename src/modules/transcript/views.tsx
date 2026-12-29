@@ -43,6 +43,7 @@ export interface TranscriptActions {
   onDecidePatch?: (requestId: string, decision: PatchDecision) => void
   /** Persist a suggested rule (the approval row then allows this call once). */
   onAddRule?: (rule: PermissionRule) => void
+  onForkTurn?: (turnId: string) => void
 }
 
 export interface TranscriptProps extends TranscriptActions {
@@ -639,11 +640,13 @@ function reasonMeta(reason: string): { label: string; tone: BadgeTone } {
 const TurnFooterView = memo(function TurnFooterView({
   block,
   verbosity,
-  modelName
+  modelName,
+  onFork
 }: {
   block: FooterBlock
   verbosity: Verbosity
   modelName?: string
+  onFork?: (turnId: string) => void
 }) {
   const meta = reasonMeta(block.reason)
   const duration = formatDuration(block.durationMs)
@@ -666,6 +669,17 @@ const TurnFooterView = memo(function TurnFooterView({
         ) : null}
         {model ? <span className="vc-turn-footer__model">{model}</span> : null}
       </span>
+      {onFork ? (
+        <button
+          type="button"
+          className="vc-turn-footer__fork"
+          data-testid="fork-turn"
+          title="Fork a new chat from this turn"
+          onClick={() => onFork(block.turnId)}
+        >
+          Fork
+        </button>
+      ) : null}
     </div>
   )
 })
@@ -730,7 +744,7 @@ function renderBlock(
     case 'info':
       return <InfoRowView key={block.id} block={block} verbosity={verbosity} />
     case 'footer':
-      return <TurnFooterView key={block.id} block={block} verbosity={verbosity} modelName={modelName} />
+      return <TurnFooterView key={block.id} block={block} verbosity={verbosity} modelName={modelName} onFork={actions.onForkTurn} />
     case 'error':
       return <ErrorView key={block.id} block={block} />
     case 'diff':
@@ -751,10 +765,11 @@ export function Transcript({
   onDecideApproval,
   onDecidePatch,
   onAddRule,
+  onForkTurn,
   follow = false
 }: TranscriptProps) {
   const verbosity = effectiveVerbosity(view)
-  const actions: TranscriptActions = { onAnswer, onDecideApproval, onDecidePatch, onAddRule }
+  const actions: TranscriptActions = { onAnswer, onDecideApproval, onDecidePatch, onAddRule, onForkTurn }
   const scrollerRef = useRef<HTMLDivElement>(null)
   const stuckRef = useRef(true)
 

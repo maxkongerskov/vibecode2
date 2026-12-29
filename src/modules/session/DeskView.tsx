@@ -79,6 +79,7 @@ export interface DeskViewProps {
   hint?: ReactNode
   /** Called after a message is accepted (the shell titles an untitled chat from it). */
   onFirstMessage?(text: string): void
+  onForkTurn?(turnId: string): void
 }
 
 function useLiveClock(active: boolean): number {
@@ -114,7 +115,8 @@ export function DeskView({
   onBlocked,
   onBrowseVisit,
   hint = 'Phase 7 gate · live desk · local or provider models',
-  onFirstMessage
+  onFirstMessage,
+  onForkTurn
 }: DeskViewProps) {
   const blockedRef = useRef(onBlocked)
   blockedRef.current = onBlocked
@@ -497,6 +499,7 @@ export function DeskView({
             void ctrl.approvePatch(requestId, decision)
           }}
           onAddRule={onOpenPermissions || onRulesChange ? addRule : undefined}
+          onForkTurn={onForkTurn}
         />
         <div className="vc-desk__dock">
           {problemsOpen ? (

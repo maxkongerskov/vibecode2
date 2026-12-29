@@ -676,6 +676,70 @@ export class WorkspaceController {
     return { ok: true, session: copy }
   }
 
+  /** Fork a new chat containing the transcript up to and including `turnId`. */
+  async forkSessionAtTurn(sessionId: string, turnId: string): Promise<NewSessionResult> {
+    const bridge = this.bridge
+    const source = this.state.sessions.find((session) => session.id === sessionId)
+    if (!bridge || !source) return { ok: false, error: 'No such chat.' }
+    await this.flush()
+    const conversation = await bridge.getConversation(sessionId).catch(() => null)
+    if (!conversation) return { ok: false, error: 'No stored transcript to fork.' }
+    const blocks = conversation.blocks as Array<{ id?: string; kind?: string; turnId?: string }>
+    let end = -1
+    for (let index = blocks.length - 1; index >= 0; index -= 1) {
+      if (blocks[index]?.turnId === turnId) {
+        end = index
+        break
+      }
+    }
+    if (end < 0) return { ok: false, error: 'That turn is no longer in the transcript.' }
+    const prefix = blocks.slice(0, end + 1)
+    const keepUsers = prefix.filter((block) => block.kind === 'user').length
+    let engineMessages: string | undefined
+    if (conversation.engineMessages) {
+      try {
+        const messages = JSON.parse(conversation.engineMessages) as Array<{ role?: string }>
+        const sliced: unknown[] = []
+        let users = 0
+        for (const message of messages) {
+          if (message.role === 'user') {
+            if (users >= keepUsers) break
+            users += 1
+          }
+          sliced.push(message)
+        }
+        engineMessages = JSON.stringify(sliced)
+      } catch {
+        engineMessages = undefined
+      }
+    }
+    const newSessionId = this.makeSessionId()
+    const now = this.now()
+    const copy: WorkspaceSession = {
+      ...source,
+      id: newSessionId,
+      title: `${source.title} (fork)`.slice(0, 200),
+      worktree: null,
+      workdir: source.projectRoot,
+      createdAt: now,
+      updatedAt: now
+    }
+    const saved = await bridge.putSession(copy, {
+      version: 1,
+      id: newSessionId,
+      savedAt: now,
+      blocks: prefix as never[],
+      ...(engineMessages ? { engineMessages } : {})
+    })
+    if (!saved) return { ok: false, error: 'Could not save the fork.' }
+    this.set({
+      sessions: sortSessions([copy, ...this.state.sessions]),
+      activeSessionId: newSessionId,
+      activeProjectId: copy.projectId
+    })
+    return { ok: true, session: copy }
+  }
+
   async deleteSession(sessionId: string): Promise<boolean> {
     const bridge = this.bridge
     const record = this.state.sessions.find((session) => session.id === sessionId)

@@ -67,6 +67,7 @@ interface DeskHostProps {
   onCapabilities(report: EngineReport | null): void
   onOpenPermissions(): void
   onBlocked(entry: BlockedEntry): void
+  onForkTurn(turnId: string): void
 }
 
 /** One chat's live desk: its own DeskController over the workspace mode store. */
@@ -85,7 +86,8 @@ function DeskHost({
   onCapabilitiesReady,
   onCapabilities,
   onOpenPermissions,
-  onBlocked
+  onBlocked,
+  onForkTurn
 }: DeskHostProps) {
   // Freeze the connect inputs the chat was opened with. The desk checkpoints its active
   // model (and resolved backend) back into the session record; feeding those store
@@ -146,6 +148,7 @@ function DeskHost({
         })
       }
       hint="Local servers or your own provider keys · this chat is saved on this Mac"
+      onForkTurn={onForkTurn}
     />
   )
 }
@@ -644,6 +647,12 @@ export function WorkspaceShell() {
             onRulesChange={(next) => void saveRules(rulesRoot, next)}
             onOpenPermissions={() => setPermissionsOpen(true)}
             onBlocked={recordBlocked}
+            onForkTurn={(turnId) => {
+              void controller.forkSessionAtTurn(activeSession.id, turnId).then((result) => {
+                if (!result.ok) toast.push(result.error ?? 'Could not fork this chat.', 'err')
+                else if (result.session) toast.push('Forked chat from that turn.', 'ok')
+              })
+            }}
           />
         ) : activeSession ? (
           <div className="vc-shell__restoring" data-testid="shell-restoring">
