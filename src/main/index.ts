@@ -7,6 +7,7 @@ import { registerEngineIpc, type EngineIpc } from './engine-ipc'
 import { registerWorkspaceIpc, ensureStoreDir, type WorkspaceIpc } from './workspace-ipc'
 import { registerRemoteIpc, type RemoteIpc } from './remote-ipc'
 import { registerMcpOAuth, type McpOAuthIpc } from './mcp-oauth'
+import { registerMcpTaskIpc, type McpTaskIpc } from './mcp-tasks'
 import { runModesSmoke } from './desk-smoke'
 import { runPermissionsSmoke } from './permissions-smoke'
 import { runSettingsSmoke } from './settings-smoke'
@@ -455,6 +456,7 @@ let engineIpc: EngineIpc | null = null
 let workspaceIpc: WorkspaceIpc | null = null
 let remoteIpc: RemoteIpc | null = null
 let mcpOAuthIpc: McpOAuthIpc | null = null
+let mcpTaskIpc: McpTaskIpc | null = null
 /** Diagnostics for the Phase-5 smoke: the validated commands the renderer sent. */
 const smokeCommands: EngineCommand[] = []
 /** Scratch store created for a smoke that did not bring its own VIBECODE2_STORE_DIR. */
@@ -505,6 +507,10 @@ void app.whenReady().then(() => {
     storeDir,
     getWindow: () => BrowserWindow.getAllWindows()[0] ?? null
   })
+  mcpTaskIpc = registerMcpTaskIpc({
+    getWindow: () => BrowserWindow.getAllWindows()[0] ?? null,
+    authorizationHeader: (id, url) => mcpOAuthIpc?.authorizationHeader(id, url) ?? null
+  })
   const win = createWindow()
   if (isSmoke) {
     win.webContents.once('did-finish-load', () => {
@@ -552,6 +558,8 @@ app.on('will-quit', () => {
   remoteIpc = null
   mcpOAuthIpc?.dispose()
   mcpOAuthIpc = null
+  mcpTaskIpc?.dispose()
+  mcpTaskIpc = null
   if (smokeScratchStore) {
     try {
       rmSync(smokeScratchStore, { recursive: true, force: true })

@@ -336,6 +336,11 @@ export interface WorkspaceBridge {
   probeMcp(server: MCPServerSpecView): Promise<McpProbeResultView>
   mcpOAuthStatus(id: string, url?: string): Promise<{ signedIn: boolean; expiresAt: number | null }>
   mcpOAuthBegin(id: string, url?: string): Promise<{ ok: boolean; error?: string }>
+  startMcpTask(server: MCPServerSpecView, tool: string, args: Record<string, unknown>): Promise<McpTaskStartView>
+  cancelMcpTask(id: string): Promise<boolean>
+  listMcpTasks(): Promise<McpTaskView[]>
+  clearMcpTasks(): Promise<boolean>
+  onMcpTaskUpdate?(listener: (task: McpTaskView) => void): () => void
   remoteStatus(): Promise<RemoteStatusView>
   remoteConfigure(patch: Record<string, unknown>): Promise<RemoteStatusView>
   remoteReply(id: string, text: string): Promise<boolean>
@@ -381,6 +386,28 @@ export interface RemoteMessageView {
   chatId: string | null
   text: string
   sessionId: string | null
+}
+
+export type McpTaskStatusView = 'running' | 'completed' | 'failed' | 'cancelled'
+
+export interface McpTaskView {
+  id: string
+  serverId: string
+  tool: string
+  status: McpTaskStatusView
+  taskId?: string
+  progress?: number
+  statusMessage?: string
+  result?: string
+  error?: string
+  startedAt: number
+  updatedAt: number
+}
+
+export interface McpTaskStartView {
+  ok: boolean
+  task?: McpTaskView
+  error?: string
 }
 
 export interface McpProbeResultView {

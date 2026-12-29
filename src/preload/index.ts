@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { ServerMessage } from '@modules/protocol'
-import type { EngineBridge, EngineExitInfo, VibeBridge, WorkspaceBridge } from './api'
+import type { EngineBridge, EngineExitInfo, McpTaskView, VibeBridge, WorkspaceBridge } from './api'
 
 // The bridge surface. Nothing in the renderer spawns a process or touches the
 // filesystem: everything goes through these channels, validated again in main.
@@ -91,6 +91,15 @@ const workspace: WorkspaceBridge = {
   probeMcp: (server) => ipcRenderer.invoke('workspace:mcp:probe', server),
   mcpOAuthStatus: (id, url) => ipcRenderer.invoke('mcp:oauth:status', id, url),
   mcpOAuthBegin: (id, url) => ipcRenderer.invoke('mcp:oauth:begin', id, url),
+  startMcpTask: (server, tool, args) => ipcRenderer.invoke('mcp:task:start', server, tool, args),
+  cancelMcpTask: (id) => ipcRenderer.invoke('mcp:task:cancel', id),
+  listMcpTasks: () => ipcRenderer.invoke('mcp:task:list'),
+  clearMcpTasks: () => ipcRenderer.invoke('mcp:task:clear'),
+  onMcpTaskUpdate: (listener) => {
+    const wrapped = (_event: IpcRendererEvent, task: McpTaskView) => listener(task)
+    ipcRenderer.on('mcp:task:update', wrapped)
+    return () => ipcRenderer.removeListener('mcp:task:update', wrapped)
+  },
   remoteStatus: () => ipcRenderer.invoke('remote:status'),
   listPlugins: (root) => ipcRenderer.invoke('workspace:plugins:list', root),
   remoteConfigure: (patch) => ipcRenderer.invoke('remote:configure', patch),

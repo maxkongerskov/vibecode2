@@ -68,4 +68,61 @@ describe('local remote API', () => {
     configure({} as never, { enabled: false })
     ipc.dispose()
   })
+
+  it('polls Telegram updates, respects the allowed chat and relays replies', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibecode2-telegram-'))
+    dirs.push(dir)
+    const { registerRemoteIpc } = await import('../src/main/remote-ipc')
+    const messages: Array<{ id: string; chatId: string | null; text: string }> = []
+    const sent: Array<{ url: string; body: unknown }> = []
+    let updatesServed = 0
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.includes('/getUpdates')) {
+        updatesServed += 1
+        const result = updatesServed === 1
+          ? [
+              { update_id: 10, message: { chat: { id: 42 }, text: 'hello from telegram' } },
+              { update_id: 11, message: { chat: { id: 99 }, text: 'blocked chat' } }
+            ]
+          : []
+        return new Response(JSON.stringify({ ok: true, result }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      if (url.includes('/sendMessage')) {
+        sent.push({ url, body: JSON.parse(String(init?.body ?? '{}')) })
+        return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      return new Response('not found', { status: 404 })
+    })
+    const win = {
+      isDestroyed: () => false,
+      webContents: {
+        send: (channel: string, payload: { id: string; chatId: string | null; text: string }) => {
+          if (channel === 'workspace:remote:message') messages.push(payload)
+        }
+      }
+    }
+    const ipc = registerRemoteIpc({ storeDir: dir, getWindow: () => win as never, pollIntervalMs: 25 })
+    const port = await freePort()
+    handlers.get('remote:configure')!({} as never, {
+      enabled: true,
+      port,
+      token: 'telegram-test-token-0123456789',
+      telegramBotToken: '123:abc',
+      telegramChatId: '42'
+    })
+    const started = Date.now()
+    while (messages.length === 0 && Date.now() - started < 4000) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ chatId: '42', text: 'hello from telegram' })
+    const replied = await handlers.get('remote:reply')!({} as never, messages[0].id, 'assistant reply')
+    expect(replied).toBe(true)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.body).toEqual({ chat_id: '42', text: 'assistant reply' })
+    handlers.get('remote:configure')!({} as never, { enabled: false })
+    fetchSpy.mockRestore()
+    ipc.dispose()
+  })
 })

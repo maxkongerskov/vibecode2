@@ -28,6 +28,8 @@ export interface RemoteStatus {
 export interface RemoteIpcOptions {
   storeDir: string
   getWindow(): BrowserWindow | null
+  /** Telegram poll cadence; tests shorten it. */
+  pollIntervalMs?: number
 }
 
 export interface RemoteIpc {
@@ -209,7 +211,7 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
     }
     if (config.enabled && config.telegramBotToken) {
       void pollTelegram()
-      telegramTimer = setInterval(() => void pollTelegram(), 4000)
+      telegramTimer = setInterval(() => void pollTelegram(), options.pollIntervalMs ?? 4000)
     }
   }
 

@@ -231,6 +231,28 @@ export interface RemoteMessage {
   sessionId: string | null
 }
 
+export type McpTaskStatus = 'running' | 'completed' | 'failed' | 'cancelled'
+
+export interface McpTask {
+  id: string
+  serverId: string
+  tool: string
+  status: McpTaskStatus
+  taskId?: string
+  progress?: number
+  statusMessage?: string
+  result?: string
+  error?: string
+  startedAt: number
+  updatedAt: number
+}
+
+export interface McpTaskStartResult {
+  ok: boolean
+  task?: McpTask
+  error?: string
+}
+
 export interface McpProbeResult {
   ok: boolean
   serverId: string
@@ -332,6 +354,11 @@ export interface WorkspaceBridge {
   probeMcp?(server: { id: string; transport: 'stdio' | 'http' | 'sse'; command?: string; args?: string[]; url?: string; env?: { name: string; value: string }[]; enabled: boolean }): Promise<McpProbeResult>
   mcpOAuthStatus?(id: string, url?: string): Promise<{ signedIn: boolean; expiresAt: number | null }>
   mcpOAuthBegin?(id: string, url?: string): Promise<{ ok: boolean; error?: string }>
+  startMcpTask?(server: { id: string; transport: 'stdio' | 'http' | 'sse'; command?: string; args?: string[]; url?: string; env?: { name: string; value: string }[]; enabled: boolean }, tool: string, args: Record<string, unknown>): Promise<McpTaskStartResult>
+  cancelMcpTask?(id: string): Promise<boolean>
+  listMcpTasks?(): Promise<McpTask[]>
+  clearMcpTasks?(): Promise<boolean>
+  onMcpTaskUpdate?(listener: (task: McpTask) => void): () => void
   remoteStatus?(): Promise<RemoteStatus>
   remoteConfigure?(patch: Record<string, unknown>): Promise<RemoteStatus>
   remoteReply?(id: string, text: string): Promise<boolean>

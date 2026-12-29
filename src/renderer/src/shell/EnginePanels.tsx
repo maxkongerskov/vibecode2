@@ -51,6 +51,7 @@ import {
   type HookDraft,
   type McpDraft,
   type McpProbeResult,
+  type McpTask,
   type ProjectAgent,
   type ProjectPlugin,
   type ProjectDocKind,
@@ -796,6 +797,202 @@ export function RemotePanel() {
 
 /* ── MCP ────────────────────────────────────────────────────────────────────── */
 
+function McpTasksSection({
+  settings,
+  probes
+}: {
+  settings: WorkspaceEngineSettings
+  probes: Record<string, McpProbeResult | 'loading'>
+}) {
+  const toast = useToast()
+  const [tasks, setTasks] = useState<McpTask[]>([])
+  const [serverId, setServerId] = useState('')
+  const [tool, setTool] = useState('')
+  const [args, setArgs] = useState('{}')
+  const [starting, setStarting] = useState(false)
+
+  useEffect(() => {
+    const workspace = windowWorkspace()
+    if (!workspace) return
+    void workspace.listMcpTasks?.().then((list) => setTasks(list)).catch(() => undefined)
+    return workspace.onMcpTaskUpdate?.((task) => {
+      setTasks((current) => {
+        const index = current.findIndex((entry) => entry.id === task.id)
+        if (index < 0) return [task, ...current].slice(0, 30)
+        const next = current.slice()
+        next[index] = task
+        return next
+      })
+    })
+  }, [])
+
+  const selected = settings.mcp.find((server) => server.id === serverId) ?? settings.mcp[0]
+  useEffect(() => {
+    if (!serverId && settings.mcp[0]) setServerId(settings.mcp[0].id)
+  }, [serverId, settings.mcp])
+
+  const probe = selected ? probes[selected.id] : undefined
+  const knownTools = probe && probe !== 'loading' && probe.ok
+    ? [...(probe.taskTools ?? []), ...probe.tools.filter((name) => !(probe.taskTools ?? []).includes(name))]
+    : []
+
+  const start = (): void => {
+    const workspace = windowWorkspace()
+    const server = settings.mcp.find((entry) => entry.id === serverId) ?? settings.mcp[0]
+    if (!workspace?.startMcpTask || !server) return
+    if (!tool.trim()) {
+      toast.push('Enter the MCP tool name to run.', 'err')
+      return
+    }
+    let parsed: Record<string, unknown>
+    try {
+      const value = JSON.parse(args.trim() || '{}') as unknown
+      if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('not an object')
+      parsed = value as Record<string, unknown>
+    } catch {
+      toast.push('Tool arguments must be a JSON object.', 'err')
+      return
+    }
+    setStarting(true)
+    void workspace
+      .startMcpTask(server, tool.trim(), parsed)
+      .then((result) => {
+        setStarting(false)
+        if (!result.ok) {
+          toast.push(result.error ?? 'MCP task failed to start.', 'err')
+          return
+        }
+        if (result.task) {
+          setTasks((current) => {
+            const index = current.findIndex((entry) => entry.id === result.task!.id)
+            if (index < 0) return [result.task!, ...current]
+            const next = current.slice()
+            next[index] = result.task!
+            return next
+          })
+        }
+      })
+      .catch(() => {
+        setStarting(false)
+        toast.push('MCP task failed to start.', 'err')
+      })
+  }
+
+  const cancel = (id: string): void => {
+    void windowWorkspace()?.cancelMcpTask?.(id).catch(() => undefined)
+  }
+
+  return (
+    <div className="vc-engine__files" data-testid="mcp-tasks">
+      <h4 className="vc-engine__subheading">Long-running tasks</h4>
+      <p className="vc-engine__note">
+        Run a task-capable MCP tool with <code>tasks/get</code> polling, <code>tasks/result</code> and{' '}
+        <code>tasks/cancel</code>. Supports stdio and streamable HTTP servers.
+      </p>
+      {settings.mcp.length === 0 ? (
+        <p className="vc-engine__empty" data-testid="mcp-tasks-empty">Add an MCP server first.</p>
+      ) : (
+        <div className="vc-engine__form" data-testid="mcp-task-form">
+          <label className="vc-engine__field">
+            <span>Server</span>
+            <select
+              data-testid="mcp-task-server"
+              value={selected?.id ?? ''}
+              onChange={(event) => setServerId(event.target.value)}
+            >
+              {settings.mcp.map((server) => (
+                <option key={server.id} value={server.id}>
+                  {server.id} ({mcpTransportLabel(server.transport)})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="vc-engine__field">
+            <span>Tool</span>
+            <input
+              data-testid="mcp-task-tool"
+              list="mcp-task-tool-list"
+              value={tool}
+              placeholder={knownTools[0] ?? 'tool_name'}
+              onChange={(event) => setTool(event.target.value)}
+            />
+            <datalist id="mcp-task-tool-list">
+              {knownTools.map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
+          </label>
+          <label className="vc-engine__field vc-engine__field--wide">
+            <span>Arguments (JSON)</span>
+            <textarea
+              data-testid="mcp-task-args"
+              rows={2}
+              value={args}
+              onChange={(event) => setArgs(event.target.value)}
+            />
+          </label>
+          <div className="vc-engine__form-actions">
+            <Button
+              size="sm"
+              variant="primary"
+              data-testid="mcp-task-start"
+              disabled={starting || !selected}
+              onClick={start}
+            >
+              {starting ? 'Starting…' : 'Start task'}
+            </Button>
+            {tasks.some((task) => task.status !== 'running') ? (
+              <Button
+                size="sm"
+                variant="quiet"
+                data-testid="mcp-task-clear"
+                onClick={() => {
+                  void windowWorkspace()?.clearMcpTasks?.().then(() => {
+                    setTasks((current) => current.filter((task) => task.status === 'running'))
+                  }).catch(() => undefined)
+                }}
+              >
+                Clear finished
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      )}
+      {tasks.length > 0 ? (
+        <div data-testid="mcp-task-list">
+          {tasks.map((task) => (
+            <div className="vc-engine__row" key={task.id} data-testid="mcp-task-row" data-status={task.status}>
+              <div className="vc-engine__row-main">
+                <code className="vc-engine__name">{task.serverId}</code>
+                <span className="vc-engine__cmd">{task.tool}</span>
+                <span className="vc-docs__state">
+                  {task.status}
+                  {task.statusMessage ? ` · ${task.statusMessage}` : ''}
+                  {typeof task.progress === 'number' ? ` · ${Math.round(task.progress * 100)}%` : ''}
+                </span>
+                {task.result ? (
+                  <pre className="vc-docs__state" data-testid="mcp-task-result">{task.result}</pre>
+                ) : null}
+                {task.error ? <div className="vc-engine__notice" role="alert">{task.error}</div> : null}
+              </div>
+              {task.status === 'running' ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  data-testid="mcp-task-cancel"
+                  onClick={() => cancel(task.id)}
+                >
+                  Cancel
+                </Button>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 export function McpPanel({
   settings,
   report,
@@ -1043,6 +1240,7 @@ export function McpPanel({
           title="Also loaded from"
         />
       ) : null}
+      <McpTasksSection settings={settings} probes={probes} />
     </>
   )
 }
