@@ -585,6 +585,41 @@ export function WorkspaceShell() {
     if (pruned !== engineSettings) void saveEngineSettings(rulesRoot, pruned)
   }, [report, rulesRoot, engineSettings, saveEngineSettings])
 
+  // Picking a provider switches the open chat as well as the default for new chats. Other
+  // chats keep their own backend; when the open chat reconnects it keeps its transcript and
+  // engine history, and the new backend picks one of its own models.
+  const applyProviderChange = useCallback(
+    async (change: () => Promise<void>): Promise<void> => {
+      const activeId = controller.getSnapshot().activeSessionId
+      const before = controller.getSnapshot().settings.backend
+      await change()
+      const after = controller.getSnapshot().settings.backend
+      if (activeId && (before.kind !== after.kind || before.baseURL !== after.baseURL)) {
+        const switched = await controller.setSessionBackend(activeId, after)
+        if (switched) setProviderEpoch((value) => value + 1)
+      }
+    },
+    [controller]
+  )
+  const switchProvider = useCallback(
+    (kind: BackendKind) => {
+      void applyProviderChange(() => controller.setDefaultBackend(kind))
+    },
+    [applyProviderChange, controller]
+  )
+  const changeBackendURL = useCallback(
+    (url: string) => {
+      void applyProviderChange(() => controller.setBackendURL(url))
+    },
+    [applyProviderChange, controller]
+  )
+  const changeCloudProviders = useCallback(
+    (enabled: boolean) => {
+      void applyProviderChange(() => controller.setAllowCloudProviders(enabled))
+    },
+    [applyProviderChange, controller]
+  )
+
   if (!ws.loaded) {
     return (
       <div className="vc-shell vc-shell--loading" data-testid="shell" data-loaded="false">
@@ -649,41 +684,6 @@ export function WorkspaceShell() {
       : []),
     { id: 'settings', label: 'Open settings', icon: 'settings', run: () => setSettingsOpen(true) }
   ]
-
-  // Picking a provider switches the open chat as well as the default for new chats. Other
-  // chats keep their own backend; when the open chat reconnects it keeps its transcript and
-  // engine history, and the new backend picks one of its own models.
-  const applyProviderChange = useCallback(
-    async (change: () => Promise<void>): Promise<void> => {
-      const activeId = controller.getSnapshot().activeSessionId
-      const before = controller.getSnapshot().settings.backend
-      await change()
-      const after = controller.getSnapshot().settings.backend
-      if (activeId && (before.kind !== after.kind || before.baseURL !== after.baseURL)) {
-        const switched = await controller.setSessionBackend(activeId, after)
-        if (switched) setProviderEpoch((value) => value + 1)
-      }
-    },
-    [controller]
-  )
-  const switchProvider = useCallback(
-    (kind: BackendKind) => {
-      void applyProviderChange(() => controller.setDefaultBackend(kind))
-    },
-    [applyProviderChange, controller]
-  )
-  const changeBackendURL = useCallback(
-    (url: string) => {
-      void applyProviderChange(() => controller.setBackendURL(url))
-    },
-    [applyProviderChange, controller]
-  )
-  const changeCloudProviders = useCallback(
-    (enabled: boolean) => {
-      void applyProviderChange(() => controller.setAllowCloudProviders(enabled))
-    },
-    [applyProviderChange, controller]
-  )
 
   const restoreReady = activeSession !== null && restore?.sessionId === activeSession.id
 
