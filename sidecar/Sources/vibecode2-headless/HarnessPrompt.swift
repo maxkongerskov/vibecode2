@@ -16,7 +16,7 @@ enum HarnessPrompt {
             "- Finish with a concise summary: what changed, how it was verified, and any remaining caveat."
         ]
         if hasCuaDriver {
-            lines.append("- Computer use: use ONLY `cua_driver__apps`, `cua_driver__computer` and `cua_driver__browser` MCP tools. Never run `cua-driver` via `run_shell` — CLI calls hang in the sandbox. Follow the loaded `cua-driver` skill.")
+            lines.append("- Computer use: use ONLY `cua_driver__apps`, `cua_driver__computer` and `cua_driver__browser` MCP tools. Never run `cua-driver` via `run_shell` — CLI calls hang in the sandbox. Bring the app visibly to the front with `apps` `focus:true` and follow the loaded `cua-driver` skill; prefer visible point actions when coordinates are clear.")
         } else {
             lines.append("- Computer use is not enabled in this chat unless `cua_driver__apps` / `cua_driver__computer` appear in your tool list; if asked, tell the user to enable Settings → Computer. Never invoke `cua-driver` through `run_shell`.")
         }

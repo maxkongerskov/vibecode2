@@ -605,10 +605,15 @@ enum EngineSkills {
 
 Use this when the user asks you to operate or automate a real Mac app through cua_driver.
 
-1. Select the app with `apps` (`{"select":PID}` or `{"launch":"Name"}`), then observe with
-   `computer({})`. The result is a single-use `view` number, numbered controls, and a screenshot.
+1. Select the app and bring it visibly to the front with `apps`
+   (`{"select":PID,"focus":true}` or `{"launch":"Name","focus":true}`), then observe with
+   `computer({})`. Do not leave the target app behind other windows; you should be able to see
+   the window change as you act. If `focus:true` is refused, tell the user visible control is blocked.
 2. Include `"view": N` on every action call. Batch up to 12 known actions in `actions`.
-   Prefer `{"click":{"row":N}}` or `{"click":{"name":"Exact label"}}` over pixel points.
+   Prefer `{"click":{"point":[x,y]}}` using coordinates from the returned screenshot when the
+   target is visually clear — this drives the visible agent cursor like a human. Use
+   `{"click":{"row":N}}` or `{"click":{"name":"Exact label"}}` when a point is ambiguous or the
+   window is newly opened/focused. Text: click/type at the field point or `insert` after focusing it.
 3. Keyboard: `key` only supports enter, tab, escape, space, backspace, delete, home, end,
    pageup, pagedown, up, down, left, right. For shortcuts like New Note use an exact menu path:
    `{"menu":["File","New Note"]}`. `shortcut` only supports find, select_all, save, undo.
