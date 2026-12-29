@@ -133,6 +133,8 @@ export function sessionTitleFor(text: string, max = 48): string {
 }
 
 const DEFAULT_TITLE = 'New chat'
+/** Sessions without a bound folder live in `<store>/scratch` under this synthetic project id. */
+export const UNBOUND_PROJECT_ID = 'unbound'
 
 function isDefaultTitle(title: string): boolean {
   return title === DEFAULT_TITLE || title.trim().length === 0
@@ -587,15 +589,18 @@ export class WorkspaceController {
   async createSession(input: NewSessionInput = {}): Promise<NewSessionResult> {
     const bridge = this.bridge
     if (!bridge) return { ok: false, error: 'The workspace store is unavailable.' }
-    const project = this.state.projects.find((entry) => entry.id === (input.projectId ?? this.state.activeProjectId))
-    if (!project) return { ok: false, error: 'Bind a project folder first.' }
+    const requestedProjectId = input.projectId ?? this.state.activeProjectId
+    const project = this.state.projects.find((entry) => entry.id === requestedProjectId) ?? null
+    const scratchRoot = `${this.state.storePath.replace(/\/+$/, '')}/scratch`
+    const root = project ? project.root : scratchRoot
+    if (!project && !this.state.storePath) return { ok: false, error: 'The workspace store has no scratch folder.' }
     const id = this.makeSessionId()
     const now = this.now()
-    const modes = parseModes(this.state.modes[project.root])
+    const modes = parseModes(this.state.modes[root])
     const backend = input.backend ?? this.state.settings.backend
     let worktree: WorkspaceWorktree | null = null
     let notice: string | undefined
-    if (project.gitRoot && project.isolateByDefault) {
+    if (project?.gitRoot && project.isolateByDefault) {
       const created = await bridge.createWorktree(project.id, id)
       if (created.ok && created.worktree) worktree = created.worktree
       else notice = created.error ?? 'Could not create a worktree — this chat runs on the project folder instead.'
@@ -603,9 +608,9 @@ export class WorkspaceController {
     const session: WorkspaceSession = {
       id,
       title: input.title?.trim() || DEFAULT_TITLE,
-      projectId: project.id,
-      projectRoot: project.root,
-      workdir: worktree?.path ?? project.root,
+      projectId: project?.id ?? UNBOUND_PROJECT_ID,
+      projectRoot: root,
+      workdir: worktree?.path ?? root,
       worktree,
       backend,
       modelId: input.modelId ?? null,
@@ -621,7 +626,7 @@ export class WorkspaceController {
     this.set({
       sessions: sortSessions([session, ...this.state.sessions]),
       activeSessionId: id,
-      activeProjectId: project.id
+      activeProjectId: project?.id ?? UNBOUND_PROJECT_ID
     })
     return { ok: true, session, ...(notice ? { notice } : {}) }
   }

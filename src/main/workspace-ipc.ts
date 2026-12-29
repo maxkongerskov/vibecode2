@@ -131,6 +131,7 @@ function projectIdFor(root: string): string {
 
 export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc {
   const store = new WorkspaceStore(options.storeDir)
+  mkdirSync(join(store.storePath, 'scratch'), { recursive: true })
   const terminals = new Map<string, ChildProcessWithoutNullStreams>()
 
   const sessionFor = (raw: unknown): SessionRecord | null => {
@@ -236,6 +237,13 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
   const sessionPutValid = (input: { record: SessionRecord; conversation?: { id: string } } | null): boolean => {
     if (!input) return false
     const { record } = input
+    if (record.projectId === 'unbound') {
+      const scratch = resolve(join(store.storePath, 'scratch'))
+      if (record.worktree !== null) return false
+      if (resolve(record.projectRoot) !== scratch || resolve(record.workdir) !== scratch) return false
+      if (input.conversation && input.conversation.id !== record.id) return false
+      return true
+    }
     const project = store.readProjects().find((entry) => entry.id === record.projectId)
     if (!project) return false
     if (record.projectRoot !== project.root) return false
@@ -661,4 +669,5 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
 export async function ensureStoreDir(dir: string): Promise<void> {
   await mkdir(dir, { recursive: true })
   if (!existsSync(join(dir, 'conversations'))) await mkdir(join(dir, 'conversations'), { recursive: true })
+  if (!existsSync(join(dir, 'scratch'))) await mkdir(join(dir, 'scratch'), { recursive: true })
 }

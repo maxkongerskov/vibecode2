@@ -337,18 +337,27 @@ describe('WorkspaceController', () => {
   it('creates a chat on the active project with a worktree when isolation is on', async () => {
     const bridge = new FakeWorkspace()
     const controller = makeController(bridge)
-    expect((await controller.createSession()).ok).toBe(false)
+    await controller.load()
+    const unbound = await controller.createSession()
+    expect(unbound.ok).toBe(true)
+    expect(unbound.session).toMatchObject({
+      projectId: 'unbound',
+      projectRoot: '/tmp/vc2-store/scratch',
+      workdir: '/tmp/vc2-store/scratch',
+      worktree: null
+    })
+    expect(controller.getSnapshot().activeProjectId).toBe('unbound')
     const project = (await controller.addProject(GIT_ROOT)).project!
     const created = await controller.createSession()
     expect(created.ok).toBe(true)
     const session = created.session!
     expect(session.projectId).toBe(project.id)
-    expect(session.worktree?.branch).toBe('vibecode2/s-1')
-    expect(session.workdir).toBe('/tmp/vc2-store/worktrees/p-1/s-1')
+    expect(session.worktree?.branch).toBe(`vibecode2/${session.id}`)
+    expect(session.workdir).toBe(`/tmp/vc2-store/worktrees/p-1/${session.id}`)
     expect(session.title).toBe('New chat')
     expect(session.backend).toEqual({ kind: 'ollama' })
-    expect(bridge.calls).toContain('createWorktree p-1 s-1')
-    expect(bridge.store.sessions).toHaveLength(1)
+    expect(bridge.calls).toContain(`createWorktree p-1 ${session.id}`)
+    expect(bridge.store.sessions).toHaveLength(2)
 
     await controller.setProjectIsolation(project.id, false)
     const plain = await controller.createSession()

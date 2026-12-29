@@ -256,7 +256,8 @@ export async function runSessionsSmoke(win: BrowserWindow): Promise<void> {
       const ok =
         loaded &&
         emptyShown &&
-        empty.emptyTitle === 'Bind a folder to begin' &&
+        empty.emptyTitle === 'Start a chat on your own models' &&
+        empty.heroButtons.includes('New chat') &&
         empty.heroButtons.includes('Bind a project folder') &&
         bound &&
         project.projectRows.length === 1 &&

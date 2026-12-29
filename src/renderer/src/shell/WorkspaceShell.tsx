@@ -488,7 +488,7 @@ export function WorkspaceShell() {
   }
 
   const isolateActive = async (): Promise<void> => {
-    if (!activeSession) return
+    if (!activeSession || !activeProject) return
     const result = await controller.isolateSession(activeSession.id)
     if (result.ok) notify('Chat is now isolated in a worktree.', 'ok')
     else notify(result.error ?? 'Could not create a worktree.', 'err')
@@ -582,30 +582,27 @@ export function WorkspaceShell() {
     )
   }
 
-  const title =
-    activeSession && activeProject ? (
-      <TitleMenu
-        title={activeSession.title}
-        hasWorktree={activeSession.worktree !== null}
-        canIsolate={activeProject.gitRoot !== null && activeSession.worktree === null}
-        onRename={(next) => void renameActive(next)}
-        onDuplicate={() => void duplicateActive()}
-        onExport={() => void exportActive()}
-        onIsolate={() => void isolateActive()}
-        onReviewWorktree={() => setReviewSessionId(activeSession.id)}
-        onDelete={() => void deleteActive()}
-      />
-    ) : activeSession ? (
-      <span className="vc-titlemenu__title">{activeSession.title}</span>
-    ) : (
-      'VibeCode2'
-    )
+  const title = activeSession ? (
+    <TitleMenu
+      title={activeSession.title}
+      hasWorktree={activeSession.worktree !== null}
+      canIsolate={Boolean(activeProject?.gitRoot) && activeSession.worktree === null}
+      onRename={(next) => void renameActive(next)}
+      onDuplicate={() => void duplicateActive()}
+      onExport={() => void exportActive()}
+      onIsolate={() => void isolateActive()}
+      onReviewWorktree={() => setReviewSessionId(activeSession.id)}
+      onDelete={() => void deleteActive()}
+    />
+  ) : (
+    'VibeCode2'
+  )
 
   const paletteActions: PaletteAction[] = [
     {
       id: 'new-chat',
       label: 'New chat',
-      hint: activeProject ? `in ${activeProject.name}` : 'bind a project first',
+      hint: activeProject ? `in ${activeProject.name}` : 'no folder needed',
       icon: 'plus',
       run: () => void startChat()
     },
@@ -707,29 +704,19 @@ export function WorkspaceShell() {
           <div className="vc-shell__empty" data-testid="shell-empty">
             <div className="vc-shell__dragstrip" aria-hidden="true" />
             <div className="vc-shell__hero">
-              <h1 className="vc-shell__hero-title">
-                {ws.projects.length === 0 ? 'Bind a folder to begin' : 'Start a chat on your own models'}
-              </h1>
+              <h1 className="vc-shell__hero-title">Start a chat on your own models</h1>
               <p className="vc-shell__lede">
                 {ws.projects.length === 0
-                  ? 'Projects are folders on this Mac. Chats live inside them, and git projects get a worktree per chat by default.'
+                  ? 'No folder is required. Start a scratch chat now, or bind a project folder when you want file-aware work and worktrees.'
                   : 'Your chats, modes and transcripts are saved in VibeCode2’s own store. Nothing leaves this machine.'}
               </p>
               <div className="vc-shell__hero-actions">
-                {ws.projects.length === 0 ? (
-                  <Button variant="primary" icon="folder-open" data-testid="empty-bind" onClick={() => void bindProject()}>
-                    Bind a project folder
-                  </Button>
-                ) : (
-                  <Button variant="primary" icon="plus" data-testid="empty-new-chat" onClick={() => void startChat()}>
-                    New chat{activeProject ? ` in ${activeProject.name}` : ''}
-                  </Button>
-                )}
-                {ws.projects.length > 0 ? (
-                  <Button variant="ghost" icon="folder-open" onClick={() => void bindProject()}>
-                    Bind another folder
-                  </Button>
-                ) : null}
+                <Button variant="primary" icon="plus" data-testid="empty-new-chat" onClick={() => void startChat()}>
+                  New chat{activeProject ? ` in ${activeProject.name}` : ''}
+                </Button>
+                <Button variant="ghost" icon="folder-open" data-testid="empty-bind" onClick={() => void bindProject()}>
+                  {ws.projects.length === 0 ? 'Bind a project folder' : 'Bind another folder'}
+                </Button>
               </div>
               <div className="vc-shell__keys" aria-label="Shortcuts">
                 <span>
@@ -780,11 +767,11 @@ export function WorkspaceShell() {
         }}
         onClearBrowse={(root) => void controller.clearBrowse(root)}
       />
-      {activeProject ? (
+      {activeSession && rulesRoot ? (
         <PermissionsSheet
           open={permissionsOpen}
           onClose={() => setPermissionsOpen(false)}
-          projectName={activeProject.name}
+          projectName={activeProject?.name ?? 'No folder'}
           projectRoot={rulesRoot}
           rules={projectRules}
           blocked={ws.blocked}

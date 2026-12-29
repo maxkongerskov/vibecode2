@@ -89,6 +89,7 @@ export {
 } from './engine-edit'
 export {
   WorkspaceController,
+  UNBOUND_PROJECT_ID,
   applyFontScale,
   applyTheme,
   backendChoiceLabel,

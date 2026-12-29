@@ -89,7 +89,8 @@ function ChatsList({
   | 'searchResults'
 >) {
   const sessions = filterSessions(sortSessions(state.sessions), query)
-  const projectName = (id: string): string => state.projects.find((project) => project.id === id)?.name ?? ''
+  const projectName = (id: string): string =>
+    id === 'unbound' ? 'No folder' : state.projects.find((project) => project.id === id)?.name ?? ''
   const transcriptResults = query.trim().length >= 2 ? searchResults : []
   const [menu, setMenu] = useState<{ sessionId: string; x: number; y: number } | null>(null)
   const [renamingId, setRenamingId] = useState<string | null>(null)
@@ -175,8 +176,8 @@ function ChatsList({
         <div className="vc-sidebar__empty">
           {state.projects.length === 0 ? (
             <>
-              <p className="vc-sidebar__empty-text">Bind a project folder to start a chat.</p>
-              <Button variant="primary" size="sm" icon="folder-open" data-testid="sidebar-bind" onClick={onBindProject}>
+              <p className="vc-sidebar__empty-text">Start a chat now, or bind a folder when you want file context.</p>
+              <Button variant="ghost" size="sm" icon="folder-open" data-testid="sidebar-bind" onClick={onBindProject}>
                 Bind folder
               </Button>
             </>
@@ -505,8 +506,7 @@ export function Sidebar(props: SidebarProps) {
         type="button"
         className="vc-sidebar__new"
         data-testid="new-chat"
-        disabled={!state.activeProjectId}
-        title={state.activeProjectId ? 'Start a new chat' : 'Bind a project folder first'}
+        title="Start a new chat"
         onClick={onNewChat}
       >
         <Icon name="plus" size={16} />
