@@ -1,9 +1,47 @@
 import Foundation
 
-/// Codex-class harness guidance layered on top of AgentCore's baseline prompt. Kept short
-/// and model-agnostic so smaller local models still have context headroom for the task.
+/// Codex-class harness guidance layered on top of AgentCore's baseline prompt. Shared rules stay
+/// short and model-agnostic; a compact model-profile block adapts the guidance to the model's
+/// metadata (parameter count, context length, identifier) without loosening any harness or CUA
+/// rule.
 enum HarnessPrompt {
-    static func text(hasCuaDriver: Bool) -> String {
+    enum ModelProfile: String, Sendable {
+        /// Smaller local models: lean context, short steps, immediate verification.
+        case compactLocal = "compact-local"
+        /// Larger/frontier/cloud models: fuller autonomy with the same safety and verification rules.
+        case frontier
+    }
+
+    /// Strongest signals first: explicit metadata, then a size in the model identifier, then the
+    /// advertised context window, then well-known frontier family names. Unknown models default
+    /// to the conservative compact profile, matching VibeCode2's local-first defaults.
+    static func profile(
+        modelId: String,
+        parameterCountB: Double?,
+        contextLength: Int?
+    ) -> ModelProfile {
+        let id = modelId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        if let parameters = parameterCountB, parameters > 0 {
+            if parameters <= 15 { return .compactLocal }
+            if parameters >= 30 { return .frontier }
+        }
+        if let fromId = parameterCountFromIdentifier(id) {
+            if fromId <= 15 { return .compactLocal }
+            if fromId >= 30 { return .frontier }
+        }
+        if let contextLength, contextLength > 0 {
+            if contextLength <= 16_384 { return .compactLocal }
+            if contextLength >= 100_000 { return .frontier }
+        }
+        if frontierFamilies.contains(where: { id.contains($0) }) { return .frontier }
+        return .compactLocal
+    }
+
+    static func text(
+        hasCuaDriver: Bool,
+        profile: ModelProfile = .compactLocal
+    ) -> String {
         var lines = [
             "# VibeCode2 harness rules",
             "- Act through tools; never claim an inspection, edit or verification you did not perform.",
@@ -20,6 +58,40 @@ enum HarnessPrompt {
         } else {
             lines.append("- Computer use is not enabled in this chat unless `cua_driver__apps` / `cua_driver__computer` appear in your tool list; if asked, tell the user to enable Settings → Computer. Never invoke `cua-driver` through `run_shell`.")
         }
+        switch profile {
+        case .compactLocal:
+            lines.append(contentsOf: [
+                "## Model profile: compact local",
+                "- Context is tight: prefer targeted grep/glob and bounded reads (offset + maxLines); never dump whole files or trees.",
+                "- Work in short steps: a one-line plan, one focused change at a time, verify immediately, and keep replies and tool arguments short."
+            ])
+        case .frontier:
+            lines.append(contentsOf: [
+                "## Model profile: frontier",
+                "- You have a large context and reasoning budget: for multi-step work outline a brief plan, batch independent searches/reads, and carry multi-file changes through without unnecessary check-ins.",
+                "- Use the full verification loop before finishing: run the narrowest meaningful test/build, re-read or diff changed files, then summarize evidence and caveats concisely. Still bound reads and shell output."
+            ])
+        }
         return lines.joined(separator: "\n")
+    }
+
+    private static let frontierFamilies: [String] = [
+        "gpt-", "o1", "o3", "o4", "claude", "sonnet", "opus", "gemini",
+        "grok-", "deepseek", "mistral-large", "command-r-plus", "qwq-32b"
+    ]
+
+    /// Extracts a parameter count written in the identifier, e.g. `qwen3-8b`, `llama-3.3-70b`,
+    /// `gemma-3n-e4b`, `phi-4-mini`. Returns nil when no `Nb`/`NB` token is present.
+    static func parameterCountFromIdentifier(_ id: String) -> Double? {
+        guard let regex = try? NSRegularExpression(pattern: #"(?<![0-9.])([0-9]+(?:\.[0-9]+)?)b(?![a-z0-9])"#) else {
+            return nil
+        }
+        let range = NSRange(id.startIndex..<id.endIndex, in: id)
+        guard let match = regex.firstMatch(in: id, range: range),
+              match.numberOfRanges == 2,
+              let numberRange = Range(match.range(at: 1), in: id) else {
+            return nil
+        }
+        return Double(id[numberRange])
     }
 }

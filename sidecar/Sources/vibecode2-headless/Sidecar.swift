@@ -876,7 +876,11 @@ actor Sidecar {
         if let existing = config.hostSystemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !existing.isEmpty {
             hostBlocks.append(existing)
         }
-        hostBlocks.append(HarnessPrompt.text(hasCuaDriver: hasCua))
+        let modelProfile = HarnessPrompt.profile(
+            modelId: snapshot.model.id,
+            parameterCountB: snapshot.model.parameterCountB,
+            contextLength: snapshot.model.contextLength)
+        hostBlocks.append(HarnessPrompt.text(hasCuaDriver: hasCua, profile: modelProfile))
         if let extraSkills = EngineSkills.extraIndex(
             projectRoot: snapshot.projectRoot,
             worktreeRoot: snapshot.conversation.worktreeRootURL,

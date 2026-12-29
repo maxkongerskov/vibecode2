@@ -112,6 +112,7 @@ npm install
 npm run dev            # opens the window with tokens loaded
 npm run sidecar:build  # compiles sidecar/.build/debug/vibecode2-headless
 npm run check          # protocol drift check + typecheck + lint + tests
+npm run bench          # offline scripted benchmark (33 tasks); writes benchmarks/results/latest.{json,md}
 npm run smoke          # build, open window, capture evidence, quit
 npm run smoke:kitchen  # build, open #/kitchen, capture light + dark evidence
 npm run smoke:gallery  # build, open #/gallery, capture fixture replays (light/dark, modes)
@@ -125,6 +126,12 @@ npm run smoke:ux       # build, play the Phase-10 scripted stream, reduced motio
 npm run package        # release sidecar + dist/VibeCode2.app, ad-hoc (or Developer ID) signing, DMG + update manifest
 npm run smoke:live     # clean-install the packaged app and take one live turn on the local Unsloth Studio / Ollama model
 ```
+
+Opt-in live/local-model benchmark (no network unless explicitly enabled): `npm run bench -- --live
+--base-url http://127.0.0.1:8888/v1 --model <id>` (or `VIBECODE2_BENCH_LIVE=1` with
+`VIBECODE2_BENCH_BASE_URL` and `VIBECODE2_BENCH_MODEL`; optional key via `VIBECODE2_BENCH_API_KEY`
+or `--api-key-env NAME`). Results go to `benchmarks/results/live-latest.{json,md}` so the scripted
+baseline is untouched.
 
 Packaging environment: set `VIBECODE2_SIGN_IDENTITY=<SHA-1>` (and `VIBECODE2_NOTARIZE=1`
 with `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD`) for Developer ID signing and

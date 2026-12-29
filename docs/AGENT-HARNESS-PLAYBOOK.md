@@ -35,11 +35,11 @@ engineering**.
 | # | Category | What "good" means | Current VibeCode2 status |
 | --- | --- | --- | --- |
 | 1 | **Agent loop & control flow** | turn lifecycle, stop detection, continuation, cancellation, live steering, budget caps | Strong: loop, stop policies, steer, cancel, background jobs |
-| 2 | **Context engineering** | model-aware prompt, context assembly, compaction, output budgets, memory, resume | Medium: budget/compaction exist; model-aware modes and compact focus UX missing |
+| 2 | **Context engineering** | model-aware prompt, context assembly, compaction, output budgets, memory, resume | Medium-strong: budget/compaction plus model-aware harness profiles (compact local vs frontier) in the sidecar; compact focus UX and model-specific tool/iteration budgets still missing |
 | 3 | **Tool orchestration** | typed schemas, discovery, parallel/serial dispatch, MCP lifecycle, capability gating | Strong, but generic MCP output budgeting and cross-provider recovery need hardening |
 | 4 | **Permissions & safety** | modes, rules, approvals, sandbox, path confinement, prompt-injection boundaries, audit | Strong: policy guard, CUA allow/deny, audit; secrets/prompt-injection testing thinner |
 | 5 | **Verification & code intelligence** | edit verification, build/test loop, LSP diagnostics, diff review, evidence | Medium: project tsc diagnostics and build guards; real multi-language LSP missing |
-| 6 | **Evaluation & benchmarking** | scripted conformance, real-model task suite, scorecards, regression gates | Early: 33 scripted tasks local-only; live/local-model suite and cross-model scorecard missing |
+| 6 | **Evaluation & benchmarking** | scripted conformance, real-model task suite, scorecards, regression gates | Improving: 33 scripted offline tasks plus an opt-in live/local-model runner with natural-prompt tasks and JSON/Markdown scorecards; published cross-model live scorecards and long-horizon tasks still missing |
 | 7 | **Extensibility** | skills, hooks, plugins, custom commands, custom tools, MCP OAuth/tasks | Medium: skills/hooks/plugins/MCP; plugin custom tools and SDK surface missing |
 | 8 | **Interop & runtime APIs** | NDJSON protocol, ACP/app-server streaming, auth, session lifecycle, replay | Good: streaming ACP updates/cancel/approval + local API; full session fork/resume ACP still missing |
 | 9 | **Computer/browser automation** | target binding, visible foreground, app policy, approvals, screenshots/activity | Strong start: CUA proxy policy, foreground launch, grouped activity, audit |
@@ -50,10 +50,15 @@ engineering**.
 | 14 | **Automation & remote reach** | scheduled tasks, bots, webhooks, local API, auth controls | Medium: automations + Telegram/Discord/Slack mocked E2E; live bot credentials not verified |
 | 15 | **Architecture & maintainability** | module boundaries, generated protocol, tests, docs, deterministic checks | Strong: check, tests, smokes, protocol codegen, clean commits |
 
+Benchmark modes:
+
+- `npm run bench` — offline scripted suite (33 tasks) against scripted local mock models; no network. Writes `benchmarks/results/latest.{json,md}`.
+- `npm run bench -- --live --base-url http://127.0.0.1:8888/v1 --model <id>` (or `VIBECODE2_BENCH_LIVE=1` with `VIBECODE2_BENCH_BASE_URL` and `VIBECODE2_BENCH_MODEL`; optional key via `VIBECODE2_BENCH_API_KEY` or `--api-key-env NAME`; cloud providers need their `--backend <kind>`) — natural-prompt suite through the real sidecar against an opt-in OpenAI-compatible local/cloud backend. Writes `benchmarks/results/live-latest.{json,md}` without touching the scripted baseline.
+
 ## 3. What we are still missing (priority order)
 
-1. **Real-model evaluation** — run the benchmark against local Unsloth/Qwen and a cloud model and publish a scorecard; add long-horizon repair tasks.
-2. **Model-aware harness modes** — compact/stricter instructions and tool budgets for smaller local models; fuller autonomy for frontier models.
+1. **Real-model scorecards** — the opt-in live runner and natural-prompt suite exist, but scorecards still need to be run and published against local Unsloth/Qwen and a cloud model; long-horizon repair tasks are also still missing.
+2. **Model-aware harness budgets** — the sidecar now adapts prompt guidance for compact local vs frontier/cloud models from model metadata; model-specific tool/iteration budgets and compact focus UX remain.
 3. **Compaction UX** — `/compact [focus]`, preserve instructions, archived transcript access, visible compaction summary.
 4. **True code intelligence** — language-server diagnostics (TS/Swift/Python/Rust) and post-edit diagnostics fed back to the model.
 5. **Generic MCP hardening** — output budgets, repeat guard for all MCP servers (not only CUA), health/retry visibility.

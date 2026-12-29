@@ -1,12 +1,16 @@
 #!/usr/bin/env node
-// Local-only harness benchmark (`npm run bench`). Runs the real vibecode2-headless sidecar
-// against scripted local mock models; no network or cloud calls are made unless a future
-// live runner opts in. Writes a machine-readable JSON report and a compact Markdown score.
+// Harness benchmark (`npm run bench`). Default mode is local-only and offline: it runs the
+// real vibecode2-headless sidecar against scripted mock models. Opt in to the live/local-model
+// runner with `--live` or VIBECODE2_BENCH_LIVE=1 plus a base URL and model (see
+// live-config.mjs); no network or cloud calls happen unless that opt-in is explicit. Writes a
+// machine-readable JSON report and a compact Markdown score.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BenchClient } from './client.mjs'
+import { parseLiveConfig } from './live-config.mjs'
+import { createLiveBenchmarkTasks } from './live-tasks.mjs'
 import { createBenchmarkTasks } from './tasks.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -32,6 +36,12 @@ const limit = argValue('--limit') ? Number(argValue('--limit')) : undefined
 const keep = args.includes('--keep')
 const verbose = args.includes('--verbose')
 const outDir = resolve(argValue('--out') ?? process.env.VIBECODE2_BENCH_OUT ?? join(repoRoot, 'benchmarks', 'results'))
+const liveConfig = parseLiveConfig({ args, env: process.env })
+if (!liveConfig.ok) {
+  console.error(`benchmark FAIL: ${liveConfig.error}`)
+  process.exit(1)
+}
+const live = liveConfig.live
 
 const fakeCuaServer = `import readline from 'node:readline'
 const rl = readline.createInterface({ input: process.stdin })
@@ -73,7 +83,7 @@ function estimateContextTokens(mock, transcript) {
   }
   if (promptTokens > 0) return promptTokens
   let estimate = 0
-  for (const request of mock.requests) {
+  for (const request of mock?.requests ?? []) {
     const messages = request.body?.messages ?? []
     const chars = JSON.stringify(messages).length
     estimate = Math.max(estimate, Math.round(chars / 4))
@@ -289,6 +299,188 @@ async function runTask(task, index) {
   }
 }
 
+async function runLiveTask(task, index, config) {
+  const root = mkdtempSync(join(tmpdir(), `vc2-live-bench-${task.id}-`))
+  const engineHome = mkdtempSync(join(tmpdir(), `vc2-live-bench-engine-${task.id}-`))
+  for (const [path, content] of Object.entries(task.files ?? {})) {
+    const full = join(root, path)
+    mkdirSync(dirname(full), { recursive: true })
+    writeFileSync(full, content)
+  }
+
+  let client
+  let finishedReason = ''
+  let failure = null
+  const sessionId = `bench-live-${index}`
+  const startedAt = Date.now()
+  try {
+    client = new BenchClient(sidecarBinary, { VIBECODE2_ENGINE_HOME: engineHome })
+    const ready = await client.request(
+      { type: 'hello', id: 1, client: 'vibecode2-bench', clientVersion: '0.0.1', protocolVersion: 0 },
+      (message) => message.type === 'ready' && message.replyTo === 1,
+      15_000
+    )
+    if (ready.type !== 'ready') throw new Error(`hello failed: ${JSON.stringify(ready)}`)
+    const model = {
+      id: config.model,
+      ...(config.contextLength ? { contextLength: config.contextLength } : {}),
+      ...(config.parameterCountB ? { parameterCountB: config.parameterCountB } : {})
+    }
+    const backend = {
+      kind: config.backendKind,
+      baseURL: config.baseURL,
+      ...(config.apiKey ? { apiKey: config.apiKey } : {})
+    }
+    const started = await client.request(
+      {
+        type: 'session.start',
+        id: 2,
+        sessionId,
+        projectRoot: root,
+        backend,
+        model,
+        permission: task.permission ?? 'yolo',
+        ...(task.rules ? { rules: task.rules } : {}),
+        ...(task.engine ? { engine: task.engine } : {})
+      },
+      (message) => (message.type === 'session.started' || message.type === 'error') && message.replyTo === 2,
+      30_000
+    )
+    if (started.type !== 'session.started') {
+      throw new Error(`session.start failed: ${JSON.stringify(started)}`)
+    }
+    client.send({ type: 'user.message', id: 3, sessionId, text: task.prompt })
+    await client.next((message) => message.type === 'turn.accepted' && message.replyTo === 3, config.timeoutMs)
+    loop: for (;;) {
+      const gate = await client.next(
+        (message) =>
+          message.type === 'approval.requested' ||
+          message.type === 'patch.requested' ||
+          message.type === 'question.asked' ||
+          message.type === 'turn.finished',
+        config.timeoutMs
+      )
+      if (gate.type === 'turn.finished') {
+        finishedReason = gate.reason ?? ''
+        break loop
+      }
+      if (gate.type === 'approval.requested') {
+        const decision = task.approvalPolicy === 'deny' ? 'deny' : 'once'
+        client.send({ type: 'approval.decision', id: 20, sessionId, requestId: gate.id, decision })
+        await client.next((message) => message.type === 'approval.settled' && message.id === gate.id, config.timeoutMs)
+      } else if (gate.type === 'patch.requested') {
+        client.send({
+          type: 'patch.decision',
+          id: 21,
+          sessionId,
+          requestId: gate.id,
+          decision: task.patchDecision ?? 'acceptAll'
+        })
+        await client.next((message) => message.type === 'patch.settled' && message.id === gate.id, config.timeoutMs)
+      } else if (gate.type === 'question.asked') {
+        client.send({
+          type: 'question.answer',
+          id: 22,
+          sessionId,
+          requestId: gate.id,
+          answer: gate.options?.[0] ?? 'Proceed'
+        })
+      }
+    }
+    try {
+      const closed = await client.request(
+        { type: 'session.close', id: 99, sessionId },
+        (message) => message.type === 'ack' && message.replyTo === 99,
+        5_000
+      )
+      if (closed.type !== 'ack') throw new Error('session.close was not acknowledged')
+    } catch {
+      // Metrics still count; the client close below will terminate a stuck child.
+    }
+  } catch (error) {
+    failure = error instanceof Error ? error.message : String(error)
+  }
+  const wallMs = Date.now() - startedAt
+  const transcript = client?.transcript ?? []
+  if (verbose) console.error(`\nTRANSCRIPT ${task.id}:`, JSON.stringify(transcript, null, 2))
+  const results = toolResults(transcript)
+  const toolNames = transcript.filter((message) => message.type === 'tool.started').map((message) => message.name)
+  const toolErrors = results.filter((result) => result.isError).length
+  const repeatedFailedCalls = countRepeatedFailures(results)
+  const turnFinished = transcript.some((message) => message.type === 'turn.finished')
+  const contextTokens = estimateContextTokens(undefined, transcript)
+
+  let ok = false
+  let detail = ''
+  if (failure) {
+    detail = failure
+  } else {
+    try {
+      const verifyContext = {
+        root,
+        transcript,
+        results,
+        read: (path) => readFileSync(join(root, path), 'utf8'),
+        exists: (path) => existsSync(join(root, path))
+      }
+      const outcome = task.verify?.(verifyContext)
+      ok =
+        outcome !== false &&
+        !finishedReason.startsWith('error') &&
+        !transcript.some((message) => message.type === 'turn.error')
+      if (!ok && !detail) detail = outcome === false ? 'verifier returned false' : `turn finished: ${finishedReason}`
+    } catch (error) {
+      detail = error instanceof Error ? error.message : String(error)
+    }
+  }
+  if (!ok && !detail) detail = failure ?? 'verification failed'
+
+  const hasCap = transcript.some((message) => message.type === 'iteration.cap_hit')
+  const prematureStop =
+    !ok && toolErrors === 0 && !transcript.some((m) => m.type === 'turn.error') && !hasCap && finishedReason === 'stop'
+  const ranSuccessfulShell = results.some((result) => result.name === 'run_shell' && !result.isError)
+  const verification = ranSuccessfulShell ? ok : null
+  const steps =
+    transcript.filter((message) => message.type === 'step.started').length ||
+    transcript.filter((message) => message.type === 'iteration.started').length
+  const errorRecovery = toolErrors > 0 ? (ok ? 'recovered' : 'failed') : 'none'
+
+  try {
+    if (client) {
+      const closed = await client.close(2_000)
+      if (closed === null) client.kill()
+    }
+  } catch {
+    client?.kill()
+  }
+  if (!keep) {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(engineHome, { recursive: true, force: true })
+  }
+
+  return {
+    id: task.id,
+    category: task.category,
+    ok,
+    detail,
+    wallMs,
+    steps,
+    toolCalls: toolNames.length,
+    toolErrors,
+    // The live runner cannot know the offered-tool list without extra probing; keep the
+    // metric shape stable and treat this as unchecked rather than inflating the score.
+    wrongToolCalls: 0,
+    repeatedFailedCalls,
+    contextTokens,
+    prematureStop,
+    verification,
+    errorRecovery,
+    finishedReason,
+    turnFinished,
+    ...(keep ? { root, engineHome } : {})
+  }
+}
+
 function summarize(results) {
   const total = results.length
   const passed = results.filter((result) => result.ok).length
@@ -329,6 +521,10 @@ function renderMarkdown(report) {
   lines.push('')
   lines.push(`Generated: ${report.generatedAt}`)
   lines.push(`Mode: ${report.mode} · tasks: ${s.tasks} · duration: ${report.durationMs}ms`)
+  if (report.target) {
+    const key = report.target.apiKeyConfigured ? ' · API key from env' : ''
+    lines.push(`Target: ${report.target.backendKind} · ${report.target.baseURL} · model ${report.target.model}${key}`)
+  }
   lines.push('')
   lines.push('## Score')
   lines.push('')
@@ -365,7 +561,7 @@ function renderMarkdown(report) {
   return `${lines.join('\n')}\n`
 }
 
-let selected = createBenchmarkTasks()
+let selected = live ? createLiveBenchmarkTasks() : createBenchmarkTasks()
 if (category) selected = selected.filter((task) => task.category === category)
 if (onlyId) selected = selected.filter((task) => task.id === onlyId)
 if (limit !== undefined) selected = selected.slice(0, limit)
@@ -378,7 +574,7 @@ const startedAt = Date.now()
 const results = []
 for (const [index, task] of selected.entries()) {
   process.stdout.write(`[${index + 1}/${selected.length}] ${task.id} … `)
-  const result = await runTask(task, index)
+  const result = live ? await runLiveTask(task, index, liveConfig) : await runTask(task, index)
   results.push(result)
   console.log(`${result.ok ? 'PASS' : 'FAIL'} (${result.wallMs}ms)${result.ok ? '' : ` — ${result.detail}`}`)
 }
@@ -395,7 +591,8 @@ const categorySummary = Object.fromEntries(
 )
 const report = {
   version: 1,
-  mode: 'scripted-local',
+  mode: live ? 'live' : 'scripted-local',
+  ...(live ? { target: liveConfig.target } : {}),
   generatedAt: new Date().toISOString(),
   durationMs: Date.now() - startedAt,
   summary: summarize(results),
@@ -403,10 +600,13 @@ const report = {
   results
 }
 mkdirSync(outDir, { recursive: true })
-writeFileSync(join(outDir, 'latest.json'), `${JSON.stringify(report, null, 2)}\n`)
+const reportBase = live ? 'live-latest' : 'latest'
+const jsonPath = join(outDir, `${reportBase}.json`)
+const markdownPath = join(outDir, `${reportBase}.md`)
+writeFileSync(jsonPath, `${JSON.stringify(report, null, 2)}\n`)
 const markdown = renderMarkdown(report)
-writeFileSync(join(outDir, 'latest.md'), markdown)
+writeFileSync(markdownPath, markdown)
 console.log('')
 console.log(markdown)
-console.log(`Reports written to ${join(outDir, 'latest.json')} and ${join(outDir, 'latest.md')}`)
+console.log(`Reports written to ${jsonPath} and ${markdownPath}`)
 process.exit(report.summary.failed === 0 ? 0 : 1)

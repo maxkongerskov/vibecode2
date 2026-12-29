@@ -52,6 +52,8 @@ interface ScenarioOptions {
   apiKey?: string
   /** Exact AgentCore ChatMessage JSON restored from a previous launch. */
   history?: string
+  /** Model metadata sent with session.start (defaults to `{ id: 'mock-model' }`). */
+  model?: { id: string; displayName?: string; contextLength?: number; parameterCountB?: number; supportsTools?: boolean }
 }
 
 async function startScenario(
@@ -95,7 +97,7 @@ async function startScenario(
         sessionId: SESSION,
         projectRoot: project.root,
         backend: { kind: 'custom', baseURL: mock.url, ...(options.apiKey ? { apiKey: options.apiKey } : {}) },
-        model: { id: 'mock-model' },
+        model: options.model ?? { id: 'mock-model' },
         permission,
         ...(rules ? { rules } : {}),
         ...(options.engine ? { engine: options.engine } : {}),
@@ -1782,6 +1784,91 @@ describe('sidecar execute_code runner', () => {
       expect(result?.result?.content).toContain('Do not use run_shell to invoke cua-driver')
       expect(result?.result?.content).toContain('cua_driver__apps')
       expect(mock.requests).toHaveLength(2)
+      await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('gives a small local model the compact harness profile and keeps CUA rules intact', async () => {
+    const engineHome = mkdtempSync(join(tmpdir(), 'vibecode2-profile-small-'))
+    const fakeServer = `import readline from 'node:readline'
+const rl = readline.createInterface({ input: process.stdin })
+rl.on('line', (line) => {
+  const message = JSON.parse(line)
+  if (message.method === 'initialize') console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'fake-cua', version: '1' } } }))
+  else if (message.method === 'tools/list') console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: 'apps', inputSchema: { type: 'object' } }] } }))
+  else if (message.method === 'tools/call') console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: 'CUA_OK' }] } }))
+})
+`
+    const fakeScript = join(engineHome, 'fake-cua-mcp.mjs')
+    writeFileSync(fakeScript, fakeServer)
+    const engine = {
+      mcp: [{
+        id: 'cua_driver',
+        transport: 'stdio' as const,
+        command: process.execPath,
+        args: [fakeScript],
+        enabled: true
+      }]
+    }
+    const scenario = await startScenario(
+      [{ chunks: [{ content: 'Done.' }, { finish: 'stop' }] }],
+      'yolo',
+      undefined,
+      {
+        engineHome,
+        engine,
+        model: { id: 'qwen3-4b', parameterCountB: 4, contextLength: 8192 }
+      }
+    )
+    try {
+      const { client, mock } = scenario
+      await runTurn(client, 3, 'Say done')
+      const body = requestBodyText(mock, 0)
+      // Shared harness + enabled CUA rules are unchanged.
+      expect(body).toContain('VibeCode2 harness rules')
+      expect(body).toContain('Act through tools; never claim an inspection, edit or verification you did not perform.')
+      expect(body).toContain('Never repeat the exact same failing call twice')
+      expect(body).toContain('Finish with a concise summary')
+      expect(body).toContain('use ONLY `cua_driver__apps`')
+      expect(body).toContain('Never run `cua-driver` via `run_shell`')
+      // Small local model gets the compact profile only.
+      expect(body).toContain('Model profile: compact local')
+      expect(body).toContain('Context is tight')
+      expect(body).not.toContain('Model profile: frontier')
+      await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
+      rmSync(engineHome, { recursive: true, force: true })
+    }
+  })
+
+  it('gives a frontier model the fuller-autonomy profile without weakening harness or CUA boundaries', async () => {
+    const scenario = await startScenario(
+      [{ chunks: [{ content: 'Done.' }, { finish: 'stop' }] }],
+      'yolo',
+      undefined,
+      {
+        model: { id: 'claude-sonnet-4-5', parameterCountB: 400, contextLength: 200_000 }
+      }
+    )
+    try {
+      const { client, mock } = scenario
+      await runTurn(client, 3, 'Say done')
+      const body = requestBodyText(mock, 0)
+      // Shared harness + disabled CUA guard remain in force.
+      expect(body).toContain('VibeCode2 harness rules')
+      expect(body).toContain('Act through tools; never claim an inspection, edit or verification you did not perform.')
+      expect(body).toContain('Never repeat the exact same failing call twice')
+      expect(body).toContain('Do not stop at a plan when the user asked for implementation')
+      expect(body).toContain('Finish with a concise summary')
+      expect(body).toContain('Computer use is not enabled in this chat')
+      expect(body).toContain('Never invoke `cua-driver` through `run_shell`')
+      // Frontier model gets the fuller profile only.
+      expect(body).toContain('Model profile: frontier')
+      expect(body).toContain('carry multi-file changes through without unnecessary check-ins')
+      expect(body).not.toContain('Model profile: compact local')
       await closeSession(client, 4)
     } finally {
       await scenario.finish()
