@@ -1,7 +1,7 @@
 # VibeCode2 harness benchmark
 
-Generated: 2026-12-29T22:28:23.785Z
-Mode: scripted-local · tasks: 33 · duration: 7240ms
+Generated: 2026-12-29T22:42:16.401Z
+Mode: scripted-local · tasks: 33 · duration: 6800ms
 
 ## Score
 
@@ -13,8 +13,8 @@ Mode: scripted-local · tasks: 33 · duration: 7240ms
 | Wrong-tool rate | 1.7% (59 calls) |
 | Repeated failed calls | 2 |
 | Premature-stop rate | 0.0% |
-| Context tokens (avg / max, est.) | 5453 / 20765 |
-| Average steps / wall time | 3.88 / 200ms |
+| Context tokens (avg / max, est.) | 4710 / 6409 |
+| Average steps / wall time | 3.88 / 189ms |
 
 ## By category
 
@@ -60,8 +60,8 @@ Mode: scripted-local · tasks: 33 · duration: 7240ms
 | cua-no-selection-deny | cua_policy | PASS | 2 | 1 | 4475 |  |
 | cua-deny-override | cua_policy | PASS | 3 | 2 | 4567 |  |
 | cua-ask-approval | cua_policy | PASS | 2 | 1 | 4678 |  |
-| shell-output-truncated | context | PASS | 2 | 1 | 20765 |  |
+| shell-output-truncated | context | PASS | 2 | 1 | 6409 |  |
 | shell-output-maxbytes | context | PASS | 2 | 1 | 4655 |  |
 | read-max-lines | context | PASS | 2 | 1 | 4375 |  |
-| compact-long-history | context | PASS | 1 | 0 | 14486 |  |
+| compact-long-history | context | PASS | 1 | 0 | 4323 |  |
 
