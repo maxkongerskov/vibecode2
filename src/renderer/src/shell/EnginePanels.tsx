@@ -740,7 +740,7 @@ export function RemotePanel() {
   return (
     <>
       <p className="vc-engine__note">
-        Loopback-only local API (<code>GET /health</code>, <code>POST /api/message</code> with a bearer token)
+        Loopback-only local API (<code>GET /health</code>, <code>POST /api/message</code>, and the ACP JSON-RPC bridge at <code>POST /acp</code> with a bearer token)
         plus an optional Telegram bot bridge. Inbound messages are sent to the active chat; Telegram replies
         are relayed after the turn completes. Off by default.
       </p>

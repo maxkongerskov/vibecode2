@@ -125,4 +125,56 @@ describe('local remote API', () => {
     fetchSpy.mockRestore()
     ipc.dispose()
   })
+  it('serves the ACP JSON-RPC bridge with bearer auth and returns the active chat reply', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibecode2-acp-'))
+    dirs.push(dir)
+    const { registerRemoteIpc } = await import('../src/main/remote-ipc')
+    const messages: Array<{ id: string; text: string }> = []
+    const win = {
+      isDestroyed: () => false,
+      webContents: { send: (channel: string, payload: { id: string; text: string }) => { if (channel === 'workspace:remote:message') messages.push(payload) } }
+    }
+    const ipc = registerRemoteIpc({ storeDir: dir, getWindow: () => win as never })
+    const port = await freePort()
+    const token = 'acp-test-token-0123456789'
+    handlers.get('remote:configure')!({} as never, { enabled: true, port, token })
+    let running = false
+    for (let attempt = 0; attempt < 40 && !running; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      running = Boolean((handlers.get('remote:status')!({} as never) as { running: boolean }).running)
+    }
+    expect(running).toBe(true)
+    const call = (body: unknown, headers: Record<string, string> = {}) =>
+      fetch(`http://127.0.0.1:${port}/acp`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify(body)
+      })
+    expect((await call({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })).status).toBe(401)
+    const init = await call({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, { authorization: `Bearer ${token}` })
+    expect(await init.json()).toMatchObject({ jsonrpc: '2.0', id: 1, result: { protocolVersion: 1 } })
+    const session = await call({ jsonrpc: '2.0', id: 2, method: 'session/new', params: { cwd: dir, mcpServers: [] } }, { authorization: `Bearer ${token}` })
+    expect(await session.json()).toMatchObject({ id: 2, result: { sessionId: 'vibecode2-active' } })
+    const promptPromise = call({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'session/prompt',
+      params: { sessionId: 'vibecode2-active', prompt: [{ type: 'text', text: 'hello over ACP' }] }
+    }, { authorization: `Bearer ${token}` })
+    const started = Date.now()
+    while (messages.length === 0 && Date.now() - started < 2000) await new Promise((resolve) => setTimeout(resolve, 15))
+    expect(messages[0]?.text).toBe('hello over ACP')
+    await handlers.get('remote:reply')!({} as never, messages[0]!.id, 'hello from VibeCode2')
+    const reply = await promptPromise
+    expect(await reply.json()).toMatchObject({
+      jsonrpc: '2.0',
+      id: 3,
+      result: { stopReason: 'end_turn', _meta: { text: 'hello from VibeCode2' } }
+    })
+    const unknown = await call({ jsonrpc: '2.0', id: 4, method: 'nope', params: {} }, { authorization: `Bearer ${token}` })
+    expect(await unknown.json()).toMatchObject({ id: 4, error: { code: -32601 } })
+    handlers.get('remote:configure')!({} as never, { enabled: false })
+    ipc.dispose()
+  })
+
 })

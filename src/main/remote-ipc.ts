@@ -65,7 +65,7 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
   let telegramTimer: NodeJS.Timeout | null = null
   let telegramOffset = 0
   let lastError: string | null = null
-  const pending = new Map<string, { chatId: string }>()
+  const pending = new Map<string, { chatId: string | null; resolve?: (text: string) => void }>()
 
   const persist = (): void => {
     try {
@@ -81,9 +81,11 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
     }
   }
 
-  const sendToWindow = (payload: Record<string, unknown>): void => {
+  const sendToWindow = (payload: Record<string, unknown>): boolean => {
     const win = options.getWindow()
-    if (win && !win.isDestroyed()) win.webContents.send('workspace:remote:message', payload)
+    if (!win || win.isDestroyed()) return false
+    win.webContents.send('workspace:remote:message', payload)
+    return true
   }
 
   const readBody = (req: IncomingMessage): Promise<string> =>
@@ -129,6 +131,81 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
       const id = randomBytes(8).toString('hex')
       sendToWindow({ id, chatId: null, text, sessionId: typeof body.sessionId === 'string' ? body.sessionId : null })
       sendJson(res, 202, { ok: true, id })
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/acp') {
+      const raw = await readBody(req)
+      let rpc: { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown }
+      try {
+        rpc = JSON.parse(raw) as typeof rpc
+      } catch {
+        sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Invalid JSON' } })
+        return
+      }
+      const id = rpc.id ?? null
+      const method = typeof rpc.method === 'string' ? rpc.method : ''
+      if (!('id' in rpc)) {
+        // ACP notifications (e.g. session/cancel) get no JSON-RPC response body.
+        res.writeHead(202, { 'content-type': 'application/json' })
+        res.end()
+        return
+      }
+      const ok = (result: unknown): void => sendJson(res, 200, { jsonrpc: '2.0', id, result })
+      const fail = (code: number, message: string): void => sendJson(res, 200, { jsonrpc: '2.0', id, error: { code, message } })
+      if (method === 'initialize') {
+        ok({
+          protocolVersion: 1,
+          agentCapabilities: { loadSession: false, promptCapabilities: { image: false, audio: false, embeddedContext: false } },
+          authMethods: []
+        })
+        return
+      }
+      if (method === 'session/new') {
+        ok({ sessionId: 'vibecode2-active' })
+        return
+      }
+      if (method === 'session/prompt') {
+        const params = (rpc.params ?? {}) as { prompt?: unknown }
+        const blocks = Array.isArray(params.prompt) ? params.prompt : []
+        const text = blocks
+          .map((block) => (block && typeof block === 'object' && (block as { type?: unknown }).type === 'text' && typeof (block as { text?: unknown }).text === 'string' ? (block as { text: string }).text : ''))
+          .filter(Boolean)
+          .join('\n')
+          .trim()
+        if (!text) {
+          fail(-32602, 'session/prompt needs at least one text block')
+          return
+        }
+        const messageId = randomBytes(8).toString('hex')
+        const reply = new Promise<string>((resolvePromise) => {
+          const resolve = (value: string): void => resolvePromise(value)
+          const entry = { chatId: null, resolve }
+          pending.set(messageId, entry)
+          const timer = setTimeout(() => {
+            if (pending.get(messageId) === entry) {
+              pending.delete(messageId)
+              resolve('Timed out waiting for the active chat to finish.')
+            }
+          }, 5 * 60_000)
+          entry.resolve = (value: string) => {
+            clearTimeout(timer)
+            resolve(value)
+          }
+        })
+        if (!sendToWindow({ id: messageId, chatId: null, text, sessionId: null })) {
+          pending.delete(messageId)
+          fail(-32000, 'VibeCode2 window is not open.')
+          return
+        }
+        const answer = await reply
+        ok({ stopReason: 'end_turn', _meta: { text: answer } })
+        return
+      }
+      if (method === 'session/cancel') {
+        ok({ cancelled: true })
+        return
+      }
+      fail(-32601, `Unknown ACP method: ${method || '(missing)'}`)
       return
     }
     sendJson(res, 404, { ok: false, error: 'Not found' })
@@ -258,7 +335,8 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
     const target = pending.get(id)
     if (!target) return false
     pending.delete(id)
-    await telegramReply(target.chatId, text)
+    target.resolve?.(text)
+    if (target.chatId) await telegramReply(target.chatId, text)
     return true
   })
 

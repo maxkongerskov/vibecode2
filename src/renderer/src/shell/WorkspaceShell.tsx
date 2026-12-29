@@ -308,10 +308,9 @@ export function WorkspaceShell() {
       const desk = deskFor(session.id)
       void desk.send(message.text).then((result) => {
         if (!result.ok) {
-          if (message.chatId) void workspace.remoteReply?.(message.id, `VibeCode2 could not accept that: ${result.error ?? 'unknown error'}`)
+          void workspace.remoteReply?.(message.id, `VibeCode2 could not accept that: ${result.error ?? 'unknown error'}`)
           return
         }
-        if (!message.chatId) return
         const started = Date.now()
         const timer = window.setInterval(() => {
           const snapshot = desk.getSnapshot()
