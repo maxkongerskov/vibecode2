@@ -451,6 +451,18 @@ export function WorkspaceShell() {
     else if (result.error !== 'cancelled') notify(result.error ?? 'Export failed.', 'err')
   }
 
+  const copySessionById = async (id: string): Promise<void> => {
+    await controller.flush()
+    const workspace = windowWorkspace()
+    if (!workspace?.copySessionText) {
+      notify('Copy chat is available in the desktop app.', 'err')
+      return
+    }
+    const result = await workspace.copySessionText(id)
+    if (result.ok) notify('Copied chat to clipboard.', 'ok')
+    else notify(result.error ?? 'Could not copy the chat.', 'err')
+  }
+
   const deleteSessionById = async (id: string): Promise<void> => {
     const session = ws.sessions.find((entry) => entry.id === id)
     if (!session) return
@@ -655,6 +667,7 @@ export function WorkspaceShell() {
         onRenameSession={(id, next) => void controller.renameSession(id, next)}
         onDuplicateSession={(id) => void duplicateSessionById(id)}
         onExportSession={(id) => void exportSessionById(id)}
+        onCopySession={(id) => void copySessionById(id)}
         onDeleteSession={(id) => void deleteSessionById(id)}
       />
       <main className="vc-shell__stage">

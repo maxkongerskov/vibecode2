@@ -9,7 +9,7 @@ import { promisify } from 'node:util'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
-import { dialog, ipcMain, shell, type BrowserWindow } from 'electron'
+import { clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
 import {
   WorkspaceStore,
   createWorktree,
@@ -88,6 +88,7 @@ const CHANNELS = [
   'workspace:conversation:get',
   'workspace:session:copy',
   'workspace:session:export',
+  'workspace:session:clipboard',
   'workspace:modes:set',
   'workspace:settings:put',
   'workspace:worktree:create',
@@ -293,6 +294,21 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     const to = sanitizeSessionId(rawTo)
     if (!from || !to || from === to) return false
     return store.copyConversation(from, to)
+  })
+
+  ipcMain.handle('workspace:session:clipboard', (_event, rawId: unknown) => {
+    const id = sanitizeSessionId(rawId)
+    if (!id) return { ok: false, error: 'No such session.' }
+    const session = store.readSessions().find((entry) => entry.id === id)
+    if (!session) return { ok: false, error: 'No such session.' }
+    const conversation = store.readConversation(id)
+    const project = store.readProjects().find((entry) => entry.id === session.projectId)
+    const markdown = renderConversationMarkdown(session, conversation?.blocks ?? [], {
+      exportedAt: Date.now(),
+      ...(project ? { projectName: project.name } : {})
+    })
+    clipboard.writeText(markdown)
+    return { ok: true, chars: markdown.length }
   })
 
   ipcMain.handle('workspace:session:export', async (_event, rawId: unknown, rawPath: unknown) => {

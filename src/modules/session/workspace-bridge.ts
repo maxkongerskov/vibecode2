@@ -325,6 +325,7 @@ export interface WorkspaceBridge {
   getConversation(id: string): Promise<WorkspaceConversation | null>
   copyConversation(fromId: string, toId: string): Promise<boolean>
   exportSession(id: string, path?: string): Promise<WorkspaceExportResult>
+  copySessionText?(id: string): Promise<{ ok: boolean; chars?: number; error?: string }>
   setModes(projectRoot: string, serialized: string): Promise<boolean>
   putSettings(settings: WorkspaceSettings): Promise<boolean>
   createWorktree(projectId: string, sessionId: string): Promise<WorkspaceWorktreeResult>

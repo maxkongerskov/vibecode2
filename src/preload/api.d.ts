@@ -302,6 +302,7 @@ export interface WorkspaceBridge {
   getConversation(id: string): Promise<ConversationView | null>
   copyConversation(fromId: string, toId: string): Promise<boolean>
   exportSession(id: string, path?: string): Promise<WorkspaceExportResultView>
+  copySessionText?(id: string): Promise<{ ok: boolean; chars?: number; error?: string }>
   setModes(projectRoot: string, serialized: string): Promise<boolean>
   putSettings(settings: AppSettingsView): Promise<boolean>
   createWorktree(projectId: string, sessionId: string): Promise<WorktreeCreateResultView>

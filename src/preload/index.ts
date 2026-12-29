@@ -53,6 +53,7 @@ const workspace: WorkspaceBridge = {
   getConversation: (id) => ipcRenderer.invoke('workspace:conversation:get', id),
   copyConversation: (fromId, toId) => ipcRenderer.invoke('workspace:session:copy', fromId, toId),
   exportSession: (id, path) => ipcRenderer.invoke('workspace:session:export', id, path),
+  copySessionText: (id) => ipcRenderer.invoke('workspace:session:clipboard', id),
   setModes: (projectRoot, serialized) => ipcRenderer.invoke('workspace:modes:set', projectRoot, serialized),
   putSettings: (settings) => ipcRenderer.invoke('workspace:settings:put', settings),
   createWorktree: (projectId, sessionId) => ipcRenderer.invoke('workspace:worktree:create', { projectId, sessionId }),

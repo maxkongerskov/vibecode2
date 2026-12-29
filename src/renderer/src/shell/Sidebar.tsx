@@ -41,6 +41,7 @@ export interface SidebarProps {
   onRenameSession(id: string, title: string): void
   onDuplicateSession(id: string): void
   onExportSession(id: string): void
+  onCopySession(id: string): void
   onDeleteSession(id: string): void
   searchResults?: WorkspaceSearchResult[]
 }
@@ -68,6 +69,7 @@ function ChatsList({
   onRenameSession,
   onDuplicateSession,
   onExportSession,
+  onCopySession,
   onDeleteSession,
   searchResults = []
 }: Pick<
@@ -82,6 +84,7 @@ function ChatsList({
   | 'onRenameSession'
   | 'onDuplicateSession'
   | 'onExportSession'
+  | 'onCopySession'
   | 'onDeleteSession'
   | 'searchResults'
 >) {
@@ -317,6 +320,19 @@ function ChatsList({
           >
             <Icon name="download" size={14} />
             <span className="vc-menu__item-label">Export as Markdown…</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="vc-menu__item"
+            data-testid="session-action-copy"
+            onClick={() => {
+              setMenu(null)
+              onCopySession(menuSession.id)
+            }}
+          >
+            <Icon name="copy" size={14} />
+            <span className="vc-menu__item-label">Copy chat</span>
           </button>
           <button
             type="button"
