@@ -666,7 +666,7 @@ export class DeskController {
 
   /* ── Turns ─────────────────────────────────────────────────────────────────── */
 
-  async send(text: string, options: { displayText?: string } = {}): Promise<DeskSendResult> {
+  async send(text: string, options: { displayText?: string; images?: string[] } = {}): Promise<DeskSendResult> {
     const trimmed = text.trim()
     if (!trimmed) return { ok: false, error: 'Nothing to send' }
     if (!this.bridge || this.state.status !== 'ready') return { ok: false, error: 'No session is open' }
@@ -680,7 +680,8 @@ export class DeskController {
     const result = await this.command({
       type: 'user.message',
       text: trimmed,
-      ...(options.displayText ? { displayText: options.displayText } : {})
+      ...(options.displayText ? { displayText: options.displayText } : {}),
+      ...(options.images && options.images.length > 0 ? { images: options.images } : {})
     })
     if (!result.ok) {
       const message = result.message ?? result.code ?? 'Could not send the message'

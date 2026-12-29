@@ -366,7 +366,7 @@ actor Sidecar {
         outbox.send(ProtocolV0.TurnAcceptedReply(replyTo: replyTo ?? 0, turnId: turnId))
         activeTurnId = turnId
         let task = Task {
-            await self.runTurn(turnId: turnId, text: request.text, displayText: request.displayText, snapshot: live)
+            await self.runTurn(turnId: turnId, text: request.text, displayText: request.displayText, imagePaths: request.images ?? [], snapshot: live)
         }
         activeTask = task
     }
@@ -622,7 +622,7 @@ actor Sidecar {
         try data.write(to: file, options: .atomic)
     }
 
-    private func runTurn(turnId: String, text: String, displayText: String?, snapshot: LiveSession) async {
+    private func runTurn(turnId: String, text: String, displayText: String?, imagePaths: [String], snapshot: LiveSession) async {
         let emitter = EventEmitter(turnId: turnId, outbox: outbox, displayText: displayText)
         currentEmitter = emitter
         emitter.emit(ProtocolV0.TurnStartedEvent(turnId: turnId))
@@ -630,7 +630,7 @@ actor Sidecar {
         var cancelled = false
         var failure: String?
         do {
-            nextConversation = try await execute(text: text, snapshot: snapshot, emitter: emitter)
+            nextConversation = try await execute(text: text, imagePaths: imagePaths, snapshot: snapshot, emitter: emitter)
         } catch is CancellationError {
             cancelled = true
         } catch {
@@ -675,7 +675,7 @@ actor Sidecar {
         }
     }
 
-    private func execute(text: String, snapshot: LiveSession, emitter: EventEmitter) async throws -> Conversation {
+    private func execute(text: String, imagePaths: [String], snapshot: LiveSession, emitter: EventEmitter) async throws -> Conversation {
         // Session start validated the backend; model.set validates it again. Each local
         // backend kind gets AgentCore's own client (custom → OpenAI-compatible at baseURL).
         let backend = Self.makeBackend(snapshot.backend, modelID: snapshot.model.id)
@@ -741,12 +741,18 @@ actor Sidecar {
         let config = prepared.config
         let sampling = prepared.sampling
         let conversation = snapshot.conversation
+        // Vision image attachments: AgentCore downscales and encodes only real raster files,
+        // capped per message; non-images are ignored rather than failing the turn.
+        let images: [ChatImagePayload] = VisionImageEncoder.payloads(
+            fromPaths: imagePaths.map { path in (path: path, displayName: nil) },
+            maxImages: VisionImageEncoder.maxImagesPerMessage)
         let work = Task {
             let loop = AgentLoop(backend: backend, model: model, config: config)
             return try await loop.run(
                 userMessage: text,
                 conversation: conversation,
-                sampling: sampling
+                sampling: sampling,
+                images: images
             ) { loopEvent in
                 emitter.emit(loopEvent: loopEvent)
             }

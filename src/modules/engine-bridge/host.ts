@@ -48,7 +48,7 @@ export interface EngineStartResult {
 }
 
 export type EngineCommand = (
-  | { type: 'user.message'; text: string; displayText?: string }
+  | { type: 'user.message'; text: string; displayText?: string; images?: string[] }
   | { type: 'mode.set'; permission?: ExecutionMode; effort?: ThinkingEffort }
   | { type: 'model.set'; model?: ModelSpec; backend?: BackendConfig }
   | { type: 'approval.decision'; requestId: string; decision: ApprovalDecision }
@@ -222,7 +222,8 @@ export class EngineHost {
           id,
           sessionId,
           text: command.text,
-          ...(command.displayText !== undefined ? { displayText: command.displayText } : {})
+          ...(command.displayText !== undefined ? { displayText: command.displayText } : {}),
+          ...(command.images !== undefined ? { images: command.images } : {})
         }))
         if (!result.ok) return { ok: false, code: result.code, message: result.message }
         if (result.reply.type !== 'turn.accepted') {

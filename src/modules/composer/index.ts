@@ -31,6 +31,7 @@ export {
   contextLabel,
   modelDescription,
   shortWorktreeBranch,
+  type ComposerAttachment,
   type ComposerModel,
   type ComposerProps,
   type ComposerWorktree,

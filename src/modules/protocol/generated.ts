@@ -186,6 +186,7 @@ export interface UserMessageRequest {
   sessionId: string
   text: string
   displayText?: string
+  images?: string[]
 }
 
 export interface ApprovalDecisionRequest {
@@ -791,7 +792,8 @@ export const PROTOCOL_SCHEMA = {
       "fields": {
         "sessionId": "string",
         "text": "string",
-        "displayText?": "string"
+        "displayText?": "string",
+        "images?": "[string]"
       }
     },
     "approval.decision": {

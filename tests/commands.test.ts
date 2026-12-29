@@ -125,6 +125,20 @@ describe('composer slash menu', () => {
     expect(markup).toContain('Deploy the preview')
   })
 
+  it('renders image attachment chips inside the card', () => {
+    const markup = renderToStaticMarkup(
+      createElement(Composer, {
+        ...base,
+        value: '',
+        attachments: [{ path: '/tmp/bug.png', name: 'bug.png' }],
+        onRemoveAttachment: () => undefined
+      })
+    )
+    expect(markup).toContain('data-testid="composer-attachments"')
+    expect(markup).toContain('bug.png')
+    expect(markup).toContain('aria-label="Remove bug.png"')
+  })
+
   it('filters the menu by prefix and closes once arguments begin', () => {
     const filtered = renderToStaticMarkup(createElement(Composer, { ...base, value: '/co' }))
     expect(filtered).toContain('data-command="compact"')

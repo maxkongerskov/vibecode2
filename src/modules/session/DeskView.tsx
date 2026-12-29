@@ -26,7 +26,7 @@ import { Transcript } from '@modules/transcript'
 import { upsertRule, type BlockedEntry } from '@modules/permissions'
 import { DeskController, activeModel, capabilityOf, modelLabel, type DeskControllerOptions } from './controller'
 import { backendLabel } from './defaults'
-import { windowWorkspace } from './workspace-bridge'
+import { windowWorkspace, type WorkspaceAttachment } from './workspace-bridge'
 
 export interface DeskWorktreeView {
   branch: string
@@ -132,6 +132,7 @@ export function DeskView({
   const [draft, setDraft] = useState('')
   const [customCommands, setCustomCommands] = useState<SlashCommand[]>([])
   const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([])
+  const [attachments, setAttachments] = useState<WorkspaceAttachment[]>([])
   const rootRef = useRef<string | null>(null)
   const restoreRef = useRef<DeskRestore | undefined>(restore)
   const blockedBrowseRef = useRef(onBrowseVisit)
@@ -295,9 +296,14 @@ export function DeskView({
   const submit = (text: string): void => {
     const displayText = text
     const send = (modelText: string, attached: number): void => {
-      void ctrl.send(modelText, attached > 0 ? { displayText } : {}).then((result) => {
+      const options = {
+        ...(attached > 0 ? { displayText } : {}),
+        ...(attachments.length > 0 ? { images: attachments.map((entry) => entry.path) } : {})
+      }
+      void ctrl.send(modelText, options).then((result) => {
         if (result.ok) {
           setDraft((current) => (current.trim() === displayText.trim() ? '' : current))
+          if (!result.queued && attachments.length > 0) setAttachments([])
           firstMessageRef.current?.(displayText)
         }
       })
@@ -459,6 +465,19 @@ export function DeskView({
             }}
             commands={customCommands}
             files={workspaceFiles}
+            attachments={attachments}
+            onRemoveAttachment={(path) => setAttachments((current) => current.filter((entry) => entry.path !== path))}
+            onAttach={() => {
+              const workspace = windowWorkspace()
+              const root = mainCheckout ?? projectRoot
+              if (!workspace?.pickAttachments) return
+              void workspace.pickAttachments(root).then((picked) => {
+                setAttachments((current) => {
+                  const seen = new Set(current.map((entry) => entry.path))
+                  return [...current, ...picked.filter((entry) => !seen.has(entry.path))].slice(0, 4)
+                })
+              })
+            }}
             onCommand={runCommand}
             onMention={() => {
               setDraft((current) => `${current}${current && !/\s$/.test(current) ? ' ' : ''}@`)

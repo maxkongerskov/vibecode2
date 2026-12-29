@@ -375,10 +375,24 @@ function parseCommand(value: Record<string, unknown>): EngineCommand | null {
     case 'user.message': {
       const text = nonEmptyString(value.text, 200_000)
       if (!text) return null
-      if (value.displayText === undefined) return { type: 'user.message', text }
-      if (typeof value.displayText !== 'string' || value.displayText.length > 20_000) return null
-      const displayText = value.displayText.trim()
-      return { type: 'user.message', text, ...(displayText ? { displayText: value.displayText } : {}) }
+      let displayText: string | undefined
+      if (value.displayText !== undefined) {
+        if (typeof value.displayText !== 'string' || value.displayText.length > 20_000) return null
+        if (value.displayText.trim()) displayText = value.displayText
+      }
+      let images: string[] | undefined
+      if (value.images !== undefined) {
+        if (!Array.isArray(value.images) || value.images.length > 4) return null
+        const cleaned = value.images.map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
+        if (cleaned.some((entry) => !entry || entry.length > 4000)) return null
+        images = cleaned
+      }
+      return {
+        type: 'user.message',
+        text,
+        ...(displayText !== undefined ? { displayText } : {}),
+        ...(images !== undefined ? { images } : {})
+      }
     }
     case 'mode.set': {
       const permissionValue = value.permission === undefined ? undefined : permission(value.permission)

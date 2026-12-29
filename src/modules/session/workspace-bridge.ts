@@ -187,6 +187,11 @@ export interface WorkspaceCommand {
   template?: string
 }
 
+export interface WorkspaceAttachment {
+  path: string
+  name: string
+}
+
 export interface WorkspaceContextExpansion {
   ok: boolean
   label: string
@@ -221,6 +226,7 @@ export interface WorkspaceBridge {
   listCommands?(root: string): Promise<WorkspaceCommand[]>
   listFiles?(root: string): Promise<string[]>
   expandContext?(root: string, ref: string): Promise<WorkspaceContextExpansion>
+  pickAttachments?(root: string): Promise<WorkspaceAttachment[]>
 }
 
 /** The preload workspace bridge, or null outside Electron (tests, plain browser). */

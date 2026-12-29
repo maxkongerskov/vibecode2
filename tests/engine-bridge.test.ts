@@ -161,6 +161,11 @@ describe('sanitizeCommand', () => {
       displayText: '/review @file:src/a.ts'
     })
     expect(sanitizeCommand({ type: 'user.message', text: 'expanded', displayText: 42 })).toBeNull()
+    expect(
+      sanitizeCommand({ type: 'user.message', text: 'look', images: [' /tmp/a.png ', '/tmp/b.png'] })
+    ).toEqual({ type: 'user.message', text: 'look', images: ['/tmp/a.png', '/tmp/b.png'] })
+    expect(sanitizeCommand({ type: 'user.message', text: 'look', images: ['a', 'b', 'c', 'd', 'e'] })).toBeNull()
+    expect(sanitizeCommand({ type: 'user.message', text: 'look', images: [''] })).toBeNull()
     expect(sanitizeCommand({ type: 'mode.set', permission: 'plan' })).toEqual({ type: 'mode.set', permission: 'plan' })
     expect(sanitizeCommand({ type: 'mode.set', effort: 'max', permission: 'yolo' })).toEqual({
       type: 'mode.set',

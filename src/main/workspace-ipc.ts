@@ -83,7 +83,8 @@ const CHANNELS = [
   'workspace:browse:clear',
   'workspace:commands',
   'workspace:files',
-  'workspace:context'
+  'workspace:context',
+  'workspace:pick-attachments'
 ] as const
 
 const SYNC_CHANNELS = ['workspace:session:put-sync'] as const
@@ -384,6 +385,20 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     ]
     return canonicalCommandRoot(root, allowed)
   }
+
+  ipcMain.handle('workspace:pick-attachments', async (_event, rawRoot: unknown) => {
+    if (commandRoot(rawRoot) === null) return []
+    const win = options.getWindow()
+    const dialogOptions = {
+      title: 'Attach images',
+      buttonLabel: 'Attach',
+      properties: ['openFile', 'multiSelections'] as Array<'openFile' | 'multiSelections'>,
+      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'heif', 'bmp', 'tif', 'tiff'] }]
+    }
+    const result = win ? await dialog.showOpenDialog(win, dialogOptions) : await dialog.showOpenDialog(dialogOptions)
+    if (result.canceled || result.filePaths.length === 0) return []
+    return result.filePaths.slice(0, 4).map((path) => ({ path, name: basename(path) }))
+  })
 
   ipcMain.handle('workspace:files', async (_event, rawRoot: unknown) => {
     const root = commandRoot(rawRoot)

@@ -46,6 +46,11 @@ export interface ConnectionView {
   error?: string
 }
 
+export interface ComposerAttachment {
+  path: string
+  name: string
+}
+
 export interface ComposerWorktree {
   /** Branch created for this session, e.g. "vibecode2/s-…". */
   branch: string
@@ -91,6 +96,9 @@ export interface ComposerProps {
   commands?: SlashCommand[]
   /** Workspace-relative file paths for the `@` mention picker. */
   files?: string[]
+  /** Image attachments queued for the next turn. */
+  attachments?: ComposerAttachment[]
+  onRemoveAttachment?(path: string): void
   /** Run a built-in slash command; the composer clears the draft. */
   onCommand?(name: string, args: string): void
   onAttach?(): void
@@ -148,6 +156,8 @@ export function Composer({
   onCompactContext,
   commands = [],
   files = [],
+  attachments = [],
+  onRemoveAttachment,
   onCommand,
   onAttach,
   onMention,
@@ -338,6 +348,26 @@ export function Composer({
         </div>
       ) : null}
       <div className="vc-composer" data-testid="composer" data-busy={busy ? 'true' : 'false'}>
+        {attachments.length > 0 ? (
+          <div className="vc-attachments" data-testid="composer-attachments">
+            {attachments.map((attachment) => (
+              <span className="vc-attachment" key={attachment.path} title={attachment.path}>
+                <Icon name="paperclip" size={12} />
+                <span className="vc-attachment__name">{attachment.name}</span>
+                {onRemoveAttachment ? (
+                  <button
+                    type="button"
+                    className="vc-attachment__remove"
+                    aria-label={`Remove ${attachment.name}`}
+                    onClick={() => onRemoveAttachment(attachment.path)}
+                  >
+                    <Icon name="close" size={11} />
+                  </button>
+                ) : null}
+              </span>
+            ))}
+          </div>
+        ) : null}
         {slashItems.length > 0 ? (
           <div className="vc-slash" data-testid="slash-menu" role="listbox" aria-label="Slash commands">
             {slashItems.map((command, index) => (

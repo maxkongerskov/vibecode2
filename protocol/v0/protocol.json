@@ -223,7 +223,8 @@
       "fields": {
         "sessionId": "string",
         "text": "string",
-        "displayText?": "string"
+        "displayText?": "string",
+        "images?": "[string]"
       }
     },
     "approval.decision": {
