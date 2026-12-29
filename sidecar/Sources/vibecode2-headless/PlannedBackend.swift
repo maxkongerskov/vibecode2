@@ -53,9 +53,17 @@ struct PlannedBackend: InferenceBackend {
             let cost = (bytes + 3) / 4 + 10
             if schemas + cost <= budget { included.insert(i); schemas += cost }
         }
-        let tools = included.sorted().map { request.tools[$0] }
-        guard let selected = plan.retain(costs: costs, system: system, schemas: schemas, required: required) else {
-            return AsyncThrowingStream { $0.finish(throwing: ToolError.execution("Context budget exhausted: required messages and tools exceed the input window")) }
+        let tools: [ToolSchema]
+        let selected: [Int]
+        if let fitted = plan.retain(costs: costs, system: system, schemas: schemas, required: required) {
+            tools = included.sorted().map { request.tools[$0] }
+            selected = fitted
+        } else {
+            // Fixed host prompt and mandatory recent messages can exceed a very small
+            // advertised window. Keep the turn alive with mandatory context only and no
+            // tool schemas; the backend can still answer or report its own context error.
+            tools = []
+            selected = Array(required).sorted()
         }
         var sampling = request.sampling
         sampling.maxTokens = min(sampling.maxTokens ?? plan.output, plan.output)

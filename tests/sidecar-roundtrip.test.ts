@@ -2064,6 +2064,34 @@ const MARKER_TS_ERROR = [
 ].join('\n')
 
 describe('context planner', () => {
+  it('keeps a tiny-window turn alive with mandatory context after compaction', async () => {
+    const history = JSON.stringify(
+      Array.from({ length: 28 }, (_, index) => ({
+        role: index % 2 === 0 ? 'user' : 'assistant',
+        content: `message ${index} ${'context '.repeat(900)}`
+      }))
+    )
+    const scenario = await startScenario(
+      [{ chunks: [{ content: 'Continued after compaction.' }, { finish: 'stop' }] }],
+      'build',
+      undefined,
+      { history, model: { id: 'mock-model', contextLength: 1200 } }
+    )
+    try {
+      await runTurn(scenario.client, 3, 'Continue after the long context.')
+      const events = scenario.client.transcript
+      expect(events.some((m) => m.type === 'context.compacted')).toBe(true)
+      expect(
+        events.some((m) => m.type === 'message.assistant' && m.content?.includes('Continued'))
+      ).toBe(true)
+      const body = (scenario.mock.requests[0]?.body ?? {}) as { tools?: unknown[] }
+      expect(body.tools ?? []).toEqual([])
+      expect(JSON.stringify(body).length).toBeLessThan(50_000)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
   it.each([24, 25])('stops at the call budget with paired results for a batch of %i', async size => {
     const calls = Array.from({ length: size }, (_, index) => ({ toolCall: {
       index, id: `budget_${index}`, name: 'read_file', arguments: JSON.stringify({ path: 'app.ts' })
