@@ -772,6 +772,16 @@ export class WorkspaceController {
     return result
   }
 
+  async revertWorktreeFile(sessionId: string, path: string): Promise<WorkspaceActionResult> {
+    const bridge = this.bridge
+    if (!bridge?.revertWorktreeFile) return { ok: false, error: 'The workspace store is unavailable.' }
+    await this.flush()
+    return bridge.revertWorktreeFile(sessionId, path).catch((error) => ({
+      ok: false,
+      error: errorText(error, 'Could not revert the file.')
+    }))
+  }
+
   async discardWorktree(sessionId: string): Promise<WorkspaceActionResult> {
     const bridge = this.bridge
     const record = this.state.sessions.find((session) => session.id === sessionId)

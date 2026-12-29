@@ -16,6 +16,7 @@ import {
   mergeWorktree,
   renderConversationMarkdown,
   reviewWorktree,
+  revertWorktreeFile,
   sanitizeBlockedEntry,
   sanitizeBrowserVisitEntry,
   sanitizeExportPath,
@@ -83,6 +84,7 @@ const CHANNELS = [
   'workspace:worktree:review',
   'workspace:worktree:merge',
   'workspace:worktree:discard',
+  'workspace:worktree:revert-file',
   'workspace:permissions:set',
   'workspace:blocked:record',
   'workspace:blocked:clear',
@@ -354,6 +356,15 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     if ('error' in resolved) return { ok: false, error: resolved.error }
     const session = sessionFor(rawSessionId)
     return mergeWorktree(resolved.handle, message ?? `Merge VibeCode2 session: ${session?.title ?? 'session'}`)
+  })
+
+  ipcMain.handle('workspace:worktree:revert-file', async (_event, rawSessionId: unknown, rawPath: unknown) => {
+    const resolved = worktreeHandle(rawSessionId)
+    if ('error' in resolved) return { ok: false, error: resolved.error }
+    if (typeof rawPath !== 'string' || rawPath.length === 0 || rawPath.length > 1000) {
+      return { ok: false, error: 'Invalid worktree file path.' }
+    }
+    return revertWorktreeFile(resolved.handle, rawPath)
   })
 
   ipcMain.handle('workspace:worktree:discard', async (_event, rawSessionId: unknown) => {

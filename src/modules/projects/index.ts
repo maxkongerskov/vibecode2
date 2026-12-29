@@ -79,6 +79,7 @@ export {
   isInside,
   mergeWorktree,
   reviewWorktree,
+  revertWorktreeFile,
   worktreeBranch,
   worktreeDir,
   type CreateWorktreeInput,

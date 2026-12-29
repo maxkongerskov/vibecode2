@@ -337,6 +337,31 @@ export async function discardWorktree(handle: WorktreeHandle): Promise<WorktreeA
   return { ok: true, detail: 'Worktree discarded.' }
 }
 
+
+/** Revert one file in the worktree to its base HEAD state (new files are removed). */
+export async function revertWorktreeFile(handle: WorktreeHandle, relativePath: string): Promise<WorktreeActionResult> {
+  const problem = validateHandle(handle)
+  if (problem) return { ok: false, error: problem }
+  if (!relativePath || isAbsolute(relativePath) || relativePath.split(/[\\/]/).some((part) => part === '..' || part === '.vibecoder')) {
+    return { ok: false, error: 'Invalid worktree file path.' }
+  }
+  const resolved = resolve(handle.dir, relativePath)
+  if (!isInside(handle.dir, resolved)) return { ok: false, error: 'File is outside the worktree.' }
+  const tracked = await runGit(handle.dir, ['cat-file', '-e', `HEAD:${relativePath}`])
+  if (!tracked.ok) {
+    // New untracked file: drop it from the index (if staged) and remove it from disk.
+    await runGit(handle.dir, ['reset', '-q', 'HEAD', '--', relativePath])
+    try {
+      rmSync(resolved, { force: true })
+    } catch {
+      return { ok: false, error: 'Could not remove the new file.' }
+    }
+    return { ok: true, detail: `Reverted ${relativePath}.` }
+  }
+  const checkout = await runGit(handle.dir, ['checkout', 'HEAD', '--', relativePath])
+  if (!checkout.ok) return { ok: false, error: `Could not revert ${relativePath} — ${detail(checkout)}` }
+  return { ok: true, detail: `Reverted ${relativePath}.` }
+}
 /** Absolute real path for a bound folder (falls back to the lexical path). */
 export function realDirectory(path: string): string {
   try {

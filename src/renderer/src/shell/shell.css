@@ -1703,3 +1703,26 @@
   font-size: 11.5px;
 }
 
+
+.vc-review__revert {
+  flex: none;
+  padding: 2px 7px;
+  border: var(--vc-hairline-width) solid var(--vc-hairline);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vc-muted);
+  font-family: var(--vc-font-ui);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.vc-review__revert:hover:not(:disabled) {
+  background: var(--vc-surface-hover);
+  color: var(--vc-ink);
+}
+
+.vc-review__revert:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+

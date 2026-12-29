@@ -19,6 +19,7 @@ export function ReviewSheet({ controller, session, onClose, onNotice }: ReviewSh
   const [loading, setLoading] = useState(true)
   const [acting, setActing] = useState<'merge' | 'discard' | null>(null)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const [reverting, setReverting] = useState<string | null>(null)
   const worktree = session.worktree
 
   const refresh = useCallback(async (): Promise<void> => {
@@ -73,6 +74,19 @@ export function ReviewSheet({ controller, session, onClose, onNotice }: ReviewSh
       }
     } finally {
       setActing(null)
+    }
+  }
+
+  const revertFile = async (path: string): Promise<void> => {
+    if (reverting) return
+    setReverting(path)
+    try {
+      const result = await controller.revertWorktreeFile(session.id, path)
+      if (result.ok) onNotice(`Reverted ${path}.`, 'ok')
+      else onNotice(result.error ?? `Could not revert ${path}.`, 'err')
+      await refresh()
+    } finally {
+      setReverting(null)
     }
   }
 
@@ -167,6 +181,17 @@ export function ReviewSheet({ controller, session, onClose, onNotice }: ReviewSh
                         <span className="vc-review__stat--add">+{file.additions}</span>{' '}
                         <span className="vc-review__stat--del">−{file.deletions}</span>
                       </span>
+                      <button
+                        type="button"
+                        className="vc-review__revert"
+                        data-testid="review-revert-file"
+                        data-path={file.path}
+                        disabled={reverting !== null || acting !== null}
+                        title={`Revert ${file.path} to HEAD`}
+                        onClick={() => void revertFile(file.path)}
+                      >
+                        {reverting === file.path ? 'Reverting…' : 'Revert'}
+                      </button>
                     </li>
                   ))}
                 </ul>

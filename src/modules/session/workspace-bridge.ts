@@ -244,6 +244,7 @@ export interface WorkspaceBridge {
   reviewWorktree(sessionId: string): Promise<WorkspaceReview>
   mergeWorktree(sessionId: string, message?: string): Promise<WorkspaceActionResult>
   discardWorktree(sessionId: string): Promise<WorkspaceActionResult>
+  revertWorktreeFile?(sessionId: string, path: string): Promise<WorkspaceActionResult>
   setPermissionRules(projectRoot: string, rules: PermissionRule[]): Promise<boolean>
   setEngineSettings(projectRoot: string, settings: WorkspaceEngineSettings): Promise<boolean>
   recordBlocked(entry: BlockedEntry): Promise<boolean>

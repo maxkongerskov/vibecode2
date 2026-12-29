@@ -59,6 +59,7 @@ const workspace: WorkspaceBridge = {
   reviewWorktree: (sessionId) => ipcRenderer.invoke('workspace:worktree:review', sessionId),
   mergeWorktree: (sessionId, message) => ipcRenderer.invoke('workspace:worktree:merge', sessionId, message),
   discardWorktree: (sessionId) => ipcRenderer.invoke('workspace:worktree:discard', sessionId),
+  revertWorktreeFile: (sessionId, path) => ipcRenderer.invoke('workspace:worktree:revert-file', sessionId, path),
   setPermissionRules: (projectRoot, rules) => ipcRenderer.invoke('workspace:permissions:set', projectRoot, rules),
   recordBlocked: (entry) => ipcRenderer.invoke('workspace:blocked:record', entry),
   clearBlocked: () => ipcRenderer.invoke('workspace:blocked:clear'),
