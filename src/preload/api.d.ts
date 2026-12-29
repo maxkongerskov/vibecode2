@@ -333,6 +333,10 @@ export interface WorkspaceBridge {
   computerUseOpen(): Promise<{ ok: boolean; error?: string }>
   runDiagnostics(root: string): Promise<DiagnosticsReportView>
   probeMcp(server: MCPServerSpecView): Promise<McpProbeResultView>
+  remoteStatus(): Promise<RemoteStatusView>
+  remoteConfigure(patch: Record<string, unknown>): Promise<RemoteStatusView>
+  remoteReply(id: string, text: string): Promise<boolean>
+  onRemoteMessage?(listener: (message: RemoteMessageView) => void): () => void
 }
 
 export type ProjectDocKindView = 'instructions' | 'agents' | 'claude' | 'memory' | 'decisions'
@@ -344,6 +348,23 @@ export interface ProjectDocView {
   exists?: boolean
   content?: string
   error?: string
+}
+
+export interface RemoteStatusView {
+  enabled: boolean
+  running: boolean
+  url: string | null
+  tokenPreview: string | null
+  hasTelegramToken: boolean
+  telegramChatId: string | null
+  lastError: string | null
+}
+
+export interface RemoteMessageView {
+  id: string
+  chatId: string | null
+  text: string
+  sessionId: string | null
 }
 
 export interface McpProbeResultView {

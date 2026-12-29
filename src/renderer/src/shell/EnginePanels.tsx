@@ -657,6 +657,97 @@ export function AutomationsPanel({
   )
 }
 
+export function RemotePanel() {
+  const [status, setStatus] = useState<import('@modules/session').RemoteStatus | null>(null)
+  const [port, setPort] = useState('47821')
+  const [token, setToken] = useState('')
+  const [telegramToken, setTelegramToken] = useState('')
+  const [chatId, setChatId] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const refresh = (): void => {
+    const workspace = windowWorkspace()
+    if (!workspace?.remoteStatus) return
+    void workspace.remoteStatus().then((next) => {
+      setStatus(next)
+      if (next.telegramChatId) setChatId(next.telegramChatId)
+    }).catch(() => undefined)
+  }
+
+  useEffect(() => {
+    refresh()
+  }, [])
+
+  const save = (patch: Record<string, unknown>): void => {
+    const workspace = windowWorkspace()
+    if (!workspace?.remoteConfigure) return
+    setBusy(true)
+    void workspace.remoteConfigure(patch).then((next) => {
+      setBusy(false)
+      setStatus(next)
+      setToken('')
+      setTelegramToken('')
+    }).catch(() => setBusy(false))
+  }
+
+  return (
+    <>
+      <p className="vc-engine__note">
+        Loopback-only local API (<code>GET /health</code>, <code>POST /api/message</code> with a bearer token)
+        plus an optional Telegram bot bridge. Inbound messages are sent to the active chat; Telegram replies
+        are relayed after the turn completes. Off by default.
+      </p>
+      <Switch
+        label="Enable local API &amp; bots"
+        hint="Starts an HTTP server on 127.0.0.1 and polls Telegram if a bot token is set."
+        checked={status?.enabled ?? false}
+        disabled={busy}
+        onChange={(next) => save({ enabled: next })}
+      />
+      <div className="vc-engine__form">
+        <label className="vc-engine__field">
+          <span>API port</span>
+          <input value={port} inputMode="numeric" onChange={(event) => setPort(event.target.value)} />
+        </label>
+        <label className="vc-engine__field vc-engine__field--wide">
+          <span>API bearer token (leave blank to keep)</span>
+          <input type="password" value={token} placeholder={status?.tokenPreview ?? 'auto-generated'} onChange={(event) => setToken(event.target.value)} />
+        </label>
+        <label className="vc-engine__field vc-engine__field--wide">
+          <span>Telegram bot token (leave blank to keep)</span>
+          <input type="password" value={telegramToken} placeholder={status?.hasTelegramToken ? 'Stored' : 'Optional'} onChange={(event) => setTelegramToken(event.target.value)} />
+        </label>
+        <label className="vc-engine__field">
+          <span>Allowed Telegram chat ID</span>
+          <input value={chatId} placeholder="e.g. 123456789" onChange={(event) => setChatId(event.target.value)} />
+        </label>
+        <div className="vc-engine__form-actions">
+          <Button
+            size="sm"
+            variant="primary"
+            data-testid="remote-save"
+            disabled={busy}
+            onClick={() => save({
+              port: Number(port),
+              ...(token.trim() ? { token: token.trim() } : {}),
+              ...(telegramToken.trim() ? { telegramBotToken: telegramToken.trim() } : {}),
+              telegramChatId: chatId.trim()
+            })}
+          >
+            Save remote settings
+          </Button>
+        </div>
+      </div>
+      <div className="vc-engine__files" data-testid="remote-status">
+        <h4 className="vc-engine__subheading">Status</h4>
+        <div className="vc-docs__state">{status?.running ? `Running · ${status.url}` : status?.enabled ? 'Starting…' : 'Stopped'}</div>
+        <div className="vc-docs__state">Token: {status?.tokenPreview ?? '—'} · Telegram: {status?.hasTelegramToken ? 'configured' : 'off'}</div>
+        {status?.lastError ? <div className="vc-engine__notice" role="alert">{status.lastError}</div> : null}
+      </div>
+    </>
+  )
+}
+
 /* ── MCP ────────────────────────────────────────────────────────────────────── */
 
 export function McpPanel({

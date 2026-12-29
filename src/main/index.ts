@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { registerEngineIpc, type EngineIpc } from './engine-ipc'
 import { registerWorkspaceIpc, ensureStoreDir, type WorkspaceIpc } from './workspace-ipc'
+import { registerRemoteIpc, type RemoteIpc } from './remote-ipc'
 import { runModesSmoke } from './desk-smoke'
 import { runPermissionsSmoke } from './permissions-smoke'
 import { runSettingsSmoke } from './settings-smoke'
@@ -451,6 +452,7 @@ async function runInstrumentSmoke(win: BrowserWindow): Promise<void> {
 
 let engineIpc: EngineIpc | null = null
 let workspaceIpc: WorkspaceIpc | null = null
+let remoteIpc: RemoteIpc | null = null
 /** Diagnostics for the Phase-5 smoke: the validated commands the renderer sent. */
 const smokeCommands: EngineCommand[] = []
 /** Scratch store created for a smoke that did not bring its own VIBECODE2_STORE_DIR. */
@@ -489,6 +491,10 @@ void app.whenReady().then(() => {
     ...((smokeMode === 'sessions' || smokeMode === 'permissions' || smokeMode === 'settings' || smokeMode === 'browser') && smokePick
       ? { pickFolder: () => smokePick }
       : {})
+  })
+  remoteIpc = registerRemoteIpc({
+    storeDir,
+    getWindow: () => BrowserWindow.getAllWindows()[0] ?? null
   })
   const win = createWindow()
   if (isSmoke) {
@@ -533,6 +539,8 @@ app.on('will-quit', () => {
   engineIpc = null
   workspaceIpc?.dispose()
   workspaceIpc = null
+  remoteIpc?.dispose()
+  remoteIpc = null
   if (smokeScratchStore) {
     try {
       rmSync(smokeScratchStore, { recursive: true, force: true })

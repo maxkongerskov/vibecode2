@@ -289,6 +289,44 @@ export function WorkspaceShell() {
     })
   }
 
+  // Remote API / Telegram messages → active chat, replying to Telegram when done.
+  useEffect(() => {
+    const workspace = windowWorkspace()
+    if (!workspace?.onRemoteMessage) return
+    return workspace.onRemoteMessage((message) => {
+      const session =
+        ws.sessions.find((entry) => entry.id === message.sessionId) ??
+        ws.sessions.find((entry) => entry.id === ws.activeSessionId) ??
+        ws.sessions[0]
+      if (!session) {
+        if (message.chatId) void workspace.remoteReply?.(message.id, 'No chat is open in VibeCode2.')
+        return
+      }
+      const desk = deskFor(session.id)
+      void desk.send(message.text).then((result) => {
+        if (!result.ok) {
+          if (message.chatId) void workspace.remoteReply?.(message.id, `VibeCode2 could not accept that: ${result.error ?? 'unknown error'}`)
+          return
+        }
+        if (!message.chatId) return
+        const started = Date.now()
+        const timer = window.setInterval(() => {
+          const snapshot = desk.getSnapshot()
+          const phase = snapshot.instrument.phase
+          const terminal = phase === 'done' || phase === 'error' || phase === 'interrupted'
+          if (!terminal && Date.now() - started < 5 * 60_000) return
+          window.clearInterval(timer)
+          const assistants = snapshot.transcript.blocks.filter((block) => block.kind === 'assistant')
+          const last = assistants[assistants.length - 1] as { content?: string } | undefined
+          const text = terminal
+            ? last?.content?.trim() || (phase === 'error' ? snapshot.lastError ?? 'Turn failed.' : 'Done.')
+            : 'Still working — check VibeCode2.'
+          void workspace.remoteReply?.(message.id, text)
+        }, 500)
+      })
+    })
+  }, [deskFor, ws.activeSessionId, ws.sessions])
+
   // ⌘K / Ctrl-K opens the command palette from anywhere in the shell.
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {

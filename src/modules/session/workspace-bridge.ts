@@ -200,6 +200,23 @@ export interface ProjectDoc {
   error?: string
 }
 
+export interface RemoteStatus {
+  enabled: boolean
+  running: boolean
+  url: string | null
+  tokenPreview: string | null
+  hasTelegramToken: boolean
+  telegramChatId: string | null
+  lastError: string | null
+}
+
+export interface RemoteMessage {
+  id: string
+  chatId: string | null
+  text: string
+  sessionId: string | null
+}
+
 export interface McpProbeResult {
   ok: boolean
   serverId: string
@@ -298,6 +315,10 @@ export interface WorkspaceBridge {
   computerUseOpen?(): Promise<{ ok: boolean; error?: string }>
   runDiagnostics?(root: string): Promise<DiagnosticsReport>
   probeMcp?(server: { id: string; transport: 'stdio' | 'http' | 'sse'; command?: string; args?: string[]; url?: string; env?: { name: string; value: string }[]; enabled: boolean }): Promise<McpProbeResult>
+  remoteStatus?(): Promise<RemoteStatus>
+  remoteConfigure?(patch: Record<string, unknown>): Promise<RemoteStatus>
+  remoteReply?(id: string, text: string): Promise<boolean>
+  onRemoteMessage?(listener: (message: RemoteMessage) => void): () => void
 }
 
 /** The preload workspace bridge, or null outside Electron (tests, plain browser). */

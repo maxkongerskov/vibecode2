@@ -89,6 +89,14 @@ const workspace: WorkspaceBridge = {
   computerUseOpen: () => ipcRenderer.invoke('workspace:computer-use:open'),
   runDiagnostics: (root) => ipcRenderer.invoke('workspace:diagnostics', root),
   probeMcp: (server) => ipcRenderer.invoke('workspace:mcp:probe', server),
+  remoteStatus: () => ipcRenderer.invoke('remote:status'),
+  remoteConfigure: (patch) => ipcRenderer.invoke('remote:configure', patch),
+  remoteReply: (id, text) => ipcRenderer.invoke('remote:reply', id, text),
+  onRemoteMessage: (listener) => {
+    const wrapped = (_event: IpcRendererEvent, message: { id: string; chatId: string | null; text: string; sessionId: string | null }) => listener(message)
+    ipcRenderer.on('workspace:remote:message', wrapped)
+    return () => ipcRenderer.removeListener('workspace:remote:message', wrapped)
+  },
   onTerminalExit: (listener) => {
     const wrapped = (_event: IpcRendererEvent, payload: { id: string; code: number | null }) => listener(payload.id, payload.code)
     ipcRenderer.on('workspace:terminal:exit', wrapped)
