@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-function toolReply(...calls) {
+export function toolReply(...calls) {
   return {
     chunks: [
       ...calls.map(([id, name, args], index) => ({
@@ -16,7 +16,7 @@ function toolReply(...calls) {
   }
 }
 
-function textReply(content) {
+export function textReply(content) {
   return { chunks: [{ content }, { finish: 'stop' }] }
 }
 

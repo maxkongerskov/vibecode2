@@ -12,6 +12,7 @@ import { BenchClient } from './client.mjs'
 import { parseLiveConfig } from './live-config.mjs'
 import { createLiveBenchmarkTasks } from './live-tasks.mjs'
 import { createBenchmarkTasks } from './tasks.mjs'
+import { createLongTasks, gradeLong, runLongTurns } from './long-horizon.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const sidecarBinary =
@@ -42,6 +43,8 @@ if (!liveConfig.ok) {
   process.exit(1)
 }
 const live = liveConfig.live
+const long = args.includes('--long-horizon')
+if (long && live) throw new Error('Long-horizon scenarios require offline mode')
 
 const fakeCuaServer = `import readline from 'node:readline'
 const rl = readline.createInterface({ input: process.stdin })
@@ -128,6 +131,7 @@ async function runTask(task, index) {
   }
 
   let mock
+  let horizon
   let client
   let finishedReason = ''
   let turnError = null
@@ -160,9 +164,14 @@ async function runTask(task, index) {
     if (started.type !== 'session.started') {
       throw new Error(`session.start failed: ${JSON.stringify(started)}`)
     }
-    client.send({ type: 'user.message', id: 3, sessionId: `bench-${index}`, text: task.prompt })
-    await client.next((message) => message.type === 'turn.accepted' && message.replyTo === 3)
-    loop: for (;;) {
+    if (task.prompts) {
+      horizon = await runLongTurns(task, root, client, mock, `bench-${index}`, estimateContextTokens)
+      finishedReason = 'stop'
+    } else {
+      client.send({ type: 'user.message', id: 3, sessionId: `bench-${index}`, text: task.prompt })
+      await client.next((message) => message.type === 'turn.accepted' && message.replyTo === 3)
+    }
+    loop: while (!task.prompts) {
       const gate = await client.next(
         (message) =>
           message.type === 'approval.requested' ||
@@ -248,6 +257,11 @@ async function runTask(task, index) {
         read: (path) => readFileSync(join(root, path), 'utf8'),
         exists: (path) => existsSync(join(root, path))
       }
+      if (horizon) {
+        horizon.checks = gradeLong(task, horizon, results, verifyContext.read(task.path))
+        const failed = Object.keys(horizon.checks).filter(key => !horizon.checks[key])
+        if (failed.length) throw new Error(`Failed: ${failed.join(', ')}`)
+      }
       const outcome = task.verify?.(verifyContext)
       ok = outcome !== false && !finishedReason.startsWith('error') && !transcript.some((m) => m.type === 'turn.error')
       if (!ok && !detail) detail = outcome === false ? 'verifier returned false' : `turn finished: ${finishedReason}`
@@ -295,6 +309,7 @@ async function runTask(task, index) {
     errorRecovery,
     finishedReason,
     turnFinished,
+    ...(horizon ? { horizon } : {}),
     ...(keep ? { root, engineHome } : {})
   }
 }
@@ -552,7 +567,9 @@ function renderMarkdown(report) {
   lines.push('| Task | Category | Result | Steps | Tools | Tokens | Detail |')
   lines.push('| --- | --- | --- | --- | --- | --- | --- |')
   for (const result of report.results) {
-    const detail = result.ok ? '' : result.detail.replace(/\|/g, '\\|').slice(0, 140)
+    const h = result.horizon
+    const detail = !result.ok ? result.detail.replace(/\|/g, '\\|').slice(0, 140) : h
+      ? `${h.turns} turns; tokens ${h.context.join(' → ')}; dropped ${h.dropped.join(', ')}; ${Object.keys(h.checks).join(', ')}` : ''
     lines.push(
       `| ${result.id} | ${result.category} | ${result.ok ? 'PASS' : 'FAIL'} | ${result.steps} | ${result.toolCalls} | ${result.contextTokens} | ${detail} |`
     )
@@ -561,7 +578,9 @@ function renderMarkdown(report) {
   return `${lines.join('\n')}\n`
 }
 
-let selected = live ? createLiveBenchmarkTasks() : createBenchmarkTasks()
+const seed = Number(argValue('--seed') ?? 47)
+if (long && (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)) throw new Error('Invalid seed')
+let selected = live ? createLiveBenchmarkTasks() : long ? createLongTasks(seed) : createBenchmarkTasks()
 if (category) selected = selected.filter((task) => task.category === category)
 if (onlyId) selected = selected.filter((task) => task.id === onlyId)
 if (limit !== undefined) selected = selected.slice(0, limit)
@@ -591,7 +610,7 @@ const categorySummary = Object.fromEntries(
 )
 const report = {
   version: 1,
-  mode: live ? 'live' : 'scripted-local',
+  mode: live ? 'live' : long ? 'long-horizon' : 'scripted-local',
   ...(live ? { target: liveConfig.target } : {}),
   generatedAt: new Date().toISOString(),
   durationMs: Date.now() - startedAt,
@@ -600,7 +619,7 @@ const report = {
   results
 }
 mkdirSync(outDir, { recursive: true })
-const reportBase = live ? 'live-latest' : 'latest'
+const reportBase = live ? 'live-latest' : long ? 'long-horizon' : 'latest'
 const jsonPath = join(outDir, `${reportBase}.json`)
 const markdownPath = join(outDir, `${reportBase}.md`)
 writeFileSync(jsonPath, `${JSON.stringify(report, null, 2)}\n`)
