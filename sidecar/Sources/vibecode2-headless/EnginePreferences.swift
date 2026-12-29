@@ -47,7 +47,7 @@ struct EnginePreferences: Sendable {
 
     /// AgentCore's "Recommended" offer leaves `ask_user` off; protocol/v0 exposes
     /// question.asked / question.answer, so every session turns it on.
-    static let alwaysOnTools: Set<String> = ["ask_user", "list_background_jobs", "monitor_jobs", "get_task_output", "wait_tasks", "kill_task"]
+    static let alwaysOnTools: Set<String> = ["ask_user", "task", "load_skill", "list_background_jobs", "monitor_jobs", "get_task_output", "wait_tasks", "kill_task"]
 
     /* ── Wire → state ──────────────────────────────────────────────────────────── */
 
