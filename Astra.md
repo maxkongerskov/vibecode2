@@ -279,3 +279,267 @@ Evidence below uses filenames relative to the two reviewed repositories. `AgentL
 ---
 
 **Final judgment:** VibeCode2 deserves continued investment as a local-first coding desktop. The most valuable next release is the one where users can trust what happened, what changed, what was verified, and what will happen if they press Resume. Establish that contract before expanding autonomy.
+
+---
+
+# Follow-up Astra advice — architecture audit (2026-12-30)
+
+**Source:** Astra review against `main` at `f636468`, including latest changes. No files modified.
+**Confirmation (msg 217):** previous reliability recommendations still stand in full.
+
+Key direction: redefine architecture around **local ownership, provider choice and controlled execution** — a local-first, provider-independent desktop coding agent. Application owns execution environment, conversations, permissions, tools and persistence locally; inference supplied by a user-selected local, LAN or explicitly enabled cloud provider.
+
+## Required corrections
+
+- **P0:** replace "local models only, ever" with local-first + explicit cloud opt-in (9 cloud providers exist).
+- **P0:** replace "nothing leaves the machine" with precise per-boundary outbound data policy (cloud inference, browser, MCP, messaging).
+- **P0:** replace "no plugin runtime" with managed extension architecture (executable plugin tools, hooks, skills, MCP exist).
+- **P1:** formalize Swift side as desktop execution layer; optional embedded services (local API, ACP, gateways); one binary with isolated per-chat runtime instances; move computer-use/remote APIs into established architecture; explicit state ownership per layer; outcome-based lifecycle contract.
+- **P2:** document actual dependencies; separate historical phases from current roadmap.
+
+## Provider architecture
+
+Keep four concepts independent: **Provider** (endpoint/auth/transport), **Model** (capabilities/context/reasoning/tools), **Harness profile** (context strategy/budgets/guidance), **Execution policy** (permissions/sandbox/approvals). Distinguish configured provider support from verified live compatibility.
+
+## Privacy contract
+
+- Conversation storage local.
+- Inference local by default; remote inference explicit opt-in.
+- Credentials managed by main, excluded from renderer snapshots; target OS-backed credential protection and HTTPS for cloud.
+- Define what happens to existing cloud sessions/background chats/in-flight requests when cloud access is revoked — recommendation: prevent subsequent cloud inference across every session immediately.
+- Add explicit disclosure/confirmation when an existing local conversation first moves to cloud inference.
+- Tool/browser/remote/telemetry each have separate policy boundaries; telemetry independent of provider selection.
+
+## Permanent engineering constraints
+
+1. Provider independence.
+2. Local ownership.
+3. Explicit outbound data policy.
+4. Permission invariance (changing models/providers/routes/extensions cannot widen permissions).
+5. Canonical execution state (one authoritative owner per mutable state).
+6. Recoverable execution (reconcile interrupted operations; uncertain mutations require review).
+7. Evidence-based completion (completed turn vs verified coding task are distinct).
+8. Bounded extensibility (plugins/MCP/subprocess execution and resource contracts).
+9. Measured context management (actual outbound request + model capabilities).
+10. Calm presentation (engine complexity must not inflate visible UI complexity).
+11. Versioned compatibility (protocol, persistence, extensions, engine dependency upgrade contracts).
+
+## Documentation structure
+
+- `DIRECTION.md`: retain product purpose/interaction philosophy; correct absolute local-model restriction.
+- `PLAN.md`: active engineering roadmap/dependencies/milestones/gates.
+- **New `ARCHITECTURE.md`**: authoritative technical architecture, ownership, provider policy, permanent constraints.
+- `ASSETS.md`: keep engine dependency/reuse inventory; remove superseded restrictions.
+- Historical reviews/plans: archive dated context; keep `Astra.md` as reliability backlog; `README.md` concise and accurate.
+- Fix UI copy/source comments still claiming "Nothing leaves this machine" / local-only.
+
+## Drift prevention
+
+Mark capabilities **Implemented / Qualified / Planned / Superseded**; dated architecture decisions for provider policy, execution permissions, persistence or engine ownership changes; architecture-impacting work updates the decision before completion.
+
+## UX/UI brief currently in progress
+
+- User asked Astra for three distinct UX/UI concepts for the coding-agent workflow, inspired by high-quality Claude Desktop, OpenCode and Unsloth Studio interfaces.
+- Astra is building both a self-contained clickable **HTML demo** and a **PDF** on the user's Desktop, with three distinct workflows covering code review, approvals and active model visibility.
+- Deliverables not yet received at the time of this note; capture findings when they land.
+
+## Original full architecture audit text (msg 214)
+
+# Architecture audit — VibeCode2
+
+**Reviewed against current `main` at `f636468`, including DeepSeek’s latest changes.** No files modified.
+
+## 1. The fundamental problem
+
+Your architecture plan describes the product you originally intended to build. The implementation has since become a substantially more capable product, while several of its original architectural restrictions remain authoritative in the documentation.
+
+This is particularly problematic when coding agents use those documents as instructions. They could interpret an implemented feature as an architectural violation and attempt to remove it.
+
+**I would redefine the architecture around local ownership, provider choice and controlled execution.**
+
+The proposed architectural principle:
+
+> VibeCode2 is a local-first, provider-independent desktop coding agent. The application owns its execution environment, conversations, permissions, tools and persistence locally. Inference is supplied by a user-selected local, LAN or explicitly enabled cloud provider.
+
+## 2. Architectural contradictions
+
+| Priority | Existing architectural claim | Current implementation | Recommended correction |
+|---|---|---|---|
+| **P0** | Local models only, ever | Nine cloud providers | Local-first with explicit cloud opt-in |
+| **P0** | Nothing leaves the machine | Cloud inference, browser, MCP, messaging integrations | Define precisely what data can leave and under which conditions |
+| **P0** | No plugin runtime | Executable plugin tools, hooks, skills and MCP | Managed extension architecture |
+| **P1** | Thin Swift adapter | Context planning, security policy, diagnostics, process management, recovery journal | Formal desktop execution layer |
+| **P1** | No services | Local HTTP API, ACP, messaging gateways | Optional embedded services |
+| **P1** | One sidecar | Bounded pool of up to six chat sidecars | One distributed binary, multiple isolated runtime instances |
+| **P1** | Computer use and remote APIs deferred | Both implemented | Move into established architecture |
+| **P1** | One small state store | Workspace controller, desk controller, engine conversation, persistent stores | Explicit state ownership per layer |
+| **P1** | Finished means Done | Typed terminal outcomes | Outcome-based lifecycle contract |
+| **P2** | Motion library and proposed UI dependencies | Custom React components, CSS and animation scheduling | Document actual dependencies |
+| **P2** | Implementation phases 0–11 represent the roadmap | Product has substantially progressed beyond Phase 11 | Separate historical build phases from current roadmap |
+
+**Evidence:** `PLAN.md:6–48,246–252`, `package.json:42–60`, `pool.ts:37–47`, `Sidecar.swift:258–298,918–940`, `acp-events.ts:10–79`, `protocol.json:29–57`.
+
+## 3. Provider architecture needs its own section
+
+The current provider catalog is already substantial.
+
+| Local / self-hosted | Cloud API |
+|---|---|
+| Ollama | OpenRouter |
+| Unsloth Studio | OpenAI |
+| LM Studio | Groq |
+| EXO | DeepSeek |
+| oMLX | xAI |
+| Custom OpenAI-compatible endpoint | Mistral |
+| | Together |
+| | Fireworks |
+| | Google Gemini |
+
+Source: `src/modules/protocol/engine.ts:106–170`, `src/modules/session/defaults.ts:14–26`.
+
+I would establish four independent architectural concepts:
+
+- **Provider:** endpoint identity, authentication and transport.
+- **Model:** capabilities, context window, reasoning support and tool compatibility.
+- **Harness profile:** context strategy, output budgets and execution guidance.
+- **Execution policy:** permissions, sandbox, approvals and allowed operations.
+
+These should remain independent. A powerful local model can receive the frontier harness profile. A cloud model can receive conservative budgets. Neither selection should change the user's security permissions.
+
+The existing implementation already partially follows this separation. `HarnessPrompt.swift:18–38` derives model profiles from capability signals; `Sidecar.swift:952–997` routes cloud providers through the shared OpenAI-compatible transport.
+
+I would also distinguish **configured provider support** from **verified provider compatibility**. The current catalog establishes the former. The existing tests do not establish full live compatibility across all nine providers.
+
+## 4. Privacy needs a more precise architectural contract
+
+This is the most important improvement beyond correcting the provider list.
+
+### Define separate privacy boundaries
+
+| Boundary | Architectural rule |
+|---|---|
+| Conversation storage | Owned and persisted locally |
+| Model inference | Local by default; remote inference requires explicit opt-in |
+| API credentials | Managed by Electron main, excluded from renderer-readable snapshots |
+| Tool execution | Governed by execution permissions and sandbox configuration |
+| Browser and network tools | Governed by their respective policies |
+| Remote control | Separately enabled, authenticated integrations |
+| Product telemetry | Disabled independently of provider selection |
+
+### Three issues the revised plan must address
+
+**1. Existing conversations can cross provider boundaries.**
+
+Switching an open chat from a local model to OpenRouter preserves engine history. Subsequent inference can therefore include previous messages, summaries, code and tool results.
+
+I would establish an explicit disclosure and confirmation policy for the first transition of an existing local conversation to cloud inference.
+
+Evidence: `WorkspaceShell.tsx:860–873`, `DeskView.tsx:165–180`, `PortableHistory.swift:14–35`.
+
+**2. Disabling cloud access needs defined runtime semantics.**
+
+DeepSeek has already added independent cloud checks for probes, session starts and provider changes. The architecture still needs to specify what happens to existing cloud sessions, background chats and in-flight requests when access is revoked.
+
+My recommendation: prevent subsequent cloud inference across every session immediately upon revocation.
+
+Evidence: `engine-ipc.ts:100–161`, `workspace.ts:486–494`.
+
+**3. Credential storage and transport need explicit guarantees.**
+
+API keys currently use a local `0600` JSON file. Cloud endpoint validation also accepts HTTP or HTTPS on permitted hosts. I would specify OS-backed credential protection and mandatory HTTPS for cloud providers as target requirements.
+
+Evidence: `projects/store.ts:105–140`, `protocol/engine.ts:264–296`, `LocalBackend.swift:103–122`.
+
+## 5. Redefine the system architecture
+
+The modular monolith remains an appropriate classification. Its internal responsibilities need updating.
+
+```text
+                    VibeCode2 Desktop
+┌──────────────────────────────────────────────────┐
+│ React renderer                                   │
+│ Conversation · Composer · Instrument · Reviews    │
+└──────────────────────┬───────────────────────────┘
+                       │ Validated IPC
+┌──────────────────────▼───────────────────────────┐
+│ Electron main                                     │
+│ Session pool · Credentials · Persistence · Git    │
+│ Provider policy · Local API · ACP · Gateways      │
+└──────────────────────┬───────────────────────────┘
+                       │ Versioned NDJSON
+┌──────────────────────▼───────────────────────────┐
+│ Swift execution layer — per chat                 │
+│ Policies · Budgets · Diagnostics · Journaling    │
+│ Browser · Plugins · MCP · Process management     │
+├──────────────────────────────────────────────────┤
+│ AgentCore                                        │
+│ Agent loop · Conversation · Dispatch · Compaction│
+└──────────────────────┬───────────────────────────┘
+                       │ Inference
+          ┌────────────┴────────────┐
+          ▼                         ▼
+   Local / LAN models        Opt-in cloud APIs
+```
+
+I would document this as the current high-level system topology, then describe interfaces, state ownership and failure responsibilities underneath it.
+
+## 6. Missing architectural principles
+
+I would add these as permanent engineering constraints:
+
+1. **Provider independence.** The agent workflow must remain portable between supported providers.
+2. **Local ownership.** Users retain control of their workspaces, conversations and execution environment.
+3. **Explicit outbound data policy.** Cloud inference, browsing, external tools and messaging are independently governed.
+4. **Permission invariance.** Changing models, providers, access routes or extensions cannot widen execution permissions.
+5. **Canonical execution state.** Every mutable state has an identified authoritative owner.
+6. **Recoverable execution.** Interrupted operations require reconciliation; uncertain mutations require review.
+7. **Evidence-based completion.** A completed inference turn and a verified coding task are distinct outcomes.
+8. **Bounded extensibility.** Plugins, MCP servers and subprocesses have defined execution and resource contracts.
+9. **Measured context management.** Budgeting accounts for the actual outbound request and model capabilities.
+10. **Calm presentation.** Increasing engine complexity must not require proportional increases in visible UI complexity.
+11. **Versioned compatibility.** Protocol, persistence, extensions and engine dependencies have explicit upgrade contracts.
+
+Several of these remain implementation targets. The revised plan should distinguish them from guarantees already established.
+
+## 7. Documentation structure is contributing to the problem
+
+There are currently multiple documents making overlapping architectural decisions.
+
+| Document | What I would change |
+|---|---|
+| `DIRECTION.md` | Retain product purpose, interaction philosophy and design authority. Correct the absolute local-model restriction at lines 13–23. |
+| `PLAN.md` | Convert into the active engineering roadmap, dependencies, milestones and acceptance gates. |
+| **`ARCHITECTURE.md` — new** | Establish the authoritative technical architecture, ownership boundaries, provider policy and permanent engineering constraints. |
+| `ASSETS.md` | Retain the engine dependency and reuse inventory. Remove superseded product restrictions. |
+| `docs/ARCHITECTURE-REVIEW.md` | Preserve as a dated historical review. |
+| `docs/GOLDEN-NUGGETS-PLAN.md` | Reconcile implemented work and retire obsolete draft restrictions. |
+| `docs/AGENT-HARNESS-PLAYBOOK.md` | Retain evaluation methodology and engineering guidance. |
+| `Astra.md` | Keep as DeepSeek’s active reliability backlog and original assessment. |
+| `README.md` | Maintain a concise, accurate product and developer overview. |
+
+The contradiction extends into application copy and source comments. For example, `WorkspaceShell.tsx:1031` still says **“Nothing leaves this machine”**, and `Sidecar.swift:988–1001` describes the application as local-only despite implementing cloud routing immediately above.
+
+## 8. How I would prevent future architectural drift
+
+Every architectural capability should carry one of four statuses:
+
+- **Implemented** — exists in the runtime.
+- **Qualified** — validated against defined acceptance criteria.
+- **Planned** — approved architectural direction awaiting implementation.
+- **Superseded** — historical decision replaced by a newer one.
+
+Significant changes to provider policy, execution permissions, persistence or engine ownership should receive a dated architecture decision explaining the change and its consequences.
+
+I would require architecture-impacting implementation work to update the corresponding architectural decision before being considered complete.
+
+---
+
+## Final recommendation
+
+The architecture rewrite should establish VibeCode2 as **a local-first, multi-provider desktop coding agent with a locally controlled execution environment, extensible tooling and explicit privacy boundaries.**
+
+The previous architectural emphasis on where model weights reside has become too restrictive. The durable product principles are user control, execution integrity, provider freedom, privacy and truthful instrumentation.
+
+I would address the document hierarchy and architectural contract first, leaving DeepSeek’s ongoing engineering work untouched.
+
+**No changes made. This was an audit only.**
