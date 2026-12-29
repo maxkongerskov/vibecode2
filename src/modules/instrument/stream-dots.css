@@ -21,25 +21,39 @@
   margin: -2.35px 0 0 -2.35px;
   border-radius: 50%;
   background: var(--vc-stream-dot);
+  opacity: 0;
   transform-origin: center;
   will-change: transform;
-  animation: 1.9s linear infinite;
+  animation-duration: 1.9s, 240ms;
+  animation-timing-function: linear, var(--vc-ease);
+  animation-iteration-count: infinite, 1;
+  animation-fill-mode: none, forwards;
 }
 
 .vc-stream-dots__dot:nth-child(1) {
-  animation-name: vc-stream-dot-a;
+  animation-name: vc-stream-dot-a, vc-stream-dot-in;
+  animation-delay: 0s, 0ms;
 }
 
 .vc-stream-dots__dot:nth-child(2) {
-  animation-name: vc-stream-dot-b;
+  animation-name: vc-stream-dot-b, vc-stream-dot-in;
+  animation-delay: 0s, 140ms;
 }
 
 .vc-stream-dots__dot:nth-child(3) {
-  animation-name: vc-stream-dot-c;
+  animation-name: vc-stream-dot-c, vc-stream-dot-in;
+  animation-delay: 0s, 280ms;
+}
+
+@keyframes vc-stream-dot-in {
+  to {
+    opacity: 1;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .vc-stream-dots__dot {
+    opacity: 1;
     animation: none;
   }
 
@@ -63,143 +77,143 @@
     transform: translate(-5.9px, -0.6px) scale(0.92);
   }
 
-  2.78%% {
+  2.78% {
     transform: translate(-7.5px, -0.5px) scale(0.89);
   }
 
-  5.56%% {
+  5.56% {
     transform: translate(-8.2px, -0.7px) scale(0.93);
   }
 
-  8.33%% {
+  8.33% {
     transform: translate(-8.4px, -0.7px) scale(0.93);
   }
 
-  11.11%% {
+  11.11% {
     transform: translate(-8.7px, -0.6px) scale(0.97);
   }
 
-  13.89%% {
+  13.89% {
     transform: translate(-8.9px, -0.7px) scale(0.98);
   }
 
-  16.67%% {
+  16.67% {
     transform: translate(-9.0px, -0.7px) scale(1.01);
   }
 
-  19.44%% {
+  19.44% {
     transform: translate(-9.0px, -0.8px) scale(1.07);
   }
 
-  22.22%% {
+  22.22% {
     transform: translate(-8.9px, -0.8px) scale(1.09);
   }
 
-  25.00%% {
+  25.00% {
     transform: translate(-8.8px, -0.8px) scale(1.10);
   }
 
-  27.78%% {
+  27.78% {
     transform: translate(-8.3px, -0.8px) scale(1.09);
   }
 
-  30.56%% {
+  30.56% {
     transform: translate(-7.9px, -0.9px) scale(1.16);
   }
 
-  33.33%% {
+  33.33% {
     transform: translate(-7.4px, -0.7px) scale(1.16);
   }
 
-  36.11%% {
+  36.11% {
     transform: translate(-6.6px, -0.5px) scale(0.99);
   }
 
-  38.89%% {
+  38.89% {
     transform: translate(-5.9px, -0.2px) scale(0.77);
   }
 
-  41.67%% {
+  41.67% {
     transform: translate(-5.3px, -0.7px) scale(0.89);
   }
 
-  44.44%% {
+  44.44% {
     transform: translate(-5.8px, -0.9px) scale(0.86);
   }
 
-  47.22%% {
+  47.22% {
     transform: translate(-6.8px, -0.8px) scale(0.79);
   }
 
-  50.00%% {
+  50.00% {
     transform: translate(-8.0px, -0.9px) scale(0.91);
   }
 
-  52.78%% {
+  52.78% {
     transform: translate(-8.4px, -0.7px) scale(0.93);
   }
 
-  55.56%% {
+  55.56% {
     transform: translate(-9.0px, 0.1px) scale(1.02);
   }
 
-  58.33%% {
+  58.33% {
     transform: translate(-8.9px, 0.9px) scale(1.09);
   }
 
-  61.11%% {
+  61.11% {
     transform: translate(-8.7px, 1.6px) scale(1.13);
   }
 
-  63.89%% {
+  63.89% {
     transform: translate(-7.5px, 3.4px) scale(1.12);
   }
 
-  66.67%% {
+  66.67% {
     transform: translate(-5.9px, 4.7px) scale(1.17);
   }
 
-  69.44%% {
+  69.44% {
     transform: translate(-4.0px, 5.1px) scale(1.09);
   }
 
-  72.22%% {
+  72.22% {
     transform: translate(-1.4px, 5.1px) scale(1.18);
   }
 
-  75.00%% {
+  75.00% {
     transform: translate(1.4px, 4.4px) scale(1.24);
   }
 
-  77.78%% {
+  77.78% {
     transform: translate(3.7px, 3.5px) scale(1.27);
   }
 
-  80.56%% {
+  80.56% {
     transform: translate(5.8px, 2.5px) scale(1.21);
   }
 
-  83.33%% {
+  83.33% {
     transform: translate(7.4px, 1.2px) scale(1.24);
   }
 
-  86.11%% {
+  86.11% {
     transform: translate(8.4px, 0.5px) scale(1.17);
   }
 
-  88.89%% {
+  88.89% {
     transform: translate(9.1px, -0.0px) scale(1.12);
   }
 
-  91.67%% {
+  91.67% {
     transform: translate(9.2px, -0.4px) scale(0.97);
   }
 
-  94.44%% {
+  94.44% {
     transform: translate(8.5px, -0.6px) scale(0.91);
   }
 
-  97.22%% {
+  97.22% {
     transform: translate(7.9px, -0.7px) scale(0.89);
   }
 
@@ -216,143 +230,143 @@
     transform: translate(-0.4px, -1.2px) scale(1.31);
   }
 
-  2.78%% {
+  2.78% {
     transform: translate(1.1px, -0.8px) scale(1.14);
   }
 
-  5.56%% {
+  5.56% {
     transform: translate(2.0px, -0.8px) scale(0.79);
   }
 
-  8.33%% {
+  8.33% {
     transform: translate(3.5px, -0.5px) scale(0.80);
   }
 
-  11.11%% {
+  11.11% {
     transform: translate(3.3px, -0.7px) scale(0.87);
   }
 
-  13.89%% {
+  13.89% {
     transform: translate(2.6px, -0.6px) scale(0.84);
   }
 
-  16.67%% {
+  16.67% {
     transform: translate(1.8px, -0.6px) scale(0.81);
   }
 
-  19.44%% {
+  19.44% {
     transform: translate(0.9px, -0.6px) scale(0.77);
   }
 
-  22.22%% {
+  22.22% {
     transform: translate(0.3px, -0.6px) scale(0.77);
   }
 
-  25.00%% {
+  25.00% {
     transform: translate(-0.0px, -0.7px) scale(0.78);
   }
 
-  27.78%% {
+  27.78% {
     transform: translate(-1.1px, -0.7px) scale(0.74);
   }
 
-  30.56%% {
+  30.56% {
     transform: translate(-2.1px, -0.6px) scale(0.79);
   }
 
-  33.33%% {
+  33.33% {
     transform: translate(-3.0px, -0.7px) scale(0.87);
   }
 
-  36.11%% {
+  36.11% {
     transform: translate(-4.0px, -0.6px) scale(0.93);
   }
 
-  38.89%% {
+  38.89% {
     transform: translate(-3.5px, -0.1px) scale(1.04);
   }
 
-  41.67%% {
+  41.67% {
     transform: translate(-2.3px, 0.3px) scale(1.17);
   }
 
-  44.44%% {
+  44.44% {
     transform: translate(-1.1px, 0.5px) scale(1.28);
   }
 
-  47.22%% {
+  47.22% {
     transform: translate(1.0px, 0.8px) scale(1.31);
   }
 
-  50.00%% {
+  50.00% {
     transform: translate(2.8px, 1.7px) scale(1.17);
   }
 
-  52.78%% {
+  52.78% {
     transform: translate(5.4px, 2.3px) scale(1.17);
   }
 
-  55.56%% {
+  55.56% {
     transform: translate(7.3px, 2.2px) scale(1.20);
   }
 
-  58.33%% {
+  58.33% {
     transform: translate(8.2px, 2.0px) scale(1.19);
   }
 
-  61.11%% {
+  61.11% {
     transform: translate(8.6px, 1.6px) scale(1.15);
   }
 
-  63.89%% {
+  63.89% {
     transform: translate(9.2px, 0.6px) scale(1.02);
   }
 
-  66.67%% {
+  66.67% {
     transform: translate(9.2px, -0.4px) scale(0.95);
   }
 
-  69.44%% {
+  69.44% {
     transform: translate(8.5px, -1.3px) scale(0.96);
   }
 
-  72.22%% {
+  72.22% {
     transform: translate(7.8px, -2.5px) scale(0.86);
   }
 
-  75.00%% {
+  75.00% {
     transform: translate(6.2px, -2.7px) scale(0.85);
   }
 
-  77.78%% {
+  77.78% {
     transform: translate(5.1px, -2.5px) scale(0.82);
   }
 
-  80.56%% {
+  80.56% {
     transform: translate(3.8px, -2.3px) scale(0.83);
   }
 
-  83.33%% {
+  83.33% {
     transform: translate(2.5px, -2.2px) scale(0.75);
   }
 
-  86.11%% {
+  86.11% {
     transform: translate(0.6px, -2.2px) scale(0.71);
   }
 
-  88.89%% {
+  88.89% {
     transform: translate(-0.8px, -1.4px) scale(0.73);
   }
 
-  91.67%% {
+  91.67% {
     transform: translate(-3.6px, -1.1px) scale(0.85);
   }
 
-  94.44%% {
+  94.44% {
     transform: translate(-3.9px, -0.7px) scale(0.97);
   }
 
-  97.22%% {
+  97.22% {
     transform: translate(-3.9px, -1.1px) scale(1.05);
   }
 
@@ -369,143 +383,143 @@
     transform: translate(7.2px, -0.6px) scale(0.86);
   }
 
-  2.78%% {
+  2.78% {
     transform: translate(5.0px, -0.7px) scale(1.08);
   }
 
-  5.56%% {
+  5.56% {
     transform: translate(4.5px, -0.6px) scale(1.08);
   }
 
-  8.33%% {
+  8.33% {
     transform: translate(6.0px, -0.5px) scale(1.03);
   }
 
-  11.11%% {
+  11.11% {
     transform: translate(6.8px, -0.6px) scale(1.15);
   }
 
-  13.89%% {
+  13.89% {
     transform: translate(7.5px, -0.8px) scale(1.19);
   }
 
-  16.67%% {
+  16.67% {
     transform: translate(7.9px, -0.7px) scale(1.15);
   }
 
-  19.44%% {
+  19.44% {
     transform: translate(8.5px, -0.6px) scale(1.15);
   }
 
-  22.22%% {
+  22.22% {
     transform: translate(8.6px, -0.7px) scale(1.15);
   }
 
-  25.00%% {
+  25.00% {
     transform: translate(8.9px, -0.7px) scale(1.12);
   }
 
-  27.78%% {
+  27.78% {
     transform: translate(9.2px, -0.8px) scale(1.06);
   }
 
-  30.56%% {
+  30.56% {
     transform: translate(9.4px, -0.7px) scale(1.03);
   }
 
-  33.33%% {
+  33.33% {
     transform: translate(9.4px, -0.7px) scale(1.02);
   }
 
-  36.11%% {
+  36.11% {
     transform: translate(9.0px, -0.8px) scale(0.99);
   }
 
-  38.89%% {
+  38.89% {
     transform: translate(8.4px, -0.8px) scale(0.98);
   }
 
-  41.67%% {
+  41.67% {
     transform: translate(7.9px, -0.8px) scale(0.92);
   }
 
-  44.44%% {
+  44.44% {
     transform: translate(7.5px, -0.9px) scale(0.85);
   }
 
-  47.22%% {
+  47.22% {
     transform: translate(6.2px, -1.0px) scale(0.81);
   }
 
-  50.00%% {
+  50.00% {
     transform: translate(5.1px, -1.1px) scale(1.01);
   }
 
-  52.78%% {
+  52.78% {
     transform: translate(4.2px, -1.6px) scale(0.94);
   }
 
-  55.56%% {
+  55.56% {
     transform: translate(2.5px, -2.6px) scale(0.74);
   }
 
-  58.33%% {
+  58.33% {
     transform: translate(1.2px, -3.6px) scale(0.79);
   }
 
-  61.11%% {
+  61.11% {
     transform: translate(0.1px, -3.9px) scale(0.77);
   }
 
-  63.89%% {
+  63.89% {
     transform: translate(-1.9px, -4.7px) scale(0.79);
   }
 
-  66.67%% {
+  66.67% {
     transform: translate(-3.4px, -4.8px) scale(0.80);
   }
 
-  69.44%% {
+  69.44% {
     transform: translate(-4.7px, -4.5px) scale(0.76);
   }
 
-  72.22%% {
+  72.22% {
     transform: translate(-6.2px, -3.0px) scale(0.82);
   }
 
-  75.00%% {
+  75.00% {
     transform: translate(-7.3px, -2.0px) scale(0.84);
   }
 
-  77.78%% {
+  77.78% {
     transform: translate(-8.2px, -1.1px) scale(0.86);
   }
 
-  80.56%% {
+  80.56% {
     transform: translate(-8.8px, -0.7px) scale(0.94);
   }
 
-  83.33%% {
+  83.33% {
     transform: translate(-9.1px, -0.3px) scale(1.02);
   }
 
-  86.11%% {
+  86.11% {
     transform: translate(-8.8px, 0.1px) scale(1.09);
   }
 
-  88.89%% {
+  88.89% {
     transform: translate(-8.3px, 0.1px) scale(1.16);
   }
 
-  91.67%% {
+  91.67% {
     transform: translate(-7.1px, 0.3px) scale(1.13);
   }
 
-  94.44%% {
+  94.44% {
     transform: translate(-6.0px, 0.6px) scale(0.89);
   }
 
-  97.22%% {
+  97.22% {
     transform: translate(-2.9px, 1.0px) scale(0.96);
   }
 
