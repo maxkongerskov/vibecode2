@@ -261,6 +261,7 @@ export interface WorkspaceBridge {
   listAgents?(root: string): Promise<ProjectAgent[]>
   writeAgent?(root: string, name: string, content: string): Promise<{ ok: boolean; agent?: ProjectAgent; error?: string }>
   saveAttachment?(root: string, dataUrl: string, name?: string): Promise<{ ok: boolean; path?: string; name?: string; error?: string }>
+  createSkill?(root: string, name: string, description?: string): Promise<{ ok: boolean; path?: string; name?: string; error?: string }>
 }
 
 /** The preload workspace bridge, or null outside Electron (tests, plain browser). */

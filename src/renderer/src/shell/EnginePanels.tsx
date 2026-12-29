@@ -418,9 +418,68 @@ export function HooksPanel({
 
 /* ── Skills ─────────────────────────────────────────────────────────────────── */
 
+function SkillCreator({ projectRoot, onCreated }: { projectRoot: string; onCreated(): void }) {
+  const toast = useToast()
+  const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const create = (): void => {
+    const workspace = windowWorkspace()
+    if (!workspace?.createSkill) {
+      setError('Creating skills is available in the desktop app.')
+      return
+    }
+    setBusy(true)
+    void workspace.createSkill(projectRoot, name, description).then((result) => {
+      setBusy(false)
+      if (!result.ok) {
+        setError(result.error ?? 'Could not create the skill.')
+        return
+      }
+      setError(null)
+      setName('')
+      setDescription('')
+      toast.push(`Created skill ${result.name}`, 'ok')
+      onCreated()
+    }).catch(() => {
+      setBusy(false)
+      setError('Could not create the skill.')
+    })
+  }
+  return (
+    <div className="vc-skill-create">
+      <h4 className="vc-engine__subheading">New project skill</h4>
+      <div className="vc-skill-create__row">
+        <input
+          className="vc-docs__input"
+          data-testid="skill-new-name"
+          value={name}
+          placeholder="skill-name"
+          aria-label="Skill name"
+          onChange={(event) => setName(event.target.value)}
+        />
+        <input
+          className="vc-docs__input"
+          data-testid="skill-new-description"
+          value={description}
+          placeholder="What is this skill for?"
+          aria-label="Skill description"
+          onChange={(event) => setDescription(event.target.value)}
+        />
+        <Button size="sm" variant="ghost" data-testid="skill-create" disabled={busy || !name.trim()} onClick={create}>
+          Create
+        </Button>
+      </div>
+      {error ? <div className="vc-engine__notice" role="alert">{error}</div> : null}
+    </div>
+  )
+}
+
 export function SkillsPanel({
   settings,
   report,
+  projectRoot,
   onChange,
   onRefresh,
   refreshing
@@ -439,19 +498,18 @@ export function SkillsPanel({
 
   if (report === null)
     return <NoReport onRefresh={onRefresh} refreshing={refreshing} />
-  if (skills.length === 0) {
-    return (
-      <p className="vc-engine__empty">
-        The engine found no skills for this folder. Skills live in{' '}
-        <code>.vibecoder/skills/</code> in the project, or in{" "}
-        <code>~/.vibecoder/skills/</code> on this Mac.
-      </p>
-    )
-  }
-
   return (
     <>
-      <p className="vc-engine__note">
+      <SkillCreator projectRoot={projectRoot} onCreated={onRefresh} />
+      {skills.length === 0 ? (
+        <p className="vc-engine__empty">
+          The engine found no skills for this folder. Skills live in{' '}
+          <code>.vibecoder/skills/</code> in the project, or in{' '}
+          <code>~/.vibecoder/skills/</code> on this Mac. Create one above, then refresh.
+        </p>
+      ) : (
+        <>
+          <p className="vc-engine__note">
         Switching a skill off writes <code>disable-model-invocation: true</code>{' '}
         into that skill&apos;s own <code>SKILL.md</code> — the engine re-reads
         it on the next turn, and the file stays yours to edit. Nothing else
@@ -492,6 +550,8 @@ export function SkillsPanel({
         </div>
       ))}
       <RefreshRow onRefresh={onRefresh} refreshing={refreshing} />
+        </>
+      )}
     </>
   )
 }

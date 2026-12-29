@@ -1726,3 +1726,13 @@
   cursor: default;
 }
 
+
+.vc-skill-create {
+  margin-bottom: var(--vc-space-4);
+}
+
+.vc-skill-create__row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}

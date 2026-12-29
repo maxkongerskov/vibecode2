@@ -39,6 +39,7 @@ export {
   type WorkspaceSnapshot
 } from './types'
 export { WorkspaceStore } from './store'
+export { createProjectSkill, defaultSkillContent } from './skills'
 export {
   defaultAgentTemplate,
   listProjectAgents,

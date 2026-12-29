@@ -30,6 +30,7 @@ import {
   sanitizeProjectRoot,
   sanitizeSessionId,
   canonicalCommandRoot,
+  createProjectSkill,
   defaultAgentTemplate,
   expandContextRef,
   listProjectAgents,
@@ -100,7 +101,8 @@ const CHANNELS = [
   'workspace:search',
   'workspace:agents:list',
   'workspace:agent:write',
-  'workspace:save-attachment'
+  'workspace:save-attachment',
+  'workspace:skill:create'
 ] as const
 
 const SYNC_CHANNELS = ['workspace:session:put-sync'] as const
@@ -410,6 +412,12 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     ]
     return canonicalCommandRoot(root, allowed)
   }
+
+  ipcMain.handle('workspace:skill:create', async (_event, rawRoot: unknown, rawName: unknown, rawDescription: unknown) => {
+    const root = commandRoot(rawRoot)
+    if (!root || typeof rawName !== 'string') return { ok: false, error: 'Invalid skill request.' }
+    return createProjectSkill(root, rawName, typeof rawDescription === 'string' ? rawDescription : undefined)
+  })
 
   ipcMain.handle('workspace:save-attachment', async (_event, rawRoot: unknown, rawDataUrl: unknown, rawName: unknown) => {
     const root = commandRoot(rawRoot)
