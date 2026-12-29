@@ -53,6 +53,22 @@ export const BUILTIN_COMMANDS: readonly SlashCommand[] = [
       'Inspect this repository and create or improve AGENTS.md with concise, project-specific guidance: build/lint/test commands, architecture that is not obvious from filenames, conventions, and operational gotchas. Preserve useful existing content and update it in place rather than replacing it blindly. Do not make unrelated changes.\n\n$ARGUMENTS'
   },
   {
+    name: 'commit',
+    description: 'Review changes and commit them with a clear message',
+    args: '[message]',
+    source: 'builtin',
+    template:
+      'Review the current changes and commit them on the current branch with a clear, concise message that explains why. Do not push yet. If $ARGUMENTS is provided, use it as the commit message.\n\n$ARGUMENTS'
+  },
+  {
+    name: 'pr',
+    description: 'Push the branch and open a pull request',
+    args: '[title]',
+    source: 'builtin',
+    template:
+      'Review the branch changes, make sure checks pass, push the branch and open a draft pull request with a clear title and summary of the changes and tests. Use the create_pull_request tool.\n\n$ARGUMENTS'
+  },
+  {
     name: 'verify',
     description: 'Run tests, lint and typecheck and fix failures',
     args: '[command or scope]',

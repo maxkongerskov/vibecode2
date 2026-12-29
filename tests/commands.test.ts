@@ -50,7 +50,7 @@ describe('slash command helpers', () => {
   })
 
   it('filters by name prefix and keeps built-ins discoverable', () => {
-    expect(matchingCommands(BUILTIN_COMMANDS, 'co').map((command) => command.name)).toEqual(['compact'])
+    expect(matchingCommands(BUILTIN_COMMANDS, 'co').map((command) => command.name)).toEqual(['compact', 'commit'])
     expect(matchingCommands(BUILTIN_COMMANDS, '').length).toBe(BUILTIN_COMMANDS.length)
     expect(findCommand(BUILTIN_COMMANDS, 'PLAN')?.name).toBe('plan')
     expect(findCommand(BUILTIN_COMMANDS, 'undo')?.source).toBe('builtin')
@@ -58,6 +58,8 @@ describe('slash command helpers', () => {
     expect(findCommand(BUILTIN_COMMANDS, 'init')?.template).toContain('AGENTS.md')
     expect(findCommand(BUILTIN_COMMANDS, 'review')?.template).toContain('Do not modify files yet')
     expect(findCommand(BUILTIN_COMMANDS, 'verify')?.template).toContain('re-run the checks')
+    expect(findCommand(BUILTIN_COMMANDS, 'commit')?.template).toContain('Do not push yet')
+    expect(findCommand(BUILTIN_COMMANDS, 'pr')?.template).toContain('create_pull_request')
     expect(findCommand(BUILTIN_COMMANDS, 'missing')).toBeNull()
   })
 
