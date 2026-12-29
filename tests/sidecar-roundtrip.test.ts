@@ -2063,6 +2063,65 @@ const MARKER_TS_ERROR = [
   "process.exit(1)"
 ].join('\n')
 
+describe('post-edit LSP', () => {
+  function call(id: string, name: string, args: object): MockReply {
+    return { chunks: [{ toolCall: { id, name, arguments: JSON.stringify(args) } }, { finish: 'tool_calls' }] }
+  }
+
+  async function check(contents: string[], permission: Permission = 'yolo') {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-lsp-'))
+    const server = join(home, 'server.cjs')
+    writeFileSync(server, readFileSync('tests/fixtures/diagnostic-lsp.cjs'), { mode: 0o755 })
+    const path = 'app.ts'
+    const script: MockReply[] = permission === 'plan' ? [] : [call('initial', 'read_file', { path })]
+    contents.forEach((content, i) => {
+      script.push(call(`write${i}`, 'write_file', { path, content }))
+      if (permission !== 'plan') script.push(call(`read${i}`, 'read_file', { path }))
+    })
+    script.push({ chunks: [{ content: 'Done.' }, { finish: 'stop' }] })
+    const scenario = await startScenario(script, permission, undefined, {
+      extraEnv: { VIBECODE2_LSP_TYPESCRIPT: server },
+      prepare: root => writeFileSync(join(root, path), 'error old')
+    })
+    try {
+      if (permission === 'plan') {
+        scenario.client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'Review app.ts in plan mode' })
+        const event = await scenario.client.next(m => ['tool.result', 'turn.finished', 'error', 'patch.requested', 'approval.requested'].includes(m.type))
+        expect(event.type).toBe('tool.result')
+      } else await runTurn(scenario.client, 3, 'Update app.ts')
+      const results = scenario.client.transcript.filter(m => m.type === 'tool.result' && m.invocation.name === 'write_file')
+      const log = join(scenario.projectRoot, 'lsp.log')
+      return { writes: results.map(m => m.type === 'tool.result' ? m.result : undefined),
+        methods: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [] }
+    } finally {
+      await scenario.finish()
+      rmSync(home, { recursive: true, force: true })
+    }
+  }
+
+  it('decodes fragmented UTF-8 and coalesced frames, filtering existing and superseded diagnostics across rapid edits', async () => {
+    const { writes, methods } = await check(['error 🍎\nerror old', 'error 🍎', 'clean'])
+    expect(writes.map(w => w?.isError)).toEqual([false, false, false])
+    expect(writes[0]?.content.split('[auto diagnostics]')[1]).toBe('\napp.ts:1:1: error 🍎')
+    for (const result of writes.slice(1)) expect(result?.content).not.toContain('[auto diagnostics]')
+    expect(methods).toEqual(Array(3).fill(['initialize', 'initialized', 'textDocument/didOpen', 'textDocument/didChange', 'shutdown', 'exit']).flat())
+  })
+
+  it('keeps a successful write on crash and starts a fresh server for the next edit', async () => {
+    const { writes, methods } = await check(['crash', 'error new'])
+    expect(writes[0]?.isError).toBe(false)
+    expect(writes[0]?.content).not.toContain('[auto diagnostics]')
+    expect(methods.filter(m => m === 'initialize')).toHaveLength(2)
+    expect(writes[1]?.content).toContain('error new')
+  })
+
+  it('never starts a server in Plan', async () => {
+    const { methods, writes } = await check(['error new'], 'plan')
+    expect(writes[0]?.isError).toBe(true)
+    expect(methods).toEqual([])
+  })
+})
+
 describe('sidecar project_diagnostics tool', () => {
   it('returns capped TypeScript diagnostics from a fixture project and advertises the tool', async () => {
     const engineHome = mkdtempSync(join(tmpdir(), 'vibecode2-diag-ts-'))

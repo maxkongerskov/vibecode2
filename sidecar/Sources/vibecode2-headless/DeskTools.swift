@@ -238,6 +238,47 @@ actor DeskToolPolicy {
         }
     }
 
+    // An internal diagnostics call has no preceding registry approval. Resolve
+    // both authorization layers here before launching the configured process.
+    private func allowDiagnostics(_ command: String, context: ToolContext) async -> Bool {
+        let name = ProjectDiagnosticsTool.name
+        guard context.executionMode != .plan, !PolicyGuard.isWithheld(name: name),
+              !context.disabledToolNames.contains(name) else { return false }
+        let args = ToolArguments(dictionary: ["command": command])
+        let grants = await rememberedGrants(for: context)
+        let desk = AuthorizationConfig(rules: ownedRules.filter { $0.kind != .allow }, remembered: [:], useInlineRememberedOnly: false)
+        var reason: String?
+        for config in [context.authorization, desk] {
+            switch ToolAuthorization.evaluate(toolName: name, permission: .executes, arguments: args,
+                                              context: context, config: config, remembered: grants) {
+            case .deny: return false
+            case .ask(let why): reason = why
+            case .allow: break
+            }
+        }
+        guard let reason else { return true }
+        return await ShellApprovalGate.resolve(toolName: name, reason: reason, command: command,
+            argumentsSummary: "Post-edit language server", context: context).allowed
+    }
+
+    private func annotated(_ result: ToolResult, documents: [DiagnosticLSP], context: ToolContext) async -> ToolResult {
+        guard !result.isError, !documents.isEmpty,
+              let root = PathConfinement.usableWorkspaceRoot(worktree: context.worktreeRoot, project: context.projectRoot) else { return result }
+        let changed = Set(result.mutatedPaths.map { vibeResolvedPath($0, base: context.workingDirectory).path })
+        var lines = [String]()
+        for doc in documents where changed.contains(doc.file.path) {
+            guard !Task.isCancelled, await allowDiagnostics(doc.executable, context: context),
+                  PathConfinement.isInsideWorkspace(doc.file, context: context),
+                  let issues = try? await doc.compare(root: root) else { continue }
+            lines += issues.prefix(5 - lines.count)
+            if lines.count == 5 { break }
+        }
+        guard !lines.isEmpty else { return result }
+        let body = OutputBudget.trim(lines.joined(separator: "\n"), maxBytes: 1500)
+        return ToolResult(content: result.content + "\n\n[auto diagnostics]\n" + body,
+                          mutatedPaths: result.mutatedPaths, extras: result.extras, images: result.images)
+    }
+
     /// Replace built-in executors with guarded ones. Dynamic registration replaces a same-named
     /// built-in and keeps its original schema/permission, so tool lists and loop behavior are
     /// unchanged except for this policy layer and the sandbox-aware shell launch.
@@ -266,7 +307,9 @@ actor DeskToolPolicy {
                         if meta.name == LoadSkillTool.name {
                             result = await EngineSkills.loadTool(arguments: arguments, context: context)
                         } else {
-                            result = try await tool.execute(arguments: arguments, context: context)
+                            let documents = DiagnosticLSP.capture(tool: meta.name, arguments: arguments, context: context)
+                            let raw = try await tool.execute(arguments: arguments, context: context)
+                            result = await policy.annotated(raw, documents: documents, context: context)
                         }
                         await policy.record(result: result, tool: meta.name, arguments: arguments)
                         return result
