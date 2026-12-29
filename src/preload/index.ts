@@ -76,7 +76,20 @@ const workspace: WorkspaceBridge = {
   listAgents: (root) => ipcRenderer.invoke('workspace:agents:list', root),
   writeAgent: (root, name, content) => ipcRenderer.invoke('workspace:agent:write', root, name, content),
   saveAttachment: (root, dataUrl, name) => ipcRenderer.invoke('workspace:save-attachment', root, dataUrl, name),
-  createSkill: (root, name, description) => ipcRenderer.invoke('workspace:skill:create', root, name, description)
+  createSkill: (root, name, description) => ipcRenderer.invoke('workspace:skill:create', root, name, description),
+  terminalStart: (cwd) => ipcRenderer.invoke('workspace:terminal:start', cwd),
+  terminalInput: (id, data) => ipcRenderer.invoke('workspace:terminal:input', id, data),
+  terminalStop: (id) => ipcRenderer.invoke('workspace:terminal:stop', id),
+  onTerminalData: (listener) => {
+    const wrapped = (_event: IpcRendererEvent, payload: { id: string; data: string }) => listener(payload.id, payload.data)
+    ipcRenderer.on('workspace:terminal:data', wrapped)
+    return () => ipcRenderer.removeListener('workspace:terminal:data', wrapped)
+  },
+  onTerminalExit: (listener) => {
+    const wrapped = (_event: IpcRendererEvent, payload: { id: string; code: number | null }) => listener(payload.id, payload.code)
+    ipcRenderer.on('workspace:terminal:exit', wrapped)
+    return () => ipcRenderer.removeListener('workspace:terminal:exit', wrapped)
+  }
 }
 
 const vibe: VibeBridge = Object.freeze({ platform: process.platform, engine, workspace })

@@ -2,7 +2,8 @@
 // `window.vibe.workspace` in preload). Every payload is validated here; worktree
 // operations only ever act on the session record's own checkout under the store's
 // worktrees directory — the renderer passes ids, never paths, for anything git touches.
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -102,7 +103,10 @@ const CHANNELS = [
   'workspace:agents:list',
   'workspace:agent:write',
   'workspace:save-attachment',
-  'workspace:skill:create'
+  'workspace:skill:create',
+  'workspace:terminal:start',
+  'workspace:terminal:input',
+  'workspace:terminal:stop'
 ] as const
 
 const SYNC_CHANNELS = ['workspace:session:put-sync'] as const
@@ -113,6 +117,7 @@ function projectIdFor(root: string): string {
 
 export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc {
   const store = new WorkspaceStore(options.storeDir)
+  const terminals = new Map<string, ChildProcessWithoutNullStreams>()
 
   const sessionFor = (raw: unknown): SessionRecord | null => {
     const id = sanitizeSessionId(raw)
@@ -413,6 +418,50 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     return canonicalCommandRoot(root, allowed)
   }
 
+  ipcMain.handle('workspace:terminal:start', (event, rawCwd: unknown) => {
+    const cwd = commandRoot(rawCwd)
+    if (!cwd) return { ok: false, error: 'No project is bound.' }
+    try {
+      const child = spawn('/bin/zsh', ['-f'], {
+        cwd,
+        env: { ...process.env, TERM: 'dumb', PS1: '', PROMPT: '' },
+        stdio: ['pipe', 'pipe', 'pipe']
+      })
+      const id = randomUUID()
+      terminals.set(id, child)
+      const send = (data: string): void => {
+        if (!event.sender.isDestroyed()) event.sender.send('workspace:terminal:data', { id, data })
+      }
+      child.stdout.on('data', (chunk: Buffer) => send(chunk.toString('utf8')))
+      child.stderr.on('data', (chunk: Buffer) => send(chunk.toString('utf8')))
+      child.on('exit', (code) => {
+        terminals.delete(id)
+        if (!event.sender.isDestroyed()) event.sender.send('workspace:terminal:exit', { id, code })
+      })
+      child.on('error', (error) => send(`${error.message}\n`))
+      return { ok: true, id }
+    } catch {
+      return { ok: false, error: 'Could not start a shell.' }
+    }
+  })
+
+  ipcMain.handle('workspace:terminal:input', (_event, rawId: unknown, rawData: unknown) => {
+    const id = typeof rawId === 'string' ? rawId : ''
+    const child = terminals.get(id)
+    if (!child || !child.stdin.writable || typeof rawData !== 'string' || rawData.length > 20_000) return false
+    child.stdin.write(rawData)
+    return true
+  })
+
+  ipcMain.handle('workspace:terminal:stop', (_event, rawId: unknown) => {
+    const id = typeof rawId === 'string' ? rawId : ''
+    const child = terminals.get(id)
+    if (!child) return false
+    terminals.delete(id)
+    child.kill()
+    return true
+  })
+
   ipcMain.handle('workspace:skill:create', async (_event, rawRoot: unknown, rawName: unknown, rawDescription: unknown) => {
     const root = commandRoot(rawRoot)
     if (!root || typeof rawName !== 'string') return { ok: false, error: 'Invalid skill request.' }
@@ -501,6 +550,8 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
   return {
     apiKeys: apiKeyStore(store),
     dispose() {
+      for (const child of terminals.values()) child.kill()
+      terminals.clear()
       for (const channel of CHANNELS) ipcMain.removeHandler(channel)
       for (const channel of SYNC_CHANNELS) ipcMain.removeAllListeners(channel)
     }

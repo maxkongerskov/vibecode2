@@ -323,6 +323,11 @@ export interface WorkspaceBridge {
   writeAgent(root: string, name: string, content: string): Promise<{ ok: boolean; agent?: ProjectAgentView; error?: string }>
   saveAttachment(root: string, dataUrl: string, name?: string): Promise<{ ok: boolean; path?: string; name?: string; error?: string }>
   createSkill(root: string, name: string, description?: string): Promise<{ ok: boolean; path?: string; name?: string; error?: string }>
+  terminalStart(cwd: string): Promise<{ ok: boolean; id?: string; error?: string }>
+  terminalInput(id: string, data: string): Promise<boolean>
+  terminalStop(id: string): Promise<boolean>
+  onTerminalData?(listener: (id: string, data: string) => void): () => void
+  onTerminalExit?(listener: (id: string, code: number | null) => void): () => void
 }
 
 export type ProjectDocKindView = 'instructions' | 'agents' | 'claude' | 'memory' | 'decisions'

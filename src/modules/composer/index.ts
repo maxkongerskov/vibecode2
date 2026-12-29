@@ -47,3 +47,4 @@ export {
   type ContextRingProps
 } from './ContextButton'
 export { JobsButton, type BackgroundJobView, type JobsButtonProps } from './JobsButton'
+export { TerminalPanel, type TerminalPanelProps } from './TerminalPanel'

@@ -9,7 +9,7 @@ import type { BackendConfig, EngineReport, EngineSettings, PermissionRule,
   EventMessage
 } from '@modules/protocol'
 import { Badge, Icon } from '@modules/design-system'
-import { Composer, expandContextRefs, type BackgroundJobView, type SlashCommand } from '@modules/composer'
+import { Composer, TerminalPanel, expandContextRefs, type BackgroundJobView, type SlashCommand } from '@modules/composer'
 import { HudPill, StateLine, contextView, isInstrumentActive } from '@modules/instrument'
 import {
   THINK_EFFORTS,
@@ -134,6 +134,7 @@ export function DeskView({
   const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([])
   const [attachments, setAttachments] = useState<WorkspaceAttachment[]>([])
   const [jobs, setJobs] = useState<BackgroundJobView[]>([])
+  const [terminalOpen, setTerminalOpen] = useState(false)
   const rootRef = useRef<string | null>(null)
   const restoreRef = useRef<DeskRestore | undefined>(restore)
   const blockedBrowseRef = useRef(onBrowseVisit)
@@ -420,6 +421,17 @@ export function DeskView({
           </Badge>
         ) : null}
         <span className="vc-desk__spacer" />
+        <button
+          type="button"
+          className={`vc-desk__terminal-toggle${terminalOpen ? ' is-active' : ''}`}
+          data-testid="terminal-toggle"
+          aria-pressed={terminalOpen}
+          title={terminalOpen ? 'Hide terminal' : 'Show terminal'}
+          onClick={() => setTerminalOpen((open) => !open)}
+        >
+          <Icon name="terminal" size={13} />
+          <span>Terminal</span>
+        </button>
         {ready ? <HudPill state={state.instrument} nowMs={nowMs} compact={state.modes.focus} /> : null}
       </header>
       <div className="vc-desk__main">
@@ -454,6 +466,7 @@ export function DeskView({
           onAddRule={onOpenPermissions || onRulesChange ? addRule : undefined}
         />
         <div className="vc-desk__dock">
+          {terminalOpen ? <TerminalPanel cwd={projectRoot} onClose={() => setTerminalOpen(false)} /> : null}
           {state.lastError ? (
             <div className="vc-desk__notice" data-testid="desk-notice" role="status">
               {state.lastError}

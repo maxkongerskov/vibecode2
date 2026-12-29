@@ -120,3 +120,110 @@
 .vc-desk__dock {
   gap: 10px;
 }
+
+.vc-desk__terminal-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--vc-muted);
+  font-family: var(--vc-font-ui);
+  font-size: 11.5px;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.vc-desk__terminal-toggle:hover,
+.vc-desk__terminal-toggle.is-active {
+  background: var(--vc-surface-hover);
+  color: var(--vc-ink);
+}
+
+.vc-terminal {
+  display: flex;
+  flex-direction: column;
+  height: 220px;
+  margin-bottom: 4px;
+  overflow: hidden;
+  border: var(--vc-hairline-width) solid var(--vc-hairline);
+  border-radius: var(--vc-radius-card);
+  background: var(--vc-code-bg);
+}
+
+.vc-terminal__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 6px 0 10px;
+  border-bottom: var(--vc-hairline-width) solid var(--vc-hairline);
+  background: var(--vc-surface);
+}
+
+.vc-terminal__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--vc-ink-soft);
+  font-family: var(--vc-font-ui);
+  font-size: 11.5px;
+  font-weight: 550;
+}
+
+.vc-terminal__cwd {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vc-muted);
+  font-family: var(--vc-font-mono);
+  font-size: 10px;
+}
+
+.vc-terminal__output {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--vc-ink);
+  font-family: var(--vc-font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.vc-terminal__form {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-top: var(--vc-hairline-width) solid var(--vc-hairline);
+  background: var(--vc-surface);
+}
+
+.vc-terminal__prompt {
+  color: var(--vc-accent);
+  font-family: var(--vc-font-mono);
+  font-size: 11.5px;
+}
+
+.vc-terminal__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  border: 0;
+  background: transparent;
+  color: var(--vc-ink);
+  font-family: var(--vc-font-mono);
+  font-size: 11.5px;
+  outline: none;
+}

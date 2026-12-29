@@ -272,10 +272,12 @@ export async function runModesSmoke(win: BrowserWindow, options: DeskSmokeOption
     await capture('phase-5-desk-model-menu-light.png')
     const menuClosed = await closeModelMenuByPicking()
     // Everything counted here is what the *user's* actions sent. The desk also asks the engine
-    // once for its catalog as soon as the session is ready; that ping is held out of these counts
-    // and asserted on its own further down.
+    // once for its catalog as soon as the session is ready, and polls background jobs while
+    // live; those automatic requests are held out of these counts and asserted separately.
+    const automaticCommand = (command: EngineCommand): boolean =>
+      command.type === 'capabilities.inspect' || command.type === 'jobs.list'
     const userCommands = (): number =>
-      options.commands.filter((command) => command.type !== 'capabilities.inspect').length
+      options.commands.filter((command) => !automaticCommand(command)).length
     const commandsAfterMenu = userCommands()
     const probesBeforeTest = mockModel.modelProbes
 
@@ -350,7 +352,8 @@ export async function runModesSmoke(win: BrowserWindow, options: DeskSmokeOption
     // The desk also asks the engine for its catalog once, as soon as the session is ready;
     // that one request is held out of the list and checked on its own.
     const catalogPings = options.commands.filter((command) => command.type === 'capabilities.inspect')
-    const sent = options.commands.filter((command) => command.type !== 'capabilities.inspect')
+    const jobPolls = options.commands.filter((command) => command.type === 'jobs.list')
+    const sent = options.commands.filter((command) => !automaticCommand(command))
     const commandTypes = sent.map((command) => command.type)
     const expectedCommands = [
       'user.message',
@@ -434,6 +437,7 @@ export async function runModesSmoke(win: BrowserWindow, options: DeskSmokeOption
       ['Focus folds rows', afterFocus.rows < afterVerbose.rows],
       ['render-only changes sent nothing', commandsAfterRender === commandsBeforeRender],
       ['one capabilities ping', catalogPings.length === 1],
+      ['background jobs polled', jobPolls.length >= 1],
       ['command types as expected', JSON.stringify(commandTypes) === JSON.stringify(expectedCommands)],
       [
         'command values as expected',
