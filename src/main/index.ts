@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { registerEngineIpc, type EngineIpc } from './engine-ipc'
 import { registerWorkspaceIpc, ensureStoreDir, type WorkspaceIpc } from './workspace-ipc'
 import { registerRemoteIpc, type RemoteIpc } from './remote-ipc'
+import { registerMcpOAuth, type McpOAuthIpc } from './mcp-oauth'
 import { runModesSmoke } from './desk-smoke'
 import { runPermissionsSmoke } from './permissions-smoke'
 import { runSettingsSmoke } from './settings-smoke'
@@ -453,6 +454,7 @@ async function runInstrumentSmoke(win: BrowserWindow): Promise<void> {
 let engineIpc: EngineIpc | null = null
 let workspaceIpc: WorkspaceIpc | null = null
 let remoteIpc: RemoteIpc | null = null
+let mcpOAuthIpc: McpOAuthIpc | null = null
 /** Diagnostics for the Phase-5 smoke: the validated commands the renderer sent. */
 const smokeCommands: EngineCommand[] = []
 /** Scratch store created for a smoke that did not bring its own VIBECODE2_STORE_DIR. */
@@ -475,6 +477,9 @@ void app.whenReady().then(() => {
     getWindow: () => BrowserWindow.getAllWindows()[0] ?? null,
     ...(smokeMode === 'modes' ? { onCommand: (command: EngineCommand) => smokeCommands.push(command) } : {}),
     sandboxEnabled: () => workspaceIpc?.sandboxEnabled() ?? true,
+    mcpOAuth: {
+      authorizationHeader: (id, url) => mcpOAuthIpc?.authorizationHeader(id, url) ?? null
+    },
     // Keys live in the workspace store, created just below; the engine IPC is only asked once a
     // window is up, so this forwarder can stand in for the store (and stay null before then).
     apiKeys: {
@@ -493,6 +498,10 @@ void app.whenReady().then(() => {
       : {})
   })
   remoteIpc = registerRemoteIpc({
+    storeDir,
+    getWindow: () => BrowserWindow.getAllWindows()[0] ?? null
+  })
+  mcpOAuthIpc = registerMcpOAuth({
     storeDir,
     getWindow: () => BrowserWindow.getAllWindows()[0] ?? null
   })
@@ -541,6 +550,8 @@ app.on('will-quit', () => {
   workspaceIpc = null
   remoteIpc?.dispose()
   remoteIpc = null
+  mcpOAuthIpc?.dispose()
+  mcpOAuthIpc = null
   if (smokeScratchStore) {
     try {
       rmSync(smokeScratchStore, { recursive: true, force: true })

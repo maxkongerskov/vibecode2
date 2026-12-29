@@ -329,6 +329,8 @@ export interface WorkspaceBridge {
   computerUseOpen?(): Promise<{ ok: boolean; error?: string }>
   runDiagnostics?(root: string): Promise<DiagnosticsReport>
   probeMcp?(server: { id: string; transport: 'stdio' | 'http' | 'sse'; command?: string; args?: string[]; url?: string; env?: { name: string; value: string }[]; enabled: boolean }): Promise<McpProbeResult>
+  mcpOAuthStatus?(id: string, url?: string): Promise<{ signedIn: boolean; expiresAt: number | null }>
+  mcpOAuthBegin?(id: string, url?: string): Promise<{ ok: boolean; error?: string }>
   remoteStatus?(): Promise<RemoteStatus>
   remoteConfigure?(patch: Record<string, unknown>): Promise<RemoteStatus>
   remoteReply?(id: string, text: string): Promise<boolean>

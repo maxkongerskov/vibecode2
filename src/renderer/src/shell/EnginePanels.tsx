@@ -805,6 +805,29 @@ export function McpPanel({
 }: EnginePanelProps) {
   const toast = useToast()
   const [probes, setProbes] = useState<Record<string, McpProbeResult | 'loading'>>({})
+  const [oauth, setOauth] = useState<Record<string, { signedIn: boolean; loading?: boolean; error?: string }>>({})
+  const refreshOAuth = (server: WorkspaceEngineSettings['mcp'][number]): void => {
+    const workspace = windowWorkspace()
+    if (!workspace?.mcpOAuthStatus || server.transport === 'stdio') return
+    void workspace.mcpOAuthStatus(server.id, server.url).then((status) =>
+      setOauth((current) => ({ ...current, [server.id]: { signedIn: status.signedIn } }))
+    ).catch(() => undefined)
+  }
+  const beginOAuth = (server: WorkspaceEngineSettings['mcp'][number]): void => {
+    const workspace = windowWorkspace()
+    if (!workspace?.mcpOAuthBegin) return
+    setOauth((current) => ({ ...current, [server.id]: { signedIn: false, loading: true } }))
+    void workspace.mcpOAuthBegin(server.id, server.url).then((result) => {
+      setOauth((current) => ({ ...current, [server.id]: { signedIn: result.ok, ...(result.error ? { error: result.error } : {}) } }))
+      if (!result.ok) toast.push(result.error ?? 'MCP sign-in failed.', 'err')
+      else toast.push(`Signed in ${server.id}.`, 'ok')
+    }).catch(() => setOauth((current) => ({ ...current, [server.id]: { signedIn: false, error: 'MCP sign-in failed.' } })))
+  }
+
+  useEffect(() => {
+    for (const server of settings.mcp) refreshOAuth(server)
+  }, [settings.mcp.length])
+
   const runProbe = (server: WorkspaceEngineSettings['mcp'][number]): void => {
     const workspace = windowWorkspace()
     if (!workspace?.probeMcp) {
@@ -861,6 +884,17 @@ export function McpPanel({
             checked={server.enabled}
             onChange={(next) => onChange(withMcpEnabled(settings, server.id, next))}
           />
+          {server.transport !== 'stdio' ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="mcp-oauth"
+              disabled={oauth[server.id]?.loading}
+              onClick={() => beginOAuth(server)}
+            >
+              {oauth[server.id]?.loading ? 'Signing in…' : oauth[server.id]?.signedIn ? 'Signed in' : 'Sign in'}
+            </Button>
+          ) : null}
           <Button
             size="sm"
             variant="ghost"
