@@ -659,10 +659,12 @@ public enum ProtocolV0 {
         public var type: String = "context.compact"
         public var id: Int?
         public var sessionId: String
+        public var focus: String?
 
-        public init(id: Int? = nil, sessionId: String) {
+        public init(id: Int? = nil, sessionId: String, focus: String? = nil) {
             self.id = id
             self.sessionId = sessionId
+            self.focus = focus
         }
     }
 

@@ -60,7 +60,7 @@ export type EngineCommand = (
   | { type: 'permissions.set'; rules: PermissionRule[] }
   | { type: 'capabilities.inspect' }
   | { type: 'settings.update'; settings: EngineSettings }
-  | { type: 'context.compact' }
+  | { type: 'context.compact'; focus?: string }
   | { type: 'checkpoint.list' }
   | { type: 'checkpoint.restore'; turnId?: string }
   | { type: 'jobs.list' }
@@ -347,7 +347,12 @@ export class EngineHost {
         return capabilitiesResult('settings.update', result)
       }
       case 'context.compact': {
-        const result = await channel.request((id) => ({ type: 'context.compact', id, sessionId }))
+        const result = await channel.request((id) => ({
+          type: 'context.compact',
+          id,
+          sessionId,
+          ...(command.focus !== undefined ? { focus: command.focus } : {})
+        }))
         return ackResult(result)
       }
       case 'checkpoint.list': {

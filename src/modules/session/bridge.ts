@@ -72,7 +72,7 @@ export type DeskCommand = (
   | { type: 'permissions.set'; rules: PermissionRule[] }
   | { type: 'capabilities.inspect' }
   | { type: 'settings.update'; settings: EngineSettings }
-  | { type: 'context.compact' }
+  | { type: 'context.compact'; focus?: string }
   | { type: 'checkpoint.list' }
   | { type: 'checkpoint.restore'; turnId?: string }
   | { type: 'jobs.list' }

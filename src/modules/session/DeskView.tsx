@@ -375,7 +375,7 @@ export function DeskView({
 
   const runCommand = (name: string, args: string): void => {
     if (name === 'compact') {
-      void ctrl.compactContext()
+      void ctrl.compactContext(args)
       return
     }
     if (name === 'stop') {
@@ -567,6 +567,7 @@ export function DeskView({
             onSubmit={submit}
             onSteer={steer}
             queued={state.queued}
+            pendingSteer={state.pendingSteer}
             onClearQueue={() => ctrl.clearQueue()}
             busy={busy}
             onStop={() => {

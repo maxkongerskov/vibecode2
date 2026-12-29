@@ -450,8 +450,11 @@ function parseCommand(value: Record<string, unknown>): EngineCommand | null {
       const settings = sanitizeEngineSettings(value.settings)
       return settings ? { type: 'settings.update', settings } : null
     }
-    case 'context.compact':
-      return { type: 'context.compact' }
+    case 'context.compact': {
+      if (value.focus === undefined) return { type: 'context.compact' }
+      const focus = nonEmptyString(value.focus, 4000)
+      return focus ? { type: 'context.compact', focus } : null
+    }
     case 'checkpoint.list':
       return { type: 'checkpoint.list' }
     case 'checkpoint.restore': {

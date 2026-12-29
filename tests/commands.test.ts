@@ -55,6 +55,7 @@ describe('slash command helpers', () => {
     expect(findCommand(BUILTIN_COMMANDS, 'PLAN')?.name).toBe('plan')
     expect(findCommand(BUILTIN_COMMANDS, 'undo')?.source).toBe('builtin')
     expect(findCommand(BUILTIN_COMMANDS, 'rewind')?.source).toBe('builtin')
+    expect(findCommand(BUILTIN_COMMANDS, 'compact')?.args).toBe('[focus]')
     expect(findCommand(BUILTIN_COMMANDS, 'init')?.template).toContain('AGENTS.md')
     expect(findCommand(BUILTIN_COMMANDS, 'review')?.template).toContain('Do not modify files yet')
     expect(findCommand(BUILTIN_COMMANDS, 'verify')?.template).toContain('re-run the checks')

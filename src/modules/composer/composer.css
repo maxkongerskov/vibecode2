@@ -24,6 +24,11 @@
   color: var(--vc-ink-soft);
 }
 
+/* Steer bar: a mid-turn steer accepted and waiting for the next safe checkpoint. */
+.vc-queue--steer .vc-queue__label {
+  color: var(--vc-ink-soft);
+}
+
 .vc-queue__label {
   flex: none;
   font-family: var(--vc-font-mono);

@@ -316,6 +316,7 @@ export interface ContextCompactRequest {
   /** Request correlation id; the reply carries the same value as replyTo. */
   id?: number
   sessionId: string
+  focus?: string
 }
 
 export interface JobsListRequest {
@@ -1010,9 +1011,10 @@ export const PROTOCOL_SCHEMA = {
       }
     },
     "context.compact": {
-      "note": "Manual compaction between turns. Summarizes older messages, keeps recent turns, emits context.compacted and session.history, then acks. Refused while a turn is active or when there is too little history to compact.",
+      "note": "Manual compaction between turns. Summarizes older messages, keeps recent turns, emits context.compacted and session.history, then acks. Refused while a turn is active or when there is too little history to compact. Optional focus is a user-supplied preserve instruction carried into the compacted boundary so later turns retain it.",
       "fields": {
-        "sessionId": "string"
+        "sessionId": "string",
+        "focus?": "string"
       }
     },
     "jobs.list": {

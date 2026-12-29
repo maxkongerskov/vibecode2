@@ -50,7 +50,7 @@ export type EngineCommandView = (
   | { type: 'permissions.set'; rules: PermissionRule[] }
   | { type: 'capabilities.inspect' }
   | { type: 'settings.update'; settings: EngineSettings }
-  | { type: 'context.compact' }
+  | { type: 'context.compact'; focus?: string }
   | { type: 'checkpoint.restore' }
   | { type: 'jobs.list' }
   | { type: 'jobs.kill'; taskId: string }

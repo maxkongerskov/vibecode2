@@ -120,6 +120,8 @@ export interface DeskState {
   capabilities: EngineReport | null
   /** A follow-up typed while a turn is running. */
   queued: string | null
+  /** A mid-turn steer accepted by the engine, waiting to be drained at the next checkpoint. */
+  pendingSteer: string | null
   /** True while a manual `context.compact` request is in flight. */
   contextCompacting: boolean
   /** Last rejected command (send/cancel/approval); cleared by the next send. */
@@ -192,6 +194,7 @@ export function initialDeskState(): DeskState {
     engine: defaultDeskEngineState(),
     capabilities: null,
     queued: null,
+    pendingSteer: null,
     contextCompacting: false,
     lastError: null,
     engineHistory: null
@@ -428,7 +431,7 @@ export class DeskController {
     this.dispose()
     this.connectKey = null
     this.connectPromise = null
-    this.set({ status: 'idle', sessionId: null, queued: null })
+    this.set({ status: 'idle', sessionId: null, queued: null, pendingSteer: null })
   }
 
   private async command(command: DeskCommand): Promise<DeskCommandResult> {
@@ -504,6 +507,7 @@ export class DeskController {
       transcript: restored,
       instrument: createInstrument(),
       queued: null,
+      pendingSteer: null,
       contextCompacting: false,
       lastError: null,
       engineHistory: null
@@ -719,6 +723,7 @@ export class DeskController {
       this.set({ lastError: message })
       return { ok: false, error: message }
     }
+    this.set({ pendingSteer: trimmed, lastError: null })
     return { ok: true }
   }
 
@@ -798,12 +803,19 @@ export class DeskController {
     return true
   }
 
-  /** Compact older messages now (between turns) through the sidecar's own compactor. */
-  async compactContext(): Promise<boolean> {
+  /**
+   * Compact older messages now (between turns) through the sidecar's own compactor.
+   * Optional focus asks the compactor to preserve a specific instruction in the boundary.
+   */
+  async compactContext(focus?: string): Promise<boolean> {
     if (!this.bridge || this.state.status !== 'ready') return false
     if (isInstrumentActive(this.state.instrument) || this.state.contextCompacting) return false
     this.set({ contextCompacting: true })
-    const result = await this.command({ type: 'context.compact' })
+    const trimmedFocus = focus?.trim()
+    const result = await this.command({
+      type: 'context.compact',
+      ...(trimmedFocus ? { focus: trimmedFocus } : {})
+    })
     this.set({ contextCompacting: false })
     if (!result.ok) {
       this.set({ lastError: result.message ?? result.code ?? 'Could not compact the conversation' })
@@ -900,10 +912,21 @@ export class DeskController {
       return
     }
     if (event.type === 'browser.visit') this.browseSink?.(event)
+    const pendingSteer = this.nextPendingSteer(event)
     const transcript = applyEvent(this.state.transcript, event, stamp)
     const instrument = applyInstrumentEvent(this.state.instrument, event, stamp)
-    if (transcript === this.state.transcript && instrument === this.state.instrument) return
-    this.set({ transcript, instrument })
+    if (
+      transcript === this.state.transcript &&
+      instrument === this.state.instrument &&
+      pendingSteer === this.state.pendingSteer
+    ) {
+      return
+    }
+    this.set({
+      transcript,
+      instrument,
+      ...(pendingSteer !== this.state.pendingSteer ? { pendingSteer } : {})
+    })
     if (event.type === 'tool.result' && event.result.isError) {
       const draft = blockedFromToolResult(event.invocation.name, event.invocation.arguments, event.result.content)
       if (draft) this.recordBlocked(draft)
@@ -911,9 +934,18 @@ export class DeskController {
     if (event.type === 'turn.finished') this.drainQueue()
   }
 
+  /** The pending steer clears once its user message arrives or the turn ends. */
+  private nextPendingSteer(event: EventMessage): string | null {
+    const pending = this.state.pendingSteer
+    if (pending === null) return null
+    if (event.type === 'turn.finished' || event.type === 'turn.error') return null
+    if (event.type === 'message.user' && event.content.trim() === pending.trim()) return null
+    return pending
+  }
+
   private handleExit(info: DeskExitInfo): void {
     if (this.state.status !== 'ready') return
     const detail = info.reason ?? `code ${info.code ?? 'null'}${info.signal ? `, signal ${info.signal}` : ''}`
-    this.set({ status: 'error', error: `The engine stopped unexpectedly (${detail})` })
+    this.set({ status: 'error', error: `The engine stopped unexpectedly (${detail})`, pendingSteer: null })
   }
 }

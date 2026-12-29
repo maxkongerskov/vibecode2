@@ -133,10 +133,35 @@ describe('Composer actions and readouts', () => {
     const markup = html({ busy: true, value: 'change course', onSteer: () => undefined, onStop: () => undefined })
     expect(markup).toContain('data-testid="composer-steer"')
     expect(markup).toContain('Steer')
+    expect(markup).toContain('next safe checkpoint')
     expect(markup).toContain('data-testid="composer-stop"')
+    expect(markup).not.toContain('Interrupt and steer')
     const empty = html({ busy: true, value: '   ', onSteer: () => undefined, onStop: () => undefined })
     expect(empty).toContain('data-testid="composer-steer"')
     expect(empty).toContain('disabled=""')
+  })
+
+  it('shows calm pending steer feedback distinct from the queue bar and hides it at rest', () => {
+    const idle = html({ pendingSteer: 'focus on tests' })
+    expect(idle).not.toContain('data-testid="steer-bar"')
+    const pending = html({ busy: true, pendingSteer: 'focus on tests', onSteer: () => undefined, onStop: () => undefined })
+    expect(pending).toContain('data-testid="steer-bar"')
+    expect(pending).toContain('>Steered<')
+    expect(pending).toContain('focus on tests')
+    expect(pending).toContain('role="status"')
+    expect(pending).not.toContain('data-testid="queue-bar"')
+    // Queued wording stays on the queue bar only.
+    const both = html({
+      busy: true,
+      queued: 'after this turn',
+      pendingSteer: 'focus on tests',
+      onSteer: () => undefined,
+      onStop: () => undefined
+    })
+    expect(both).toContain('data-testid="steer-bar"')
+    expect(both).toContain('data-testid="queue-bar"')
+    expect(both).toContain('>Queued<')
+    expect(both).toContain('>Steered<')
   })
 
   it('shows the connection readout in each state with a test button', () => {

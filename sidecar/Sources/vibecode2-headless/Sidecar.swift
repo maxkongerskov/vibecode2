@@ -604,13 +604,23 @@ actor Sidecar {
             sendError(replyTo, .invalid_state, "Not enough conversation to compact")
             return
         }
+        // An optional /compact focus is preserved in the compacted boundary itself, so every
+        // later turn keeps the user's instruction without adding a synthetic turn or tool call.
+        let focus = (request.focus ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let summaryText: String
+        if focus.isEmpty {
+            summaryText = result.summary
+        } else {
+            summaryText = "User asked to preserve: \(String(focus.prefix(4000)))\n\n\(result.summary)"
+        }
         live.conversation.applyManualCompactionBoundary(
             compacted: result.messages,
-            summaryText: result.summary)
+            summaryText: summaryText)
         live.conversation.pendingPostCompactRestoration = true
         session = live
         outbox.send(ProtocolV0.ContextCompactedEvent(
-            summaryPreview: String(result.summary.prefix(240)),
+            summaryPreview: String(summaryText.prefix(240)),
             droppedMessages: result.droppedCount))
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]

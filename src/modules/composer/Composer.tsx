@@ -73,9 +73,11 @@ export interface ComposerProps {
   onSubmit(text: string): void
   /** Queue a follow-up while a turn is running. */
   onQueue?(text: string): void
-  /** Interrupt and steer the running turn with a follow-up (keeps live context). */
+  /** Steer the running turn at its next safe checkpoint (keeps live context). */
   onSteer?(text: string): void
   queued?: string | null
+  /** A mid-turn steer the engine accepted and will drain at the next checkpoint. */
+  pendingSteer?: string | null
   onClearQueue?(): void
   busy: boolean
   onStop?(): void
@@ -150,6 +152,7 @@ export function Composer({
   onQueue,
   onSteer,
   queued = null,
+  pendingSteer = null,
   onClearQueue,
   busy,
   onStop,
@@ -387,6 +390,19 @@ export function Composer({
 
   return (
     <div className={className ? `vc-composer-wrap ${className}` : 'vc-composer-wrap'}>
+      {busy && pendingSteer !== null ? (
+        <div
+          className="vc-queue vc-queue--steer"
+          data-testid="steer-bar"
+          role="status"
+          title="Steered — applies at the next safe checkpoint"
+        >
+          <span className="vc-queue__label">Steered</span>
+          <span className="vc-queue__text" title={pendingSteer}>
+            {pendingSteer}
+          </span>
+        </div>
+      ) : null}
       {queued !== null ? (
         <div className="vc-queue" data-testid="queue-bar">
           <span className="vc-queue__label">Queued</span>
@@ -491,7 +507,7 @@ export function Composer({
                     className="vc-composer__steer"
                     onClick={submitDraft}
                     disabled={disabled || trimmed.length === 0}
-                    title="Interrupt and steer the running turn (keeps context)"
+                    title="Steer the running turn at the next safe checkpoint (keeps context)"
                     data-testid="composer-steer"
                   >
                     Steer

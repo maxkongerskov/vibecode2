@@ -191,6 +191,10 @@ describe('sanitizeCommand', () => {
       answer: 'Blue'
     })
     expect(sanitizeCommand({ type: 'context.compact' })).toEqual({ type: 'context.compact' })
+    expect(sanitizeCommand({ type: 'context.compact', focus: '  keep auth  ' })).toEqual({
+      type: 'context.compact',
+      focus: 'keep auth'
+    })
     expect(sanitizeCommand({ type: 'checkpoint.list' })).toEqual({ type: 'checkpoint.list' })
     expect(sanitizeCommand({ type: 'checkpoint.restore' })).toEqual({ type: 'checkpoint.restore' })
     expect(sanitizeCommand({ type: 'checkpoint.restore', turnId: 't-1' })).toEqual({ type: 'checkpoint.restore', turnId: 't-1' })
@@ -217,6 +221,8 @@ describe('sanitizeCommand', () => {
     expect(sanitizeCommand({ type: 'approval.decision', requestId: 'r1', decision: 'maybe' })).toBeNull()
     expect(sanitizeCommand({ type: 'approval.decision', decision: 'once' })).toBeNull()
     expect(sanitizeCommand({ type: 'question.answer', requestId: 'q1', answer: '' })).toBeNull()
+    expect(sanitizeCommand({ type: 'context.compact', focus: '   ' })).toBeNull()
+    expect(sanitizeCommand({ type: 'context.compact', focus: 'x'.repeat(4001) })).toBeNull()
   })
 })
 

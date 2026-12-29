@@ -202,6 +202,45 @@ describe('sidecar protocol conformance', () => {
     }
   })
 
+  it('carries an optional /compact focus into the boundary and keeps it for later turns', async () => {
+    const history = JSON.stringify(
+      Array.from({ length: 10 }, (_, index) => ({
+        role: index % 2 === 0 ? 'user' : 'assistant',
+        content: `message ${index} `.repeat(20)
+      }))
+    )
+    const scenario = await startScenario([{ chunks: [{ content: 'Continuing with the refactor.' }, { finish: 'stop' }] }], 'build', undefined, { history })
+    try {
+      const { client } = scenario
+      const ack = await client.request(
+        {
+          type: 'context.compact',
+          id: 3,
+          sessionId: SESSION,
+          focus: '  preserve the auth refactor and failing test  '
+        },
+        (m) => m.type === 'ack' && m.replyTo === 3
+      )
+      expect(ack).toMatchObject({ type: 'ack' })
+      const compacted = client.transcript.find((m) => m.type === 'context.compacted') as
+        | Extract<ServerMessage, { type: 'context.compacted' }>
+        | undefined
+      expect(compacted?.summaryPreview).toContain('User asked to preserve: preserve the auth refactor and failing test')
+      const historyEvent = client.transcript.find((m) => m.type === 'session.history') as
+        | Extract<ServerMessage, { type: 'session.history' }>
+        | undefined
+      const messages = JSON.parse(historyEvent?.messages ?? '[]') as Array<{ role?: string; content?: string }>
+      const boundary = messages.find((message) => message.role === 'system' && message.content?.startsWith('[Compacted:'))
+      expect(boundary?.content).toContain('User asked to preserve: preserve the auth refactor and failing test')
+
+      await runTurn(client, 4, 'Keep going.')
+      expect(requestBodyText(scenario.mock, 0)).toContain('preserve the auth refactor and failing test')
+      await closeSession(client, 5)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
   it('accepts named cloud provider defaults and refuses a redirected provider host', async () => {
     const client = new SidecarClient(sidecarBinary())
     const project = makeProject()

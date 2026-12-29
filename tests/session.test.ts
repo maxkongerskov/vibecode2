@@ -464,10 +464,33 @@ describe('DeskController turns', () => {
     expect(await controller.steer('change course')).toEqual({ ok: true })
     expect(bridge.ofType('user.steer')).toEqual([{ type: 'user.steer', text: 'change course' }])
     expect(controller.getSnapshot().queued).toBeNull()
+    expect(controller.getSnapshot().pendingSteer).toBe('change course')
+    // The pending steer clears when the engine drains it into the transcript.
+    bridge.emit(event('message.user', { id: 'steer-1', content: 'change course', timestamp: '2026-01-01T00:00:00Z' }))
+    expect(controller.getSnapshot().pendingSteer).toBeNull()
+    // A steer still pending when the turn ends clears with the turn.
+    expect(await controller.steer('second steer')).toEqual({ ok: true })
+    expect(controller.getSnapshot().pendingSteer).toBe('second steer')
     bridge.emit(event('turn.finished', { reason: 'completed' }))
-    // Idle steer falls back to a normal user.message.
+    expect(controller.getSnapshot().pendingSteer).toBeNull()
+    // Idle steer falls back to a normal user.message and shows no pending steer.
     expect(await controller.steer('next task')).toEqual({ ok: true })
     expect(bridge.ofType('user.message').at(-1)).toEqual({ type: 'user.message', text: 'next task' })
+    expect(controller.getSnapshot().pendingSteer).toBeNull()
+    controller.dispose()
+  })
+
+  it('a rejected steer leaves no pending steer and surfaces the error', async () => {
+    const bridge = new FakeBridge()
+    bridge.commandResult = (command) =>
+      command.type === 'user.steer' ? { ok: false, code: 'invalid_state', message: 'turn no longer accepting steers' } : { ok: true }
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    await controller.send('first')
+    bridge.emit(event('turn.started', { turnId: 'turn-1' }))
+    expect(await controller.steer('too late')).toEqual({ ok: false, error: 'turn no longer accepting steers' })
+    expect(controller.getSnapshot().pendingSteer).toBeNull()
+    expect(controller.getSnapshot().lastError).toBe('turn no longer accepting steers')
     controller.dispose()
   })
 
@@ -561,6 +584,14 @@ describe('DeskController context compaction', () => {
     expect(bridge.ofType('context.compact')).toEqual([{ type: 'context.compact' }])
     expect(controller.getSnapshot().contextCompacting).toBe(false)
 
+    // Focus rides along trimmed; blank focus keeps the omitted shape.
+    expect(await controller.compactContext('  keep the auth refactor  ')).toBe(true)
+    expect(await controller.compactContext('   ')).toBe(true)
+    expect(bridge.ofType('context.compact').slice(-2)).toEqual([
+      { type: 'context.compact', focus: 'keep the auth refactor' },
+      { type: 'context.compact' }
+    ])
+
     bridge.commandResult = (command) => (command.type === 'context.compact' ? { ok: false, message: 'Nothing to compact' } : { ok: true })
     expect(await controller.compactContext()).toBe(false)
     expect(controller.getSnapshot().lastError).toBe('Nothing to compact')
@@ -570,7 +601,7 @@ describe('DeskController context compaction', () => {
     await controller.send('hello')
     bridge.emit(event('turn.started', { turnId: 'turn-1' }))
     expect(await controller.compactContext()).toBe(false)
-    expect(bridge.ofType('context.compact')).toHaveLength(2)
+    expect(bridge.ofType('context.compact')).toHaveLength(4)
     controller.dispose()
   })
 })
