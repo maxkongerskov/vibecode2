@@ -317,6 +317,7 @@ export interface WorkspaceBridge {
   pickAttachments(root: string): Promise<WorkspaceAttachmentView[]>
   readDoc(root: string, kind: ProjectDocKindView): Promise<ProjectDocView>
   writeDoc(root: string, kind: ProjectDocKindView, content: string): Promise<ProjectDocView>
+  search(query: string): Promise<WorkspaceSearchResultView[]>
 }
 
 export type ProjectDocKindView = 'instructions' | 'agents' | 'claude' | 'memory' | 'decisions'
@@ -328,6 +329,14 @@ export interface ProjectDocView {
   exists?: boolean
   content?: string
   error?: string
+}
+
+export interface WorkspaceSearchResultView {
+  sessionId: string
+  title: string
+  updatedAt: number
+  snippet: string
+  blockId?: string
 }
 
 export interface WorkspaceAttachmentView {

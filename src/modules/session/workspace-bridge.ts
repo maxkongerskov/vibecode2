@@ -198,6 +198,14 @@ export interface ProjectDoc {
   error?: string
 }
 
+export interface WorkspaceSearchResult {
+  sessionId: string
+  title: string
+  updatedAt: number
+  snippet: string
+  blockId?: string
+}
+
 export interface WorkspaceAttachment {
   path: string
   name: string
@@ -240,6 +248,7 @@ export interface WorkspaceBridge {
   pickAttachments?(root: string): Promise<WorkspaceAttachment[]>
   readDoc?(root: string, kind: ProjectDocKind): Promise<ProjectDoc>
   writeDoc?(root: string, kind: ProjectDocKind, content: string): Promise<ProjectDoc>
+  search?(query: string): Promise<WorkspaceSearchResult[]>
 }
 
 /** The preload workspace bridge, or null outside Electron (tests, plain browser). */

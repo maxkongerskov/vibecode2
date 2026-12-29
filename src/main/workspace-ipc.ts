@@ -32,6 +32,7 @@ import {
   expandContextRef,
   isProjectDocKind,
   readProjectDoc,
+  searchConversations,
   writeProjectDoc,
   listProjectCommands,
   listProjectFiles,
@@ -89,7 +90,8 @@ const CHANNELS = [
   'workspace:context',
   'workspace:pick-attachments',
   'workspace:doc:read',
-  'workspace:doc:write'
+  'workspace:doc:write',
+  'workspace:search'
 ] as const
 
 const SYNC_CHANNELS = ['workspace:session:put-sync'] as const
@@ -390,6 +392,11 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     ]
     return canonicalCommandRoot(root, allowed)
   }
+
+  ipcMain.handle('workspace:search', (_event, rawQuery: unknown) => {
+    const query = typeof rawQuery === 'string' ? rawQuery : ''
+    return searchConversations(store, query)
+  })
 
   ipcMain.handle('workspace:doc:read', async (_event, rawRoot: unknown, rawKind: unknown) => {
     const root = commandRoot(rawRoot)

@@ -39,6 +39,7 @@ export {
   type WorkspaceSnapshot
 } from './types'
 export { WorkspaceStore } from './store'
+export { searchConversations, type SessionSearchResult } from './search'
 export {
   PROJECT_DOC_KINDS,
   PROJECT_DOC_PATHS,

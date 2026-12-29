@@ -16,7 +16,9 @@ import {
   pruneSkillSwitches,
   type ThemeChoice,
   type WorkspaceEngineSettings,
-  type WorkspaceSession
+  type WorkspaceSearchResult,
+  type WorkspaceSession,
+  windowWorkspace
 } from '@modules/session'
 import { Palette, type PaletteAction } from './Palette'
 import { PermissionsSheet } from './PermissionsSheet'
@@ -151,6 +153,7 @@ export function WorkspaceShell() {
   const now = useClock(30_000)
   const [section, setSection] = useState<SidebarSection>('chats')
   const [query, setQuery] = useState('')
+  const [searchResults, setSearchResults] = useState<WorkspaceSearchResult[]>([])
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [reviewSessionId, setReviewSessionId] = useState<string | null>(null)
@@ -203,6 +206,32 @@ export function WorkspaceShell() {
       controller.dispose()
     }
   }, [controller])
+
+  // Sidebar search: title filtering stays instant; stored transcripts are searched in main.
+  useEffect(() => {
+    const text = query.trim()
+    if (text.length < 2) {
+      setSearchResults([])
+      return
+    }
+    let live = true
+    const timer = window.setTimeout(() => {
+      const workspace = windowWorkspace()
+      if (!workspace?.search) return
+      void workspace
+        .search(text)
+        .then((results) => {
+          if (live) setSearchResults(results)
+        })
+        .catch(() => {
+          if (live) setSearchResults([])
+        })
+    }, 120)
+    return () => {
+      live = false
+      window.clearTimeout(timer)
+    }
+  }, [query, ws.sessions])
 
   // ⌘K / Ctrl-K opens the command palette from anywhere in the shell.
   useEffect(() => {
@@ -489,6 +518,7 @@ export function WorkspaceShell() {
         onSection={setSection}
         query={query}
         onQuery={setQuery}
+        searchResults={searchResults}
         binding={binding}
         onNewChat={() => void startChat()}
         onSelectSession={pickSession}

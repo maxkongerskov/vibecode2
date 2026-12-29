@@ -128,5 +128,6 @@ export {
   type WorkspaceWorktree,
   type WorkspaceWorktreeResult,
   type ProjectDoc,
-  type ProjectDocKind
+  type ProjectDocKind,
+  type WorkspaceSearchResult
 } from './workspace-bridge'

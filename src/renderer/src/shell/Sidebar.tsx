@@ -12,6 +12,7 @@ import {
   relativeTimeLabel,
   sortSessions,
   type WorkspaceProject,
+  type WorkspaceSearchResult,
   type WorkspaceSession,
   type WorkspaceState
 } from '@modules/session'
@@ -34,6 +35,7 @@ export interface SidebarProps {
   onSetIsolation(id: string, isolate: boolean): void
   onDefaultBackend(kind: BackendKind): void
   onOpenSettings(): void
+  searchResults?: WorkspaceSearchResult[]
 }
 
 const TABS: { id: SidebarSection; label: string; icon: 'chat' | 'folder' | 'cpu' }[] = [
@@ -53,16 +55,48 @@ function ChatsList({
   now,
   query,
   onSelectSession,
-  onBindProject
-}: Pick<SidebarProps, 'state' | 'now' | 'query' | 'onSelectSession' | 'onBindProject'>) {
+  onBindProject,
+  searchResults = []
+}: Pick<SidebarProps, 'state' | 'now' | 'query' | 'onSelectSession' | 'onBindProject' | 'searchResults'>) {
   const sessions = filterSessions(sortSessions(state.sessions), query)
   const projectName = (id: string): string => state.projects.find((project) => project.id === id)?.name ?? ''
+  const transcriptResults = query.trim().length >= 2 ? searchResults : []
   return (
     <div className="vc-sidebar__list" data-testid="chats-list">
       <div className="vc-sidebar__list-head">
         <span className="vc-sidebar__eyebrow">{query.trim() ? 'Search results' : 'Recents'}</span>
       </div>
-      {sessions.length === 0 ? (
+      {transcriptResults.length > 0 ? (
+        <ul className="vc-recents">
+          {transcriptResults.map((result, index) => {
+            const session = state.sessions.find((entry) => entry.id === result.sessionId)
+            const active = result.sessionId === state.activeSessionId
+            const meta = session ? projectName(session.projectId) || session.projectRoot : ''
+            return (
+              <li key={`${result.sessionId}:${result.blockId ?? index}`}>
+                <button
+                  type="button"
+                  className={`vc-recent${active ? ' is-active' : ''}`}
+                  aria-current={active ? 'true' : undefined}
+                  data-testid="search-result"
+                  data-session-id={result.sessionId}
+                  title={`${result.title} · ${relativeTimeLabel(result.updatedAt, now)}`}
+                  onClick={() => onSelectSession(result.sessionId)}
+                >
+                  <span className="vc-recent__glyph" aria-hidden="true">
+                    <Icon name="search" size={14} />
+                  </span>
+                  <span className="vc-recent__body">
+                    <span className="vc-recent__title">{result.title}</span>
+                    <span className="vc-recent__meta-text">{result.snippet}</span>
+                    {meta ? <span className="vc-recent__meta-text">{meta}</span> : null}
+                  </span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      ) : sessions.length === 0 ? (
         <div className="vc-sidebar__empty">
           {state.projects.length === 0 ? (
             <>
@@ -248,7 +282,7 @@ function ModelsList({
 }
 
 export function Sidebar(props: SidebarProps) {
-  const { state, section, onSection, query, onQuery, onOpenSettings, onNewChat, binding, onBindProject } = props
+  const { state, section, onSection, query, onQuery, onOpenSettings, onNewChat, binding, onBindProject, searchResults } = props
   return (
     <aside className="vc-sidebar" data-testid="sidebar" aria-label="Workspace">
       <div className="vc-sidebar__top" aria-hidden="true" />
@@ -306,7 +340,7 @@ export function Sidebar(props: SidebarProps) {
 
       <div className="vc-sidebar__body" role="tabpanel" aria-label={section}>
         {section === 'chats' ? (
-          <ChatsList {...props} />
+          <ChatsList {...props} searchResults={searchResults} />
         ) : section === 'projects' ? (
           <ProjectsList {...props} />
         ) : (
