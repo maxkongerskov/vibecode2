@@ -46,6 +46,42 @@ export interface RemoteIpc {
 
 const DEFAULT_PORT = 47821
 const CONFIG_FILE = 'remote.json'
+export const ACP_ACTIVE_SESSION_ID = 'vibecode2-active'
+const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/
+
+interface StoredSessionEntry {
+  sessionId: string
+  title: string
+  projectRoot: string
+  updatedAt: number | null
+  turns: number | null
+  preview: string
+}
+
+interface PendingEntry {
+  chatId: string | null
+  resolve?: (text: string, stopReason?: string) => void
+  reply?: (text: string) => Promise<void>
+  acpSessionId?: string
+  events?: (event: Record<string, unknown>) => void
+  cleanup?: () => void
+}
+
+interface ControlResult {
+  ok: boolean
+  sessionId?: string
+  title?: string
+  projectRoot?: string
+  closed?: number
+  error?: string
+  /** Internal only; never serialized back to the renderer. */
+  reason?: 'window-closed' | 'timeout' | 'send-failed'
+}
+
+function safeSessionId(raw: unknown): string | null {
+  if (typeof raw !== 'string' || raw.includes('..')) return null
+  return SESSION_ID_PATTERN.test(raw) ? raw : null
+}
 
 function defaultConfig(): RemoteConfig {
   return { enabled: false, port: DEFAULT_PORT, token: randomBytes(24).toString('hex') }
@@ -81,13 +117,71 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
   let lastDiscordId = ''
   let lastSlackTs = ''
   let lastError: string | null = null
-  const pending = new Map<string, {
-    chatId: string | null
-    resolve?: (text: string) => void
-    reply?: (text: string) => Promise<void>
-    acpSessionId?: string
-    events?: (event: Record<string, unknown>) => void
-  }>()
+  let activeSessionId: string | null = null
+  const pending = new Map<string, PendingEntry>()
+  const controlPending = new Map<string, (result: ControlResult) => void>()
+
+  const readStoredSessions = (): StoredSessionEntry[] => {
+    try {
+      const rawSessions = JSON.parse(readFileSync(join(options.storeDir, 'sessions.json'), 'utf8')) as { sessions?: unknown }
+      if (!Array.isArray(rawSessions.sessions)) return []
+      const out: StoredSessionEntry[] = []
+      const seen = new Set<string>()
+      for (const entry of rawSessions.sessions) {
+        if (!entry || typeof entry !== 'object') continue
+        const record = entry as Record<string, unknown>
+        const id = safeSessionId(record.id)
+        if (!id || seen.has(id)) continue
+        seen.add(id)
+        out.push({
+          sessionId: id,
+          title: typeof record.title === 'string' ? record.title : '',
+          projectRoot: typeof record.projectRoot === 'string' ? record.projectRoot : '',
+          updatedAt: typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt) ? record.updatedAt : null,
+          turns: typeof record.turns === 'number' && Number.isFinite(record.turns) ? record.turns : null,
+          preview: typeof record.preview === 'string' ? record.preview.slice(0, 280) : ''
+        })
+      }
+      return out
+    } catch {
+      return []
+    }
+  }
+  const storedSessionExists = (id: string): boolean => readStoredSessions().some((entry) => entry.sessionId === id)
+  const storedSession = (id: string | null): StoredSessionEntry | null =>
+    id ? readStoredSessions().find((entry) => entry.sessionId === id) ?? null : null
+
+  /** Main → renderer request/response control call, bounded by a timeout. */
+  const requestRenderer = (
+    channel: string,
+    payload: Record<string, unknown>,
+    timeoutMs = 8000
+  ): Promise<ControlResult> => {
+    const win = options.getWindow()
+    if (!win || win.isDestroyed()) {
+      return Promise.resolve({ ok: false, error: 'VibeCode2 window is not open.', reason: 'window-closed' })
+    }
+    const requestId = randomBytes(8).toString('hex')
+    return new Promise<ControlResult>((resolvePromise) => {
+      let timer: NodeJS.Timeout | null = null
+      const settle = (result: ControlResult): void => {
+        if (!controlPending.has(requestId)) return
+        controlPending.delete(requestId)
+        if (timer) clearTimeout(timer)
+        resolvePromise(result)
+      }
+      timer = setTimeout(
+        () => settle({ ok: false, error: 'The VibeCode2 window did not answer.', reason: 'timeout' }),
+        timeoutMs
+      )
+      controlPending.set(requestId, settle)
+      try {
+        win.webContents.send(channel, { ...payload, requestId })
+      } catch {
+        settle({ ok: false, error: 'Could not reach the VibeCode2 window.', reason: 'send-failed' })
+      }
+    })
+  }
 
   const persist = (): void => {
     try {
@@ -138,6 +232,35 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
       sendJson(res, 401, { ok: false, error: 'Unauthorized' })
       return
     }
+    if (req.method === 'GET' && url.pathname === '/api/status') {
+      const active = storedSession(activeSessionId)
+      const pendingSessions = [
+        ...new Set(
+          [...pending.values()]
+            .map((entry) => entry.acpSessionId)
+            .filter((id): id is string => typeof id === 'string' && id.length > 0)
+        )
+      ]
+      sendJson(res, 200, {
+        ok: true,
+        app: 'VibeCode2',
+        version: '0.0.1',
+        running: server !== null,
+        activeSessionId,
+        activeSession: active
+          ? {
+              sessionId: active.sessionId,
+              title: active.title,
+              projectRoot: active.projectRoot,
+              updatedAt: active.updatedAt,
+              turns: active.turns
+            }
+          : null,
+        pendingRequests: pending.size,
+        pendingSessionIds: pendingSessions
+      })
+      return
+    }
     if (req.method === 'POST' && url.pathname === '/api/message') {
       const raw = await readBody(req)
       let body: { text?: unknown; sessionId?: unknown }
@@ -152,8 +275,24 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
         sendJson(res, 400, { ok: false, error: 'text is required' })
         return
       }
+      let sessionId: string | null = null
+      if (body.sessionId !== undefined && body.sessionId !== null && body.sessionId !== '') {
+        const requested = safeSessionId(body.sessionId)
+        if (!requested) {
+          sendJson(res, 400, { ok: false, error: 'Invalid sessionId' })
+          return
+        }
+        if (requested !== ACP_ACTIVE_SESSION_ID) {
+          if (!storedSessionExists(requested)) {
+            sendJson(res, 404, { ok: false, error: 'No such session' })
+            return
+          }
+          sessionId = requested
+          activeSessionId = requested
+        }
+      }
       const id = randomBytes(8).toString('hex')
-      sendToWindow({ id, chatId: null, text, sessionId: typeof body.sessionId === 'string' ? body.sessionId : null })
+      sendToWindow({ id, chatId: null, text, sessionId })
       sendJson(res, 202, { ok: true, id })
       return
     }
@@ -179,32 +318,86 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
       if (method === 'initialize') {
         ok({
           protocolVersion: 1,
-          agentCapabilities: { loadSession: false, promptCapabilities: { image: false, audio: false, embeddedContext: false } },
+          agentCapabilities: {
+            loadSession: true,
+            promptCapabilities: { image: false, audio: false, embeddedContext: false },
+            sessionCapabilities: { list: true, resume: true, close: true }
+          },
           authMethods: []
         })
         return
       }
       if (method === 'session/new') {
-        ok({ sessionId: 'vibecode2-active' })
+        const created = await requestRenderer('workspace:remote:new', {}, 350)
+        if (created.ok) {
+          const sessionId = safeSessionId(created.sessionId)
+          if (!sessionId) {
+            fail(-32000, 'VibeCode2 did not return a valid session id.')
+            return
+          }
+          activeSessionId = sessionId
+          const stored = storedSession(sessionId)
+          const title = created.title ?? stored?.title
+          const projectRoot = created.projectRoot ?? stored?.projectRoot
+          ok({
+            sessionId,
+            ...(title ? { title } : {}),
+            ...(projectRoot ? { projectRoot } : {})
+          })
+          return
+        }
+        if (created.reason === 'window-closed' || created.reason === 'send-failed') {
+          fail(-32000, created.error ?? 'VibeCode2 window is not open.')
+          return
+        }
+        if (created.reason === 'timeout') {
+          // Older renderers / test harnesses have no chat creator; preserve the active-chat alias.
+          activeSessionId = ACP_ACTIVE_SESSION_ID
+          ok({ sessionId: ACP_ACTIVE_SESSION_ID })
+          return
+        }
+        fail(-32000, created.error ?? 'Could not create a chat.')
+        return
+      }
+      if (method === 'session/load' || method === 'session/resume') {
+        const params = (rpc.params ?? {}) as { sessionId?: unknown }
+        const sessionId = safeSessionId(params.sessionId)
+        if (!sessionId) {
+          fail(-32602, `${method} needs a valid sessionId`)
+          return
+        }
+        if (!storedSessionExists(sessionId)) {
+          fail(-32004, `No such session: ${sessionId}`)
+          return
+        }
+        const selected = await requestRenderer('workspace:remote:select', { sessionId })
+        if (!selected.ok) {
+          if (selected.error === 'No such chat.' || selected.error === 'No such session.') {
+            fail(-32004, selected.error)
+          } else {
+            fail(-32000, selected.error ?? 'Could not select that session.')
+          }
+          return
+        }
+        const resolvedId = safeSessionId(selected.sessionId) ?? sessionId
+        activeSessionId = resolvedId
+        const stored = storedSession(resolvedId)
+        ok({
+          sessionId: resolvedId,
+          title: selected.title ?? stored?.title ?? '',
+          projectRoot: selected.projectRoot ?? stored?.projectRoot ?? ''
+        })
         return
       }
       if (method === 'session/list') {
-        try {
-          const rawSessions = JSON.parse(readFileSync(join(options.storeDir, 'sessions.json'), 'utf8')) as { sessions?: unknown }
-          const sessions = Array.isArray(rawSessions.sessions)
-            ? rawSessions.sessions
-                .filter((entry): entry is { id: string; title?: string; projectRoot?: string } =>
-                  Boolean(entry) && typeof entry === 'object' && typeof (entry as { id?: unknown }).id === 'string')
-                .map((entry) => ({
-                  sessionId: entry.id,
-                  title: typeof entry.title === 'string' ? entry.title : '',
-                  projectRoot: typeof entry.projectRoot === 'string' ? entry.projectRoot : ''
-                }))
-            : []
-          ok({ sessions })
-        } catch {
-          ok({ sessions: [] })
-        }
+        const sessions = readStoredSessions().map((entry) => ({
+          sessionId: entry.sessionId,
+          title: entry.title,
+          projectRoot: entry.projectRoot,
+          ...(entry.updatedAt !== null ? { updatedAt: entry.updatedAt } : {}),
+          ...(entry.turns !== null ? { turns: entry.turns } : {})
+        }))
+        ok({ sessions })
         return
       }
       if (method === 'session/prompt') {
@@ -219,8 +412,23 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
           fail(-32602, 'session/prompt needs at least one text block')
           return
         }
+        let targetSessionId: string | null = null
+        if (params.sessionId !== undefined && params.sessionId !== null && params.sessionId !== '') {
+          const requested = safeSessionId(params.sessionId)
+          if (!requested) {
+            fail(-32602, 'session/prompt sessionId must be a plain session id')
+            return
+          }
+          if (requested !== ACP_ACTIVE_SESSION_ID) {
+            if (!storedSessionExists(requested)) {
+              fail(-32004, `No such session: ${requested}`)
+              return
+            }
+            targetSessionId = requested
+          }
+        }
         const wantsStream = (req.headers.accept ?? '').includes('text/event-stream')
-        const sessionId = typeof params.sessionId === 'string' && params.sessionId ? params.sessionId : 'vibecode2-active'
+        const sessionId = targetSessionId ?? ACP_ACTIVE_SESSION_ID
         const messageId = randomBytes(8).toString('hex')
         if (wantsStream) {
           res.writeHead(200, {
@@ -240,34 +448,40 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
               })}\n\n`)
             }
           : undefined
-        const reply = new Promise<string>((resolvePromise) => {
-          const resolve = (value: string): void => resolvePromise(value)
-          const entry: {
-            chatId: string | null
-            resolve?: (text: string) => void
-            acpSessionId: string
-            events?: (event: Record<string, unknown>) => void
-          } = { chatId: null, resolve, acpSessionId: sessionId, ...(events ? { events } : {}) }
+        const pendingEntry: { current: PendingEntry | null } = { current: null }
+        const reply = new Promise<{ text: string; stopReason: string }>((resolvePromise) => {
+          let settled = false
+          let timer: NodeJS.Timeout | null = null
+          const finish = (value: string, stopReason = 'end_turn'): void => {
+            if (settled) return
+            settled = true
+            if (timer) clearTimeout(timer)
+            resolvePromise({ text: value, stopReason })
+          }
+          const entry: PendingEntry = { chatId: null, acpSessionId: sessionId, ...(events ? { events } : {}) }
+          entry.resolve = finish
+          entry.cleanup = () => {
+            if (timer) clearTimeout(timer)
+            settled = true
+          }
+          pendingEntry.current = entry
           pending.set(messageId, entry)
-          const timer = setTimeout(() => {
+          timer = setTimeout(() => {
             if (pending.get(messageId) === entry) {
               pending.delete(messageId)
-              resolve('Timed out waiting for the active chat to finish.')
+              finish('Timed out waiting for the active chat to finish.')
             }
           }, 5 * 60_000)
-          entry.resolve = (value: string) => {
-            clearTimeout(timer)
-            resolve(value)
-          }
         })
         if (!sendToWindow({
           id: messageId,
           chatId: null,
           text,
-          sessionId: null,
+          sessionId: targetSessionId,
           ...(wantsStream ? { stream: true } : {})
         })) {
           pending.delete(messageId)
+          pendingEntry.current?.cleanup?.()
           if (wantsStream) {
             if (!res.writableEnded) res.end()
           } else {
@@ -275,8 +489,9 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
           }
           return
         }
+        if (targetSessionId) activeSessionId = targetSessionId
         const answer = await reply
-        const result = { stopReason: 'end_turn', _meta: { text: answer } }
+        const result = { stopReason: answer.stopReason, _meta: { text: answer.text } }
         if (wantsStream) {
           if (!res.writableEnded) {
             res.write(`event: result\ndata: ${JSON.stringify({ jsonrpc: '2.0', id, result })}\n\n`)
@@ -289,7 +504,15 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
       }
       if (method === 'session/cancel') {
         const params = (rpc.params ?? {}) as { sessionId?: unknown }
-        const wanted = typeof params.sessionId === 'string' ? params.sessionId : null
+        let wanted: string | null = null
+        if (params.sessionId !== undefined && params.sessionId !== null && params.sessionId !== '') {
+          const safe = safeSessionId(params.sessionId)
+          if (!safe) {
+            fail(-32602, 'session/cancel sessionId must be a plain session id')
+            return
+          }
+          wanted = safe
+        }
         let cancelled = 0
         for (const [id, target] of pending) {
           if (!target.acpSessionId) continue
@@ -297,6 +520,45 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
           if (sendChannel('workspace:remote:cancel', { id })) cancelled += 1
         }
         ok({ cancelled: cancelled > 0 })
+        return
+      }
+      if (method === 'session/close') {
+        const params = (rpc.params ?? {}) as { sessionId?: unknown }
+        let targetSession: string | null = null
+        if (params.sessionId !== undefined && params.sessionId !== null && params.sessionId !== '') {
+          const safe = safeSessionId(params.sessionId)
+          if (!safe) {
+            fail(-32602, 'session/close sessionId must be a plain session id')
+            return
+          }
+          if (safe !== ACP_ACTIVE_SESSION_ID && !storedSessionExists(safe)) {
+            fail(-32004, `No such session: ${safe}`)
+            return
+          }
+          targetSession = safe
+        }
+        const closed = await requestRenderer('workspace:remote:close', { sessionId: targetSession })
+        if (!closed.ok) {
+          fail(-32000, closed.error ?? 'Could not close that session.')
+          return
+        }
+        let closedRequests = 0
+        for (const [id, target] of [...pending]) {
+          if (!target.acpSessionId) continue
+          if (targetSession && target.acpSessionId !== targetSession) continue
+          pending.delete(id)
+          target.resolve?.('Session closed.', 'cancelled')
+          closedRequests += 1
+        }
+        if (targetSession && (activeSessionId === targetSession || targetSession === ACP_ACTIVE_SESSION_ID)) {
+          activeSessionId = null
+        }
+        ok({
+          closed: true,
+          sessionId: targetSession,
+          closedRequests,
+          stopped: typeof closed.closed === 'number' ? closed.closed : 0
+        })
         return
       }
       if (method === 'session/approval') {
@@ -596,6 +858,21 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
     else if (target.chatId) await telegramReply(target.chatId, text)
     return true
   })
+  ipcMain.handle('remote:control-reply', (_event, rawRequestId: unknown, rawResult: unknown) => {
+    const requestId = typeof rawRequestId === 'string' ? rawRequestId : ''
+    const settle = controlPending.get(requestId)
+    if (!settle || typeof rawResult !== 'object' || rawResult === null) return false
+    const raw = rawResult as Record<string, unknown>
+    const result: ControlResult = { ok: raw.ok === true }
+    const sessionId = safeSessionId(raw.sessionId)
+    if (sessionId) result.sessionId = sessionId
+    if (typeof raw.title === 'string') result.title = raw.title.slice(0, 300)
+    if (typeof raw.projectRoot === 'string') result.projectRoot = raw.projectRoot.slice(0, 1000)
+    if (typeof raw.closed === 'number' && Number.isFinite(raw.closed)) result.closed = Math.max(0, Math.floor(raw.closed))
+    if (typeof raw.error === 'string') result.error = raw.error.slice(0, 300)
+    settle(result)
+    return true
+  })
 
   return {
     dispose() {
@@ -603,10 +880,15 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
       for (const timer of [telegramTimer, discordTimer, slackTimer]) {
         if (timer) clearInterval(timer)
       }
+      for (const settle of [...controlPending.values()]) {
+        settle({ ok: false, error: 'VibeCode2 is shutting down.', reason: 'window-closed' })
+      }
+      controlPending.clear()
       ipcMain.removeHandler('remote:status')
       ipcMain.removeHandler('remote:configure')
       ipcMain.removeHandler('remote:event')
       ipcMain.removeHandler('remote:reply')
+      ipcMain.removeHandler('remote:control-reply')
     }
   }
 }

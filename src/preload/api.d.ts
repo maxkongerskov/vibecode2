@@ -359,8 +359,12 @@ export interface WorkspaceBridge {
   remoteConfigure(patch: Record<string, unknown>): Promise<RemoteStatusView>
   remoteReply(id: string, text: string): Promise<boolean>
   remoteEvent?(id: string, event: Record<string, unknown>): Promise<boolean>
+  remoteControlReply?(requestId: string, result: RemoteControlResultView): Promise<boolean>
   onRemoteMessage?(listener: (message: RemoteMessageView) => void): () => void
   onRemoteCancel?(listener: (id: string) => void): () => void
+  onRemoteSelect?(listener: (request: RemoteSelectRequestView) => void): () => void
+  onRemoteNew?(listener: (request: RemoteNewRequestView) => void): () => void
+  onRemoteClose?(listener: (request: RemoteCloseRequestView) => void): () => void
   onRemoteDecision?(listener: (payload: { requestId: string; decision: string }) => void): () => void
   listPlugins(root: string): Promise<ProjectPluginView[]>
 }
@@ -408,6 +412,29 @@ export interface RemoteMessageView {
   text: string
   sessionId: string | null
   stream?: boolean
+}
+
+export interface RemoteSelectRequestView {
+  requestId: string
+  sessionId: string
+}
+
+export interface RemoteNewRequestView {
+  requestId: string
+}
+
+export interface RemoteCloseRequestView {
+  requestId: string
+  sessionId?: string | null
+}
+
+export interface RemoteControlResultView {
+  ok: boolean
+  sessionId?: string
+  title?: string
+  projectRoot?: string
+  closed?: number
+  error?: string
 }
 
 export type McpTaskStatusView = 'running' | 'completed' | 'failed' | 'cancelled'

@@ -280,6 +280,222 @@ describe('local remote API', () => {
     ipc.dispose()
   })
 
+  it('supports ACP/session lifecycle: new, load/resume, targeted prompt, close, status and safe validation', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibecode2-acp-lifecycle-'))
+    dirs.push(dir)
+    writeFileSync(
+      join(dir, 'sessions.json'),
+      JSON.stringify({
+        version: 1,
+        sessions: [
+          { id: 's-one', title: 'Alpha chat', projectRoot: '/tmp/alpha', updatedAt: 111, turns: 2 },
+          { id: 's-two', title: 'Beta chat', projectRoot: '/tmp/beta', updatedAt: 222, turns: 1 }
+        ]
+      })
+    )
+    const { registerRemoteIpc } = await import('../src/main/remote-ipc')
+    const channels: Array<{ channel: string; payload: Record<string, unknown> }> = []
+    const messages: Array<{ id: string; text: string; sessionId: string | null; stream?: boolean }> = []
+    let selectResult: (payload: Record<string, unknown>) => Record<string, unknown> = (payload) => ({
+      ok: true,
+      sessionId: payload.sessionId,
+      title: 'Alpha chat',
+      projectRoot: '/tmp/alpha'
+    })
+    const win = {
+      isDestroyed: () => false,
+      webContents: {
+        send: (channel: string, payload: Record<string, unknown>) => {
+          channels.push({ channel, payload })
+          if (channel === 'workspace:remote:message') {
+            messages.push(payload as never)
+            return
+          }
+          if (channel === 'workspace:remote:select' || channel === 'workspace:remote:new' || channel === 'workspace:remote:close') {
+            const result =
+              channel === 'workspace:remote:select'
+                ? selectResult(payload)
+                : channel === 'workspace:remote:new'
+                  ? { ok: true, sessionId: 's-new', title: 'New chat', projectRoot: '/tmp/alpha' }
+                  : { ok: true, closed: 1 }
+            handlers.get('remote:control-reply')!({} as never, payload.requestId, result)
+          }
+        }
+      }
+    }
+    const ipc = registerRemoteIpc({ storeDir: dir, getWindow: () => win as never })
+    const port = await freePort()
+    const token = 'acp-lifecycle-token-0123456789'
+    handlers.get('remote:configure')!({} as never, { enabled: true, port, token })
+    let running = false
+    for (let attempt = 0; attempt < 40 && !running; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      running = Boolean((handlers.get('remote:status')!({} as never) as { running: boolean }).running)
+    }
+    expect(running).toBe(true)
+    const call = (body: unknown, accept = 'application/json', auth = `Bearer ${token}`) =>
+      fetch(`http://127.0.0.1:${port}/acp`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept, authorization: auth },
+        body: JSON.stringify(body)
+      })
+    const statusCall = (auth?: string) =>
+      fetch(`http://127.0.0.1:${port}/api/status`, {
+        headers: auth ? { authorization: auth } : {}
+      })
+
+    // /health stays authless and carries no secrets; /api/status requires the bearer token.
+    const health = await fetch(`http://127.0.0.1:${port}/health`)
+    expect(health.status).toBe(200)
+    const healthText = await health.text()
+    expect(healthText).not.toContain(token)
+    expect((await statusCall()).status).toBe(401)
+    expect((await statusCall('Bearer wrong-token-0123456789')).status).toBe(401)
+    expect((await call({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, 'application/json', 'Bearer wrong-token-0123456789')).status).toBe(401)
+    expect(channels).toHaveLength(0)
+
+    const init = await call({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })
+    expect(await init.json()).toMatchObject({
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: {
+          loadSession: true,
+          sessionCapabilities: { list: true, resume: true, close: true }
+        }
+      }
+    })
+
+    // session/load validates ids before touching the renderer and rejects paths/unknown sessions.
+    const loadPath = await call({ jsonrpc: '2.0', id: 2, method: 'session/load', params: { sessionId: '../etc/passwd' } })
+    expect(await loadPath.json()).toMatchObject({ id: 2, error: { code: -32602 } })
+    expect(channels.some((entry) => entry.channel === 'workspace:remote:select')).toBe(false)
+    const loadMissing = await call({ jsonrpc: '2.0', id: 3, method: 'session/load', params: { sessionId: 's-missing' } })
+    expect(await loadMissing.json()).toMatchObject({ id: 3, error: { code: -32004 } })
+    const loaded = await call({ jsonrpc: '2.0', id: 4, method: 'session/load', params: { sessionId: 's-one' } })
+    expect(await loaded.json()).toMatchObject({
+      id: 4,
+      result: { sessionId: 's-one', title: 'Alpha chat', projectRoot: '/tmp/alpha' }
+    })
+    expect(channels.find((entry) => entry.channel === 'workspace:remote:select')?.payload).toMatchObject({ sessionId: 's-one' })
+
+    // resume is an alias for load, and the renderer can honestly report a missing chat.
+    const resumed = await call({ jsonrpc: '2.0', id: 5, method: 'session/resume', params: { sessionId: 's-two' } })
+    expect(await resumed.json()).toMatchObject({ id: 5, result: { sessionId: 's-two' } })
+    selectResult = () => ({ ok: false, error: 'No such chat.' })
+    const gone = await call({ jsonrpc: '2.0', id: 6, method: 'session/load', params: { sessionId: 's-one' } })
+    expect(await gone.json()).toMatchObject({ id: 6, error: { code: -32004, message: 'No such chat.' } })
+    selectResult = (payload) => ({ ok: true, sessionId: payload.sessionId, title: 'Beta chat', projectRoot: '/tmp/beta' })
+
+    // session/new creates a real stored chat through the renderer when supported.
+    const created = await call({ jsonrpc: '2.0', id: 7, method: 'session/new', params: { cwd: '/etc', mcpServers: [] } })
+    expect(await created.json()).toMatchObject({ id: 7, result: { sessionId: 's-new', title: 'New chat', projectRoot: '/tmp/alpha' } })
+    expect(channels.find((entry) => entry.channel === 'workspace:remote:new')?.payload).toMatchObject({})
+
+    const status = await statusCall(`Bearer ${token}`)
+    expect(status.status).toBe(200)
+    const statusJson = (await status.json()) as Record<string, unknown>
+    expect(statusJson).toMatchObject({
+      ok: true,
+      running: true,
+      activeSessionId: 's-new',
+      activeSession: null,
+      pendingRequests: 0
+    })
+    expect(JSON.stringify(statusJson)).not.toContain(token)
+
+    // Prompt targeting a stored session forwards that exact id (never an arbitrary path).
+    const badPrompt = await call({
+      jsonrpc: '2.0',
+      id: 8,
+      method: 'session/prompt',
+      params: { sessionId: '../../secret', prompt: [{ type: 'text', text: 'nope' }] }
+    })
+    expect(await badPrompt.json()).toMatchObject({ id: 8, error: { code: -32602 } })
+    const missingPrompt = await call({
+      jsonrpc: '2.0',
+      id: 9,
+      method: 'session/prompt',
+      params: { sessionId: 's-missing', prompt: [{ type: 'text', text: 'nope' }] }
+    })
+    expect(await missingPrompt.json()).toMatchObject({ id: 9, error: { code: -32004 } })
+    expect(messages).toHaveLength(0)
+
+    const targeted = call({
+      jsonrpc: '2.0',
+      id: 10,
+      method: 'session/prompt',
+      params: { sessionId: 's-one', prompt: [{ type: 'text', text: 'target alpha' }] }
+    })
+    const started = Date.now()
+    while (messages.length === 0 && Date.now() - started < 2000) await new Promise((resolve) => setTimeout(resolve, 15))
+    expect(messages[0]).toMatchObject({ text: 'target alpha', sessionId: 's-one' })
+    expect(await handlers.get('remote:reply')!({} as never, messages[0]!.id, 'alpha reply')).toBe(true)
+    expect(await (await targeted).json()).toMatchObject({
+      id: 10,
+      result: { stopReason: 'end_turn', _meta: { text: 'alpha reply' } }
+    })
+    const statusAfterLoad = (await (await statusCall(`Bearer ${token}`)).json()) as Record<string, unknown>
+    expect(statusAfterLoad).toMatchObject({
+      activeSessionId: 's-one',
+      activeSession: { sessionId: 's-one', title: 'Alpha chat', projectRoot: '/tmp/alpha' }
+    })
+
+    // Closing a session stops the renderer work and resolves the pending prompt as cancelled.
+    const pendingPrompt = call({
+      jsonrpc: '2.0',
+      id: 11,
+      method: 'session/prompt',
+      params: { sessionId: 's-one', prompt: [{ type: 'text', text: 'long thing' }] }
+    })
+    const beforePending = messages.length
+    const waitPending = Date.now()
+    while (messages.length === beforePending && Date.now() - waitPending < 2000) await new Promise((resolve) => setTimeout(resolve, 15))
+    expect(messages[messages.length - 1]).toMatchObject({ sessionId: 's-one', text: 'long thing' })
+    const pendingStatus = (await (await statusCall(`Bearer ${token}`)).json()) as Record<string, unknown>
+    expect(pendingStatus).toMatchObject({ pendingRequests: 1, pendingSessionIds: ['s-one'] })
+
+    const closeBad = await call({ jsonrpc: '2.0', id: 12, method: 'session/close', params: { sessionId: '/tmp/alpha' } })
+    expect(await closeBad.json()).toMatchObject({ id: 12, error: { code: -32602 } })
+    const closeMissing = await call({ jsonrpc: '2.0', id: 13, method: 'session/close', params: { sessionId: 's-missing' } })
+    expect(await closeMissing.json()).toMatchObject({ id: 13, error: { code: -32004 } })
+    const closed = await call({ jsonrpc: '2.0', id: 14, method: 'session/close', params: { sessionId: 's-one' } })
+    expect(await closed.json()).toMatchObject({
+      id: 14,
+      result: { closed: true, sessionId: 's-one', closedRequests: 1, stopped: 1 }
+    })
+    expect(channels.find((entry) => entry.channel === 'workspace:remote:close')?.payload).toMatchObject({ sessionId: 's-one' })
+    expect(await (await pendingPrompt).json()).toMatchObject({
+      id: 11,
+      result: { stopReason: 'cancelled', _meta: { text: 'Session closed.' } }
+    })
+    const statusAfterClose = (await (await statusCall(`Bearer ${token}`)).json()) as Record<string, unknown>
+    expect(statusAfterClose).toMatchObject({ activeSessionId: null, pendingRequests: 0 })
+
+    // /api/message validates explicit session targets too.
+    const badMessage = await fetch(`http://127.0.0.1:${port}/api/message`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ text: 'hi', sessionId: '../escape' })
+    })
+    expect(badMessage.status).toBe(400)
+    const missingMessage = await fetch(`http://127.0.0.1:${port}/api/message`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ text: 'hi', sessionId: 's-missing' })
+    })
+    expect(missingMessage.status).toBe(404)
+    const targetedMessage = await fetch(`http://127.0.0.1:${port}/api/message`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ text: 'hi beta', sessionId: 's-two' })
+    })
+    expect(targetedMessage.status).toBe(202)
+    expect(messages[messages.length - 1]).toMatchObject({ text: 'hi beta', sessionId: 's-two' })
+
+    handlers.get('remote:configure')!({} as never, { enabled: false })
+    ipc.dispose()
+  })
+
   it('polls Discord and Slack channels, filters bots and relays replies to each transport', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'vibecode2-chat-bots-'))
     dirs.push(dir)

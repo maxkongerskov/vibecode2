@@ -188,7 +188,15 @@ export function WorkspaceShell() {
   // One live DeskController per chat for the whole shell lifetime: switching chats keeps
   // background turns running and their checkpoints flowing into the store.
   const desksRef = useRef(new Map<string, DeskController>())
-  const remoteActiveRef = useRef(new Map<string, DeskController>())
+  const remoteActiveRef = useRef(new Map<string, { desk: DeskController; sessionId: string }>())
+  const remoteControlReply = useCallback(
+    (requestId: string, result: { ok: boolean; sessionId?: string; title?: string; projectRoot?: string; closed?: number; error?: string }): void => {
+      const workspace = windowWorkspace()
+      if (!workspace?.remoteControlReply) return
+      void workspace.remoteControlReply(requestId, result).catch(() => false)
+    },
+    []
+  )
   const deskFor = useCallback(
     (sessionId: string): DeskController => {
       const existing = desksRef.current.get(sessionId)
@@ -311,16 +319,19 @@ export function WorkspaceShell() {
     const workspace = windowWorkspace()
     if (!workspace?.onRemoteMessage) return
     return workspace.onRemoteMessage((message) => {
-      const session =
-        ws.sessions.find((entry) => entry.id === message.sessionId) ??
-        ws.sessions.find((entry) => entry.id === ws.activeSessionId) ??
-        ws.sessions[0]
+      const requested = typeof message.sessionId === 'string' && message.sessionId.length > 0
+      const session = requested
+        ? ws.sessions.find((entry) => entry.id === message.sessionId) ?? null
+        : ws.sessions.find((entry) => entry.id === ws.activeSessionId) ?? ws.sessions[0] ?? null
       if (!session) {
-        void workspace.remoteReply?.(message.id, 'No chat is open in VibeCode2.')
+        void workspace.remoteReply?.(
+          message.id,
+          requested ? `No such chat: ${message.sessionId}` : 'No chat is open in VibeCode2.'
+        )
         return
       }
       const desk = deskFor(session.id)
-      remoteActiveRef.current.set(message.id, desk)
+      remoteActiveRef.current.set(message.id, { desk, sessionId: session.id })
       const emit = (update: { sessionUpdate: string; [key: string]: unknown }): void => {
         if (message.stream) void workspace.remoteEvent?.(message.id, update)
       }
@@ -469,10 +480,87 @@ export function WorkspaceShell() {
     const workspace = windowWorkspace()
     if (!workspace?.onRemoteCancel) return
     return workspace.onRemoteCancel((id) => {
-      const desk = remoteActiveRef.current.get(id)
-      if (desk) void desk.stop()
+      const active = remoteActiveRef.current.get(id)
+      if (active) void active.desk.stop()
     })
   }, [])
+
+  // ACP session/load | session/resume: select an existing stored chat in the desktop shell.
+  useEffect(() => {
+    const workspace = windowWorkspace()
+    if (!workspace?.onRemoteSelect) return
+    return workspace.onRemoteSelect((request) => {
+      const session = ws.sessions.find((entry) => entry.id === request.sessionId)
+      if (!session) {
+        remoteControlReply(request.requestId, { ok: false, error: 'No such chat.' })
+        return
+      }
+      void controller
+        .selectSession(session.id)
+        .then(() => {
+          const latest = controller.getSnapshot().sessions.find((entry) => entry.id === session.id) ?? session
+          remoteControlReply(request.requestId, {
+            ok: true,
+            sessionId: latest.id,
+            title: latest.title,
+            projectRoot: latest.projectRoot
+          })
+        })
+        .catch((error: unknown) => {
+          remoteControlReply(request.requestId, {
+            ok: false,
+            error: error instanceof Error && error.message ? error.message : 'Could not select that chat.'
+          })
+        })
+    })
+  }, [controller, remoteControlReply, ws.sessions])
+
+  // ACP session/new: create a real stored chat in the active project (or scratch).
+  useEffect(() => {
+    const workspace = windowWorkspace()
+    if (!workspace?.onRemoteNew) return
+    return workspace.onRemoteNew((request) => {
+      void (async () => {
+        try {
+          await controller.flush()
+          const result = await controller.createSession()
+          if (!result.ok || !result.session) {
+            remoteControlReply(request.requestId, { ok: false, error: result.error ?? 'Could not create a chat.' })
+            return
+          }
+          remoteControlReply(request.requestId, {
+            ok: true,
+            sessionId: result.session.id,
+            title: result.session.title,
+            projectRoot: result.session.projectRoot
+          })
+        } catch (error) {
+          remoteControlReply(request.requestId, {
+            ok: false,
+            error: error instanceof Error && error.message ? error.message : 'Could not create a chat.'
+          })
+        }
+      })()
+    })
+  }, [controller, remoteControlReply])
+
+  // ACP session/close: stop the active remote turn(s) targeting that chat (or all).
+  useEffect(() => {
+    const workspace = windowWorkspace()
+    if (!workspace?.onRemoteClose) return
+    return workspace.onRemoteClose((request) => {
+      let closed = 0
+      // The legacy active-chat alias targets whichever chat the default prompt used.
+      const closeAll = !request.sessionId || request.sessionId === 'vibecode2-active'
+      for (const [id, active] of [...remoteActiveRef.current]) {
+        if (!closeAll && active.sessionId !== request.sessionId) continue
+        remoteActiveRef.current.delete(id)
+        closed += 1
+        void active.desk.stop()
+      }
+      remoteControlReply(request.requestId, { ok: true, closed })
+    })
+  }, [remoteControlReply])
 
   // ACP session/approval: answer the matching approval or patch row on the live desk.
   useEffect(() => {

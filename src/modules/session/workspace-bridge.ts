@@ -246,6 +246,30 @@ export interface RemoteMessage {
   stream?: boolean
 }
 
+/** Main → renderer request/response control protocol for the local API / ACP lifecycle. */
+export interface RemoteSelectRequest {
+  requestId: string
+  sessionId: string
+}
+
+export interface RemoteNewRequest {
+  requestId: string
+}
+
+export interface RemoteCloseRequest {
+  requestId: string
+  sessionId?: string | null
+}
+
+export interface RemoteControlResult {
+  ok: boolean
+  sessionId?: string
+  title?: string
+  projectRoot?: string
+  closed?: number
+  error?: string
+}
+
 export type McpTaskStatus = 'running' | 'completed' | 'failed' | 'cancelled'
 
 export interface McpTask {
@@ -379,8 +403,12 @@ export interface WorkspaceBridge {
   remoteConfigure?(patch: Record<string, unknown>): Promise<RemoteStatus>
   remoteReply?(id: string, text: string): Promise<boolean>
   remoteEvent?(id: string, event: RemoteEvent): Promise<boolean>
+  remoteControlReply?(requestId: string, result: RemoteControlResult): Promise<boolean>
   onRemoteMessage?(listener: (message: RemoteMessage) => void): () => void
   onRemoteCancel?(listener: (id: string) => void): () => void
+  onRemoteSelect?(listener: (request: RemoteSelectRequest) => void): () => void
+  onRemoteNew?(listener: (request: RemoteNewRequest) => void): () => void
+  onRemoteClose?(listener: (request: RemoteCloseRequest) => void): () => void
   onRemoteDecision?(listener: (payload: { requestId: string; decision: string }) => void): () => void
   listPlugins?(root: string): Promise<ProjectPlugin[]>
 }
