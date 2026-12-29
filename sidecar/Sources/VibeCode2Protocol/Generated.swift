@@ -103,6 +103,11 @@ public enum ProtocolV0 {
         case sse = "sse"
     }
 
+    public enum ComputerUseAccess: String, Codable, Sendable, Equatable, CaseIterable {
+        case allow = "allow"
+        case deny = "deny"
+    }
+
     public struct BackendConfig: Codable, Sendable, Equatable {
         public var kind: BackendKind
         public var baseURL: String?
@@ -301,6 +306,26 @@ public enum ProtocolV0 {
         }
     }
 
+    public struct ComputerUseAppRule: Codable, Sendable, Equatable {
+        public var app: String
+        public var access: ComputerUseAccess
+
+        public init(app: String, access: ComputerUseAccess) {
+            self.app = app
+            self.access = access
+        }
+    }
+
+    public struct ComputerUseSettings: Codable, Sendable, Equatable {
+        public var defaultAppAccess: ComputerUseAccess
+        public var apps: [ComputerUseAppRule]
+
+        public init(defaultAppAccess: ComputerUseAccess, apps: [ComputerUseAppRule]) {
+            self.defaultAppAccess = defaultAppAccess
+            self.apps = apps
+        }
+    }
+
     public struct EngineSettings: Codable, Sendable, Equatable {
         public var tools: [ToolToggle]?
         public var hooks: [HookSpec]?
@@ -308,14 +333,16 @@ public enum ProtocolV0 {
         public var mcp: [MCPServerSpec]?
         public var memory: MemorySettings?
         public var browser: BrowserSettings?
+        public var computerUse: ComputerUseSettings?
 
-        public init(tools: [ToolToggle]? = nil, hooks: [HookSpec]? = nil, skills: [SkillToggle]? = nil, mcp: [MCPServerSpec]? = nil, memory: MemorySettings? = nil, browser: BrowserSettings? = nil) {
+        public init(tools: [ToolToggle]? = nil, hooks: [HookSpec]? = nil, skills: [SkillToggle]? = nil, mcp: [MCPServerSpec]? = nil, memory: MemorySettings? = nil, browser: BrowserSettings? = nil, computerUse: ComputerUseSettings? = nil) {
             self.tools = tools
             self.hooks = hooks
             self.skills = skills
             self.mcp = mcp
             self.memory = memory
             self.browser = browser
+            self.computerUse = computerUse
         }
     }
 
@@ -338,15 +365,17 @@ public enum ProtocolV0 {
         public var mcp: [MCPServerSpec]
         public var memory: MemorySettings
         public var browser: BrowserSettings
+        public var computerUse: ComputerUseSettings
         public var files: [EngineFile]
 
-        public init(tools: [ToolState], hooks: [HookSpec], skills: [SkillState], mcp: [MCPServerSpec], memory: MemorySettings, browser: BrowserSettings, files: [EngineFile]) {
+        public init(tools: [ToolState], hooks: [HookSpec], skills: [SkillState], mcp: [MCPServerSpec], memory: MemorySettings, browser: BrowserSettings, computerUse: ComputerUseSettings, files: [EngineFile]) {
             self.tools = tools
             self.hooks = hooks
             self.skills = skills
             self.mcp = mcp
             self.memory = memory
             self.browser = browser
+            self.computerUse = computerUse
             self.files = files
         }
     }

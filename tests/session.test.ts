@@ -63,6 +63,7 @@ class FakeBridge implements DeskBridge {
     mcp: [],
     memory: { enabled: false, injectProjectMemory: true, consolidate: false },
     browser: { enabled: false, allowedHosts: [] },
+    computerUse: { defaultAppAccess: 'allow', apps: [] },
     files: [{ kind: 'hooks', path: '/tmp/engine/.vibecoder/hooks/hooks.json', exists: false }]
   }
   commandResult: (command: DeskCommand) => DeskCommandResult = (command) =>

@@ -5,6 +5,8 @@
 // (`EnginePreferences`) rather than replace them.
 import type {
   BrowserSettings,
+  ComputerUseAccess,
+  ComputerUseSettings,
   EngineReport,
   EngineSettings,
   HookEventName,
@@ -351,6 +353,58 @@ export function withMemory(
 }
 
 
+/* ── Computer-use app policy (Codex-style) ──────────────────────────────────── */
+
+export const MAX_COMPUTER_USE_APPS = 60
+
+/** A trimmed app name or bundle id, or null when the rule input is unusable. */
+export function computerUseAppName(raw: string): string | null {
+  const trimmed = raw.trim().replace(/\s+/g, ' ')
+  if (!trimmed || trimmed.length > 200) return null
+  if ([...trimmed].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)) return null
+  return trimmed
+}
+
+export function computerUseAppError(raw: string, existing: string[] = []): string | null {
+  const app = computerUseAppName(raw)
+  if (!app) return 'Enter an app name or bundle id like Calculator or com.apple.calculator.'
+  if (existing.some((entry) => entry.toLowerCase() === app.toLowerCase())) {
+    return `${app} already has a rule. Remove it first to change its access.`
+  }
+  if (existing.length >= MAX_COMPUTER_USE_APPS) return `At most ${MAX_COMPUTER_USE_APPS} app rules per project.`
+  return null
+}
+
+export function withComputerUse(
+  settings: WorkspaceEngineSettings,
+  patch: Partial<ComputerUseSettings>
+): WorkspaceEngineSettings {
+  return {
+    ...settings,
+    computerUse: {
+      defaultAppAccess: patch.defaultAppAccess ?? settings.computerUse.defaultAppAccess,
+      apps: patch.apps ? patch.apps.map((rule) => ({ ...rule })) : settings.computerUse.apps.map((rule) => ({ ...rule }))
+    }
+  }
+}
+
+export function withComputerUseApp(
+  settings: WorkspaceEngineSettings,
+  raw: string,
+  access: ComputerUseAccess
+): WorkspaceEngineSettings {
+  const app = computerUseAppName(raw)
+  if (!app || computerUseAppError(raw, settings.computerUse.apps.map((rule) => rule.app))) return settings
+  return withComputerUse(settings, { apps: [...settings.computerUse.apps, { app, access }] })
+}
+
+export function withoutComputerUseApp(settings: WorkspaceEngineSettings, app: string): WorkspaceEngineSettings {
+  const key = app.toLowerCase()
+  return withComputerUse(settings, {
+    apps: settings.computerUse.apps.filter((rule) => rule.app.toLowerCase() !== key)
+  })
+}
+
 /* ── Browser allow-list (Phase 9) ───────────────────────────────────────────── */
 
 /** A hostname as the allow-list stores it, or null. Mirrors the sidecar's validator. */
@@ -427,6 +481,10 @@ export function engineSettingsSummary(
   if (settings.browser.enabled) {
     const count = settings.browser.allowedHosts.length
     parts.push(`browsing on (${count} ${count === 1 ? 'host' : 'hosts'})`)
+  }
+  if (settings.computerUse.defaultAppAccess === 'deny' || settings.computerUse.apps.length > 0) {
+    const count = settings.computerUse.apps.length
+    parts.push(`computer apps ${settings.computerUse.defaultAppAccess === 'deny' ? 'listed' : 'all'} (${count} ${count === 1 ? 'rule' : 'rules'})`)
   }
   return parts.join(' · ')
 }

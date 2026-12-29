@@ -545,6 +545,34 @@ describe('WorkspaceController', () => {
     expect(bridge.store.settings.backend).toEqual({ kind: 'lmStudio', baseURL: 'http://127.0.0.1:1234/v1' })
     expect(bridge.calls.filter((call) => call === 'putSettings')).toHaveLength(1)
 
+    // Cloud opt-in switches from a local provider and back to the local provider cleanly.
+    await controller.setDefaultBackend('unslothStudio')
+    expect(bridge.store.settings.backend).toEqual({ kind: 'unslothStudio', baseURL: 'http://127.0.0.1:8888/v1' })
+    await controller.setAllowCloudProviders(true)
+    await controller.setDefaultBackend('openrouter')
+    expect(bridge.store.settings.backend.kind).toBe('openrouter')
+    await controller.setDefaultBackend('unslothStudio')
+    expect(bridge.store.settings.backend).toEqual({ kind: 'unslothStudio', baseURL: 'http://127.0.0.1:8888/v1' })
+    // Turning cloud access off while a cloud provider is selected returns to the last local one.
+    await controller.setDefaultBackend('openrouter')
+    await controller.setAllowCloudProviders(false)
+    expect(bridge.store.settings.allowCloudProviders).toBe(false)
+    expect(bridge.store.settings.backend).toEqual({ kind: 'unslothStudio', baseURL: 'http://127.0.0.1:8888/v1' })
+    expect(await controller.setDefaultBackend('openrouter')).toBeUndefined()
+    expect(bridge.store.settings.backend.kind).toBe('unslothStudio')
+
+    // Switching the open chat's provider updates its record and clears the old model id.
+    const chat = (await controller.createSession()).session!
+    bridge.store.sessions = bridge.store.sessions.map((entry) =>
+      entry.id === chat.id ? { ...entry, backend: { kind: 'openrouter', baseURL: 'https://openrouter.ai/api/v1' }, modelId: 'cloud-model' } : entry
+    )
+    await controller.load()
+    expect(await controller.setSessionBackend(chat.id, { kind: 'unslothStudio', baseURL: 'http://127.0.0.1:8888/v1' })).toBe(true)
+    expect(controller.getSnapshot().sessions.find((entry) => entry.id === chat.id)).toMatchObject({
+      backend: { kind: 'unslothStudio', baseURL: 'http://127.0.0.1:8888/v1' },
+      modelId: null
+    })
+
     await controller.setTheme('dark')
     expect(bridge.store.settings.theme).toBe('dark')
     await controller.setTheme('system')

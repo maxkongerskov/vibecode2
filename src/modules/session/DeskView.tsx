@@ -143,6 +143,7 @@ export function DeskView({
   const [diagnostics, setDiagnostics] = useState<DiagnosticsReport | null>(null)
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false)
   const rootRef = useRef<string | null>(null)
+  const backendRef = useRef(`${backend.kind}\0${backend.baseURL ?? ''}`)
   const restoreRef = useRef<DeskRestore | undefined>(restore)
   const blockedBrowseRef = useRef(onBrowseVisit)
   blockedBrowseRef.current = onBrowseVisit
@@ -153,11 +154,14 @@ export function DeskView({
   useEffect(() => {
     const changedRoot = rootRef.current !== null && rootRef.current !== projectRoot
     rootRef.current = projectRoot
+    const backendKey = `${backend.kind}\0${backend.baseURL ?? ''}`
+    const changedBackend = backendRef.current !== backendKey
+    backendRef.current = backendKey
     const pendingRestore = restoreRef.current
     restoreRef.current = undefined
-    if (changedRoot) {
-      // The session moved into (or out of) its worktree: reconnect on the new folder
-      // but keep the conversation that is on screen and the engine's own message history.
+    if (changedRoot || changedBackend) {
+      // The session moved into/out of its worktree or the user switched provider: reconnect
+      // but keep the conversation on screen and the engine's own message history.
       const history = ctrl.getSnapshot().engineHistory
       void ctrl.connect({
         projectRoot,

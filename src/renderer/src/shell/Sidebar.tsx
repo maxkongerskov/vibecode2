@@ -448,9 +448,10 @@ function ModelsList({
   return (
     <div className="vc-sidebar__list" data-testid="models-list">
       <div className="vc-sidebar__list-head">
-        <span className="vc-sidebar__eyebrow">Default for new chats</span>
+        <span className="vc-sidebar__eyebrow">Current chat &amp; defaults</span>
       </div>
       {(['local', 'cloud'] as const).map((group) => {
+        if (group === 'cloud' && state.settings.allowCloudProviders !== true) return null
         const choices = BACKEND_CHOICES.filter((choice) =>
           group === 'cloud' ? isCloudBackendKind(choice.kind) : !isCloudBackendKind(choice.kind)
         )

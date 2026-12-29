@@ -68,6 +68,8 @@ interface DeskHostProps {
   onOpenPermissions(): void
   onBlocked(entry: BlockedEntry): void
   onForkTurn(turnId: string): void
+  /** Bumped when the user explicitly switches the open chat's provider. */
+  providerEpoch: number
 }
 
 /** One chat's live desk: its own DeskController over the workspace mode store. */
@@ -87,12 +89,21 @@ function DeskHost({
   onCapabilities,
   onOpenPermissions,
   onBlocked,
-  onForkTurn
+  onForkTurn,
+  providerEpoch
 }: DeskHostProps) {
   // Freeze the connect inputs the chat was opened with. The desk checkpoints its active
   // model (and resolved backend) back into the session record; feeding those store
   // updates back in as connect inputs would restart the engine session mid-turn.
-  const [opened] = useState(() => ({ backend: session.backend, modelId: session.modelId ?? undefined }))
+  const [opened, setOpened] = useState(() => ({ backend: session.backend, modelId: session.modelId ?? undefined }))
+  const firstEpoch = useRef(providerEpoch)
+  const sessionBackend = session.backend
+  const sessionModelId = session.modelId ?? undefined
+  useEffect(() => {
+    if (providerEpoch === firstEpoch.current) return
+    firstEpoch.current = providerEpoch
+    setOpened({ backend: sessionBackend, modelId: sessionModelId })
+  }, [providerEpoch, sessionBackend, sessionModelId])
 
   useEffect(() => {
     let lastReport: EngineReport | null = null
@@ -168,6 +179,7 @@ export function WorkspaceShell() {
   const [permissionsOpen, setPermissionsOpen] = useState(false)
   const [restore, setRestore] = useState<Restore | null>(null)
   const [binding, setBinding] = useState(false)
+  const [providerEpoch, setProviderEpoch] = useState(0)
   // Phase 8: the desk that owns the active chat answers `capabilities.inspect`; Settings reads
   // through this ref, so the sheet never talks to the engine on its own.
   const inspectRef = useRef<(() => Promise<EngineReport | null>) | null>(null)
@@ -638,6 +650,41 @@ export function WorkspaceShell() {
     { id: 'settings', label: 'Open settings', icon: 'settings', run: () => setSettingsOpen(true) }
   ]
 
+  // Picking a provider switches the open chat as well as the default for new chats. Other
+  // chats keep their own backend; when the open chat reconnects it keeps its transcript and
+  // engine history, and the new backend picks one of its own models.
+  const applyProviderChange = useCallback(
+    async (change: () => Promise<void>): Promise<void> => {
+      const activeId = controller.getSnapshot().activeSessionId
+      const before = controller.getSnapshot().settings.backend
+      await change()
+      const after = controller.getSnapshot().settings.backend
+      if (activeId && (before.kind !== after.kind || before.baseURL !== after.baseURL)) {
+        const switched = await controller.setSessionBackend(activeId, after)
+        if (switched) setProviderEpoch((value) => value + 1)
+      }
+    },
+    [controller]
+  )
+  const switchProvider = useCallback(
+    (kind: BackendKind) => {
+      void applyProviderChange(() => controller.setDefaultBackend(kind))
+    },
+    [applyProviderChange, controller]
+  )
+  const changeBackendURL = useCallback(
+    (url: string) => {
+      void applyProviderChange(() => controller.setBackendURL(url))
+    },
+    [applyProviderChange, controller]
+  )
+  const changeCloudProviders = useCallback(
+    (enabled: boolean) => {
+      void applyProviderChange(() => controller.setAllowCloudProviders(enabled))
+    },
+    [applyProviderChange, controller]
+  )
+
   const restoreReady = activeSession !== null && restore?.sessionId === activeSession.id
 
   return (
@@ -657,7 +704,7 @@ export function WorkspaceShell() {
         onRemoveProject={(id) => void removeProject(id)}
         onSetActiveProject={(id) => controller.setActiveProject(id)}
         onSetIsolation={(id, isolate) => void setIsolation(id, isolate)}
-        onDefaultBackend={(kind: BackendKind) => void controller.setDefaultBackend(kind)}
+        onDefaultBackend={switchProvider}
         onOpenSettings={() => setSettingsOpen(true)}
         onForkSession={(id) => void forkSessionById(id)}
         onTogglePin={(id) => void togglePinById(id)}
@@ -688,6 +735,7 @@ export function WorkspaceShell() {
             onRulesChange={(next) => void saveRules(rulesRoot, next)}
             onOpenPermissions={() => setPermissionsOpen(true)}
             onBlocked={recordBlocked}
+            providerEpoch={providerEpoch}
             onForkTurn={(turnId) => {
               void controller.forkSessionAtTurn(activeSession.id, turnId).then((result) => {
                 if (!result.ok) toast.push(result.error ?? 'Could not fork this chat.', 'err')
@@ -751,12 +799,12 @@ export function WorkspaceShell() {
         refreshing={refreshing}
         onEngineChange={(next) => void saveEngineSettings(rulesRoot, next)}
         onRefreshCapabilities={() => void refreshCapabilities()}
-        onDefaultBackend={(kind: BackendKind) => void controller.setDefaultBackend(kind)}
-        onBackendURL={(url: string) => void controller.setBackendURL(url)}
+        onDefaultBackend={switchProvider}
+        onBackendURL={changeBackendURL}
         onTheme={(theme: ThemeChoice) => void controller.setTheme(theme)}
         onFontScale={(scale) => void controller.setFontScale(scale)}
         onSandbox={(enabled) => void controller.setSandbox(enabled)}
-        onAllowCloudProviders={(enabled) => void controller.setAllowCloudProviders(enabled)}
+        onAllowCloudProviders={changeCloudProviders}
         automations={automations}
         onAutomationsChange={setAutomations}
         onRunAutomation={runAutomationNow}

@@ -17,6 +17,10 @@ import {
   envFromText,
   envToText,
   browserHostError,
+  computerUseAppError,
+  withComputerUse,
+  withComputerUseApp,
+  withoutComputerUseApp,
   hookDraftError,
   hookId,
   hookSpecFromDraft,
@@ -47,6 +51,7 @@ import {
   WorkspaceStore,
   defaultEngineSettings,
   isDefaultEngineSettings,
+  sanitizeComputerUseSettings,
   sanitizeEngineSettings,
   sanitizeEngineSettingsMap,
   type ProjectEngineSettings
@@ -326,5 +331,37 @@ describe('engine settings on disk', () => {
     expect(Object.keys(map)).toEqual(['/tmp/good'])
     expect(map['/tmp/good'].hooks).toEqual([])
     expect(map['/tmp/good'].memory).toEqual({ enabled: false, injectProjectMemory: true, consolidate: false })
+  })
+})
+
+
+describe('computer-use app policy edits', () => {
+  it('validates, edits and persists per-app allow/deny rules', () => {
+    expect(computerUseAppError('Calculator')).toBeNull()
+    expect(computerUseAppError('   ')).not.toBeNull()
+    expect(computerUseAppError('Calculator', ['calculator'])).not.toBeNull()
+    let settings = withComputerUse(defaultEngineSettings(), { defaultAppAccess: 'deny' })
+    settings = withComputerUseApp(settings, '  Calculator  ', 'allow')
+    expect(settings.computerUse).toEqual({
+      defaultAppAccess: 'deny',
+      apps: [{ app: 'Calculator', access: 'allow' }]
+    })
+    // A duplicate is ignored; removing drops the rule but keeps the default.
+    expect(withComputerUseApp(settings, 'calculator', 'deny')).toBe(settings)
+    settings = withoutComputerUseApp(settings, 'Calculator')
+    expect(settings.computerUse).toEqual({ defaultAppAccess: 'deny', apps: [] })
+    expect(engineSettingsSummary(settings)).toContain('computer apps listed (0 rules)')
+
+    expect(sanitizeComputerUseSettings({ defaultAppAccess: 'deny', apps: [{ app: 'Notes', access: 'deny' }] })).toEqual({
+      defaultAppAccess: 'deny',
+      apps: [{ app: 'Notes', access: 'deny' }]
+    })
+    expect(sanitizeComputerUseSettings({ defaultAppAccess: 'deny', apps: [{ app: 'A', access: 'allow' }, { app: 'a', access: 'deny' }] })).toEqual({
+      defaultAppAccess: 'deny',
+      apps: [{ app: 'A', access: 'allow' }]
+    })
+    expect(sanitizeComputerUseSettings({ defaultAppAccess: 'maybe', apps: [] })).toBeNull()
+    expect(sanitizeComputerUseSettings({ defaultAppAccess: 'deny', apps: [{ app: '', access: 'allow' }] })).toBeNull()
+    expect(sanitizeEngineSettings({ computerUse: { defaultAppAccess: 'deny', apps: [{ app: 'x', access: 'nope' }] } })).toBeNull()
   })
 })

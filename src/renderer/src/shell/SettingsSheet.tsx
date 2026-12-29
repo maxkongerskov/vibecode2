@@ -338,9 +338,9 @@ export function SettingsSheet({
         return (
           <>
             <p className="vc-engine__note">
-              New chats start on this backend. Local servers run on this Mac or
-              your LAN; cloud providers use an API key stored below and send
-              requests only to the provider you choose.
+              Picking a provider switches the open chat to it and starts new chats on it.
+              Local servers run on this Mac or your LAN; cloud providers use an API
+              key stored below and send requests only to the provider you choose.
             </p>
             <div className="vc-settings__provider-group">
               <h3 className="vc-settings__heading">Local servers</h3>
@@ -486,7 +486,7 @@ export function SettingsSheet({
               </p>
             </div>
             <p className="vc-settings__note">
-              Existing chats keep the backend they were started on.
+              Other existing chats keep the backend they were started on.
             </p>
             <p className="vc-settings__note">
               Chats, settings and per-project engine settings live in{' '}

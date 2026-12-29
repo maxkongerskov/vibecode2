@@ -3,7 +3,7 @@
 // persisted through the workspace bridge into main's WorkspaceStore. It owns app-level
 // state the shell renders (Sidebar, palette, recents); the live desk keeps its own
 // DeskController and hands checkpoints here after every turn boundary.
-import type { BackendConfig, BackendKind, PermissionRule } from '@modules/protocol'
+import { isCloudBackendKind, type BackendConfig, type BackendKind, type PermissionRule } from '@modules/protocol'
 import {
   modesProjectFromKey,
   modesStorageKey,
@@ -267,6 +267,8 @@ export class WorkspaceController {
   private readonly engineHistory = new Map<string, string>()
   private readonly lastBlocks = new Map<string, unknown[]>()
   private readonly lastHistory = new Map<string, string | undefined>()
+  /** Last local provider, restored when cloud providers are switched back off. */
+  private lastLocalBackend: BackendConfig | null = null
   private flushTimer: ReturnType<typeof setTimeout> | null = null
   private flushChain: Promise<void> = Promise.resolve()
 
@@ -326,6 +328,15 @@ export class WorkspaceController {
       const activeProjectId = active?.projectId ?? projects[0]?.id ?? null
       const modes = { ...snapshot.modes }
       this.modeStore = createWorkspaceModeStorage(modes, (root, raw) => this.persistModes(root, raw))
+      let settings = snapshot.settings
+      if (!isCloudBackendKind(settings.backend.kind)) {
+        this.lastLocalBackend = { ...settings.backend }
+      } else if (!settings.allowCloudProviders) {
+        // Local-only is the default: a cloud backend left behind while cloud access is off
+        // heals back to the last local provider (Unsloth Studio if this install has no memory).
+        settings = { ...settings, backend: this.localFallback(settings.backend) }
+        void bridge.putSettings(settings).catch(() => false)
+      }
       this.set({
         loaded: true,
         persistent: true,
@@ -334,7 +345,7 @@ export class WorkspaceController {
         projects,
         sessions,
         modes,
-        settings: snapshot.settings,
+        settings,
         permissionRules: { ...(snapshot.permissionRules ?? {}) },
         engineSettings: { ...(snapshot.engineSettings ?? {}) },
         blocked: [...(snapshot.blocked ?? [])],
@@ -429,8 +440,15 @@ export class WorkspaceController {
     if (this.bridge) await this.bridge.putSettings(settings).catch(() => false)
   }
 
+  private localFallback(current: BackendConfig): BackendConfig {
+    if (this.lastLocalBackend) return { ...this.lastLocalBackend }
+    return backendForKind('unslothStudio', current)
+  }
+
   async setDefaultBackend(kind: BackendKind): Promise<void> {
+    if (isCloudBackendKind(kind) && !this.state.settings.allowCloudProviders) return
     const backend = backendForKind(kind, this.state.settings.backend)
+    if (!isCloudBackendKind(kind)) this.lastLocalBackend = { ...backend }
     if (sameBackend(backend, this.state.settings.backend)) return
     await this.putSettings({ ...this.state.settings, backend })
   }
@@ -442,6 +460,7 @@ export class WorkspaceController {
     const current = this.state.settings.backend
     const trimmed = url.trim()
     const backend: BackendConfig = trimmed.length === 0 ? backendForKind(current.kind, current) : { ...current, baseURL: trimmed }
+    if (!isCloudBackendKind(backend.kind)) this.lastLocalBackend = { ...backend }
     if (sameBackend(backend, current)) return
     await this.putSettings({ ...this.state.settings, backend })
   }
@@ -452,10 +471,29 @@ export class WorkspaceController {
     await this.putSettings({ ...this.state.settings, theme })
   }
 
-  /** Opt in/out of cloud model providers (local-only by default). */
+  /** Opt in/out of cloud model providers (local-only by default). Turning cloud off while
+   *  the default is a cloud provider returns it to the last local provider. */
   async setAllowCloudProviders(enabled: boolean): Promise<void> {
     if (this.state.settings.allowCloudProviders === enabled) return
-    await this.putSettings({ ...this.state.settings, allowCloudProviders: enabled })
+    const current = this.state.settings.backend
+    const backend =
+      !enabled && isCloudBackendKind(current.kind) ? this.localFallback(current) : current
+    await this.putSettings({ ...this.state.settings, allowCloudProviders: enabled, backend })
+  }
+
+  /**
+   * Point one chat at a different provider (used when the user picks a provider in
+   * Settings/Sidebar while a chat is open). The model is cleared so the new backend picks
+   * its own first model on reconnect.
+   */
+  async setSessionBackend(sessionId: string, backend: BackendConfig): Promise<boolean> {
+    const record = this.state.sessions.find((session) => session.id === sessionId)
+    if (!record) return false
+    if (sameBackend(record.backend, backend) && record.modelId === null) return false
+    const next: WorkspaceSession = { ...record, backend: { ...backend }, modelId: null, updatedAt: this.now() }
+    this.replaceSession(next)
+    if (this.bridge) await this.bridge.putSession(next).catch(() => false)
+    return true
   }
 
   /** Enable or disable the engine sidecar's Seatbelt sandbox for new sessions. */
@@ -511,7 +549,8 @@ export class WorkspaceController {
       skills: { ...stored.skills },
       mcp: stored.mcp.map((server) => ({ ...server })),
       memory: { ...stored.memory },
-      browser: { ...stored.browser, allowedHosts: [...stored.browser.allowedHosts] }
+      browser: { ...stored.browser, allowedHosts: [...stored.browser.allowedHosts] },
+      computerUse: { ...stored.computerUse, apps: stored.computerUse.apps.map((rule) => ({ ...rule })) }
     }
   }
 

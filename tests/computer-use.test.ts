@@ -1,8 +1,10 @@
-import { existsSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { probeMcpServer } from '@modules/projects'
+import { sidecarBinary } from './helpers/sidecar-harness'
 
 const cua = join(homedir(), '.local/bin/cua-driver')
 
@@ -24,4 +26,109 @@ describe('cua-driver computer use integration', () => {
       result.tools.includes('computer') || result.tools.includes('get_window_state')
     ).toBe(true)
   }, 20_000)
+})
+
+
+describe('VibeCode2 computer-use policy proxy', () => {
+  const fakeServer = `import readline from 'node:readline'
+const rl = readline.createInterface({ input: process.stdin })
+rl.on('line', (line) => {
+  const message = JSON.parse(line)
+  if (message.method === 'initialize') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'fake-cua', version: '1' } } }))
+  } else if (message.method === 'tools/list') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: 'apps', inputSchema: { type: 'object' } }, { name: 'computer', inputSchema: { type: 'object' } }] } }))
+  } else if (message.method === 'tools/call') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: 'OK ' + message.params.name + ' ' + JSON.stringify(message.params._meta ?? {}) }] } }))
+  }
+})
+`
+
+  function runFake(lines: string[], policy: unknown, dir: string) {
+    const server = join(dir, 'fake-cua-mcp.mjs')
+    const audit = join(dir, 'audit.jsonl')
+    writeFileSync(server, fakeServer)
+    const result = spawnSync(
+      sidecarBinary(),
+      ['--cua-proxy', '--', process.execPath, server],
+      {
+        input: `${lines.join('\n')}\n`,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          VIBECODE2_CUA_POLICY: JSON.stringify(policy),
+          VIBECODE2_CUA_AUDIT: audit
+        },
+        timeout: 15_000
+      }
+    )
+    expect(result.status, result.stderr).toBe(0)
+    const messages = result.stdout
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { id?: number; result?: { content?: { text?: string }[]; isError?: boolean } })
+    return { result, messages, audit }
+  }
+
+  it('allows listed apps, denies unlisted apps, and audits both', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vc2-cua-proxy-'))
+    try {
+      const { messages, audit } = runFake(
+        [
+          '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}',
+          '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"apps","arguments":{"launch":"Calculator"}}}',
+          '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"apps","arguments":{"launch":"Notes"}}}',
+          '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"computer","arguments":{"view":1,"actions":[{"key":"enter"}]}}}'
+        ],
+        { defaultAppAccess: 'deny', apps: [{ app: 'Calculator', access: 'allow' }] },
+        dir
+      )
+      const byId = new Map(messages.map((message) => [message.id, message]))
+      expect(byId.get(1)?.result?.content).toBeUndefined()
+      expect(byId.get(2)?.result?.content?.[0]?.text).toContain('OK apps')
+      const allowedMeta = JSON.parse(byId.get(2)?.result?.content?.[0]?.text?.slice('OK apps '.length) ?? '{}')
+      expect(allowedMeta['vibecode2/computerUse']).toMatchObject({ app: 'Calculator', decision: 'allow' })
+      expect(allowedMeta.confirmation_policies).toEqual({ computer_use: 'allow' })
+      expect(byId.get(3)?.result?.isError).toBe(true)
+      expect(byId.get(3)?.result?.content?.[0]?.text).toContain('Notes is not on the allow-list')
+      // Selection stayed on Calculator, so the subsequent computer action is allowed.
+      expect(byId.get(4)?.result?.content?.[0]?.text).toContain('OK computer')
+      const entries = readFileSync(audit, 'utf8').trim().split('\n').map((line) => JSON.parse(line)).filter((entry) => entry.tool !== '_proxy')
+      expect(entries.map((entry) => [entry.tool, entry.app, entry.decision])).toEqual([
+        ['apps', 'Calculator', 'allow'],
+        ['apps', 'Notes', 'deny'],
+        ['computer', 'Calculator', 'allow']
+      ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('honours an explicit deny rule under allow-by-default and fails closed with no allowed app', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vc2-cua-proxy-'))
+    try {
+      const denied = runFake(
+        [
+          '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"apps","arguments":{"launch":"Calculator"}}}',
+          '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"apps","arguments":{}}}'
+        ],
+        { defaultAppAccess: 'allow', apps: [{ app: 'com.apple.calculator', access: 'deny' }] },
+        dir
+      )
+      const deniedById = new Map(denied.messages.map((message) => [message.id, message]))
+      expect(deniedById.get(1)?.result?.isError).toBe(true)
+      expect(deniedById.get(1)?.result?.content?.[0]?.text).toContain('denied by the app rule')
+      expect(deniedById.get(2)?.result?.content?.[0]?.text).toContain('OK apps')
+
+      const noSelection = runFake(
+        ['{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"computer","arguments":{"view":1}}}'],
+        { defaultAppAccess: 'deny', apps: [] },
+        dir
+      )
+      expect(noSelection.messages[0]?.result?.isError).toBe(true)
+      expect(noSelection.messages[0]?.result?.content?.[0]?.text).toContain('no allowed app is selected')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

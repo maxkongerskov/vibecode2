@@ -3,6 +3,11 @@ import Foundation
 @main
 enum VibeCode2Headless {
     static func main() {
+        // cua_driver is wrapped in our stdio policy proxy when the engine launches it. That
+        // mode speaks MCP on stdio and must run before the sidecar's hook-home/RunLoop setup.
+        if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "--cua-proxy" {
+            exit(CuaProxy.run(arguments: Array(CommandLine.arguments.dropFirst(2))))
+        }
         // The Phase 9 browser driver needs WebKit, and WebKit refuses to be created off the main
         // thread — `WKWebViewConfiguration()` off it kills the process (SIGKILL), and so does
         // compiling a content rule list. So the sidecar keeps the real main thread for the web view

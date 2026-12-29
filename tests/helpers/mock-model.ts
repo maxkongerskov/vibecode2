@@ -9,6 +9,8 @@ export interface MockToolCall {
   id: string
   name: string
   arguments: string
+  /** Tool-call chunk index for multi-call replies (default 0). */
+  index?: number
 }
 
 export interface MockChunk {
@@ -79,7 +81,7 @@ function chunkJson(modelId: string, chunk: MockChunk): Record<string, unknown> {
   if (chunk.toolCall) {
     delta.tool_calls = [
       {
-        index: 0,
+        index: chunk.toolCall.index ?? 0,
         id: chunk.toolCall.id,
         type: 'function',
         function: { name: chunk.toolCall.name, arguments: chunk.toolCall.arguments }

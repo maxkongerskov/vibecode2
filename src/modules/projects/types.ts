@@ -5,6 +5,7 @@ import { HOOK_EVENTS, MCP_TRANSPORTS as PROTOCOL_MCP_TRANSPORTS } from '@modules
 import type {
   BackendConfig,
   BrowserSettings as ProtocolBrowserSettings,
+  ComputerUseSettings as ProtocolComputerUseSettings,
   HookEventName,
   HookSpec as ProtocolHookSpec,
   MCPServerSpec as ProtocolMCPServerSpec,
@@ -151,6 +152,8 @@ export type EngineMcpServer = ProtocolMCPServerSpec
 export type EngineMemorySettings = ProtocolMemorySettings
 /** Phase 9 browsing policy: off by default, and a host must be listed to load at all. */
 export type EngineBrowserSettings = ProtocolBrowserSettings
+/** Computer-use app access policy: default plus per-app allow/deny overrides. */
+export type EngineComputerUseSettings = ProtocolComputerUseSettings
 
 /** Ordered vocabularies, taken from the protocol enums so store and desk cannot drift apart. */
 export const ENGINE_HOOK_EVENTS = HOOK_EVENTS
@@ -169,6 +172,7 @@ export interface ProjectEngineSettings {
   mcp: EngineMcpServer[]
   memory: EngineMemorySettings
   browser: EngineBrowserSettings
+  computerUse: EngineComputerUseSettings
 }
 
 /**
@@ -185,6 +189,9 @@ export const DEFAULT_ENGINE_MEMORY: EngineMemorySettings = {
 /** Browsing is off for every project until its settings switch it on (Phase 9). */
 export const DEFAULT_ENGINE_BROWSER: EngineBrowserSettings = { enabled: false, allowedHosts: [] }
 
+/** Computer use is allow-by-default when the user opts into the CUA MCP server. */
+export const DEFAULT_ENGINE_COMPUTER_USE: EngineComputerUseSettings = { defaultAppAccess: 'allow', apps: [] }
+
 export function defaultEngineSettings(): ProjectEngineSettings {
   return {
     tools: {},
@@ -192,7 +199,8 @@ export function defaultEngineSettings(): ProjectEngineSettings {
     skills: {},
     mcp: [],
     memory: { ...DEFAULT_ENGINE_MEMORY },
-    browser: { ...DEFAULT_ENGINE_BROWSER, allowedHosts: [] }
+    browser: { ...DEFAULT_ENGINE_BROWSER, allowedHosts: [] },
+    computerUse: { ...DEFAULT_ENGINE_COMPUTER_USE, apps: [] }
   }
 }
 
@@ -207,7 +215,9 @@ export function isDefaultEngineSettings(settings: ProjectEngineSettings): boolea
     settings.memory.injectProjectMemory === DEFAULT_ENGINE_MEMORY.injectProjectMemory &&
     settings.memory.consolidate === DEFAULT_ENGINE_MEMORY.consolidate &&
     settings.browser.enabled === DEFAULT_ENGINE_BROWSER.enabled &&
-    settings.browser.allowedHosts.length === 0
+    settings.browser.allowedHosts.length === 0 &&
+    settings.computerUse.defaultAppAccess === DEFAULT_ENGINE_COMPUTER_USE.defaultAppAccess &&
+    settings.computerUse.apps.length === 0
   )
 }
 

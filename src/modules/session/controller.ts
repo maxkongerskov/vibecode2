@@ -8,6 +8,7 @@ import type {
   BackendConfig,
   CheckpointInfo,
   BrowserSettings,
+  ComputerUseSettings,
   EngineReport,
   EngineSettings,
   EventMessage,
@@ -205,6 +206,7 @@ export interface DeskEngineState {
   mcp: MCPServerSpec[]
   memory: MemorySettings
   browser: BrowserSettings
+  computerUse: ComputerUseSettings
 }
 
 /**
@@ -220,7 +222,8 @@ export function defaultDeskEngineState(): DeskEngineState {
     skills: {},
     mcp: [],
     memory: { enabled: false, injectProjectMemory: true, consolidate: false },
-    browser: { enabled: false, allowedHosts: [] }
+    browser: { enabled: false, allowedHosts: [] },
+    computerUse: { defaultAppAccess: 'allow', apps: [] }
   }
 }
 
@@ -233,6 +236,7 @@ export function deskEngineStateFrom(settings: EngineSettings | undefined): DeskE
   if (settings.mcp) base.mcp = settings.mcp
   if (settings.memory) base.memory = settings.memory
   if (settings.browser) base.browser = { enabled: settings.browser.enabled, allowedHosts: [...settings.browser.allowedHosts] }
+  if (settings.computerUse) base.computerUse = { defaultAppAccess: settings.computerUse.defaultAppAccess, apps: settings.computerUse.apps.map((rule) => ({ ...rule })) }
   return base
 }
 
@@ -248,7 +252,8 @@ export function engineSettingsFrom(state: DeskEngineState): EngineSettings {
     hooks: state.hooks,
     mcp: state.mcp,
     memory: state.memory,
-    browser: state.browser
+    browser: state.browser,
+    computerUse: state.computerUse
   }
 }
 
@@ -270,7 +275,10 @@ function patchToState(patch: EngineSettings, current: DeskEngineState): DeskEngi
     memory: patch.memory ?? current.memory,
     browser: patch.browser
       ? { enabled: patch.browser.enabled, allowedHosts: [...patch.browser.allowedHosts] }
-      : current.browser
+      : current.browser,
+    computerUse: patch.computerUse
+      ? { defaultAppAccess: patch.computerUse.defaultAppAccess, apps: patch.computerUse.apps.map((rule) => ({ ...rule })) }
+      : current.computerUse
   }
 }
 

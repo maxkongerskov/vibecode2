@@ -13,6 +13,7 @@ export type ErrorCode = 'bad_json' | 'unknown_type' | 'wrong_version' | 'bad_req
 export type HookEventName = 'sessionStart' | 'userPromptSubmit' | 'preToolUse' | 'postToolUse' | 'stop'
 export type SkillScope = 'project' | 'user' | 'bundled'
 export type MCPServerTransport = 'stdio' | 'http' | 'sse'
+export type ComputerUseAccess = 'allow' | 'deny'
 
 export interface BackendConfig {
   kind: BackendKind
@@ -113,6 +114,16 @@ export interface BrowserSettings {
   allowedHosts: string[]
 }
 
+export interface ComputerUseAppRule {
+  app: string
+  access: ComputerUseAccess
+}
+
+export interface ComputerUseSettings {
+  defaultAppAccess: ComputerUseAccess
+  apps: ComputerUseAppRule[]
+}
+
 export interface EngineSettings {
   tools?: ToolToggle[]
   hooks?: HookSpec[]
@@ -120,6 +131,7 @@ export interface EngineSettings {
   mcp?: MCPServerSpec[]
   memory?: MemorySettings
   browser?: BrowserSettings
+  computerUse?: ComputerUseSettings
 }
 
 export interface EngineFile {
@@ -135,6 +147,7 @@ export interface EngineReport {
   mcp: MCPServerSpec[]
   memory: MemorySettings
   browser: BrowserSettings
+  computerUse: ComputerUseSettings
   files: EngineFile[]
 }
 
@@ -723,6 +736,10 @@ export const PROTOCOL_SCHEMA = {
       "stdio",
       "http",
       "sse"
+    ],
+    "ComputerUseAccess": [
+      "allow",
+      "deny"
     ]
   },
   "records": {
@@ -811,13 +828,22 @@ export const PROTOCOL_SCHEMA = {
       "enabled": "bool",
       "allowedHosts": "[string]"
     },
+    "ComputerUseAppRule": {
+      "app": "string",
+      "access": "ComputerUseAccess"
+    },
+    "ComputerUseSettings": {
+      "defaultAppAccess": "ComputerUseAccess",
+      "apps": "[ComputerUseAppRule]"
+    },
     "EngineSettings": {
       "tools?": "[ToolToggle]",
       "hooks?": "[HookSpec]",
       "skills?": "[SkillToggle]",
       "mcp?": "[MCPServerSpec]",
       "memory?": "MemorySettings",
-      "browser?": "BrowserSettings"
+      "browser?": "BrowserSettings",
+      "computerUse?": "ComputerUseSettings"
     },
     "EngineFile": {
       "kind": "string",
@@ -831,6 +857,7 @@ export const PROTOCOL_SCHEMA = {
       "mcp": "[MCPServerSpec]",
       "memory": "MemorySettings",
       "browser": "BrowserSettings",
+      "computerUse": "ComputerUseSettings",
       "files": "[EngineFile]"
     },
     "BackgroundJobInfo": {

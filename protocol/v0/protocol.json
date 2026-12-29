@@ -78,6 +78,10 @@
       "stdio",
       "http",
       "sse"
+    ],
+    "ComputerUseAccess": [
+      "allow",
+      "deny"
     ]
   },
   "records": {
@@ -166,13 +170,22 @@
       "enabled": "bool",
       "allowedHosts": "[string]"
     },
+    "ComputerUseAppRule": {
+      "app": "string",
+      "access": "ComputerUseAccess"
+    },
+    "ComputerUseSettings": {
+      "defaultAppAccess": "ComputerUseAccess",
+      "apps": "[ComputerUseAppRule]"
+    },
     "EngineSettings": {
       "tools?": "[ToolToggle]",
       "hooks?": "[HookSpec]",
       "skills?": "[SkillToggle]",
       "mcp?": "[MCPServerSpec]",
       "memory?": "MemorySettings",
-      "browser?": "BrowserSettings"
+      "browser?": "BrowserSettings",
+      "computerUse?": "ComputerUseSettings"
     },
     "EngineFile": {
       "kind": "string",
@@ -186,6 +199,7 @@
       "mcp": "[MCPServerSpec]",
       "memory": "MemorySettings",
       "browser": "BrowserSettings",
+      "computerUse": "ComputerUseSettings",
       "files": "[EngineFile]"
     },
     "BackgroundJobInfo": {

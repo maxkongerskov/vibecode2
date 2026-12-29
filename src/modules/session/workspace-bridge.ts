@@ -5,6 +5,7 @@
 import type {
   BackendConfig,
   BrowserSettings,
+  ComputerUseSettings,
   HookSpec,
   MCPServerSpec,
   MemorySettings,
@@ -88,6 +89,7 @@ export interface WorkspaceEngineSettings {
   mcp: MCPServerSpec[]
   memory: MemorySettings
   browser: BrowserSettings
+  computerUse: ComputerUseSettings
 }
 
 export const DEFAULT_ENGINE_MEMORY: MemorySettings = {
@@ -97,7 +99,7 @@ export const DEFAULT_ENGINE_MEMORY: MemorySettings = {
 }
 
 export function defaultEngineSettings(): WorkspaceEngineSettings {
-  return { tools: {}, hooks: [], skills: {}, mcp: [], memory: { ...DEFAULT_ENGINE_MEMORY }, browser: { enabled: false, allowedHosts: [] } }
+  return { tools: {}, hooks: [], skills: {}, mcp: [], memory: { ...DEFAULT_ENGINE_MEMORY }, browser: { enabled: false, allowedHosts: [] }, computerUse: { defaultAppAccess: 'allow', apps: [] } }
 }
 
 export interface WorkspaceSnapshot {

@@ -202,6 +202,17 @@ export interface EngineSettingsView {
   mcp: MCPServerSpecView[]
   memory: MemorySettingsView
   browser: BrowserSettings
+  computerUse: ComputerUseSettings
+}
+
+export interface ComputerUseAppRuleView {
+  app: string
+  access: 'allow' | 'deny'
+}
+
+export interface ComputerUseSettings {
+  defaultAppAccess: 'allow' | 'deny'
+  apps: ComputerUseAppRuleView[]
 }
 
 export interface HookSpecView {

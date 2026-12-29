@@ -7,6 +7,7 @@ import {
   type BackendConfig,
   type BackendKind,
   type BrowserSettings,
+  type ComputerUseSettings,
   MAX_BROWSER_HOSTS,
   normalizedBrowserHost,
   validateBackendURL
@@ -465,6 +466,28 @@ export function sanitizeBrowserSettings(raw: unknown): BrowserSettings | null {
   return { enabled: raw.enabled, allowedHosts: [...seen].sort() }
 }
 
+/** Max per-app computer-use rules; keeps a hand-edited file bounded. */
+export const MAX_COMPUTER_USE_APPS = 60
+
+/** Validate a computer-use app policy: one allow/deny default and a bounded, deduped list. */
+export function sanitizeComputerUseSettings(raw: unknown): ComputerUseSettings | null {
+  if (!isRecord(raw)) return null
+  if (raw.defaultAppAccess !== 'allow' && raw.defaultAppAccess !== 'deny') return null
+  if (!Array.isArray(raw.apps) || raw.apps.length > MAX_COMPUTER_USE_APPS) return null
+  const seen = new Set<string>()
+  const apps: ComputerUseSettings['apps'] = []
+  for (const entry of raw.apps) {
+    if (!isRecord(entry)) return null
+    const app = trimmedString(entry.app, 200)
+    if (!app || (entry.access !== 'allow' && entry.access !== 'deny')) return null
+    const key = app.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    apps.push({ app, access: entry.access })
+  }
+  return { defaultAppAccess: raw.defaultAppAccess, apps }
+}
+
 /** One project's engine settings; anything malformed drops the whole entry. */
 export function sanitizeEngineSettings(raw: unknown): ProjectEngineSettings | null {
   if (!isRecord(raw)) return null
@@ -475,6 +498,8 @@ export function sanitizeEngineSettings(raw: unknown): ProjectEngineSettings | nu
   if (raw.memory !== undefined && !memory) return null
   const browser = raw.browser === undefined ? null : sanitizeBrowserSettings(raw.browser)
   if (raw.browser !== undefined && !browser) return null
+  const computerUse = raw.computerUse === undefined ? null : sanitizeComputerUseSettings(raw.computerUse)
+  if (raw.computerUse !== undefined && !computerUse) return null
   if (raw.hooks !== undefined && (!Array.isArray(raw.hooks) || raw.hooks.length > MAX_ENGINE_HOOKS)) return null
   if (raw.mcp !== undefined && (!Array.isArray(raw.mcp) || raw.mcp.length > MAX_ENGINE_SERVERS)) return null
   const hooks: EngineHookSpec[] = []
@@ -495,7 +520,8 @@ export function sanitizeEngineSettings(raw: unknown): ProjectEngineSettings | nu
     hooks,
     mcp,
     memory: memory ?? { enabled: false, injectProjectMemory: true, consolidate: false },
-    browser: browser ?? { enabled: false, allowedHosts: [] }
+    browser: browser ?? { enabled: false, allowedHosts: [] },
+    computerUse: computerUse ?? { defaultAppAccess: 'allow', apps: [] }
   }
 }
 

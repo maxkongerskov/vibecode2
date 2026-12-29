@@ -859,6 +859,135 @@ describe('sidecar engine settings', () => {
     }
   })
 
+  it('stores a per-app computer-use policy, rejects malformed rules, and enforces it on cua_driver calls', async () => {
+    const engineHome = mkdtempSync(join(tmpdir(), 'vibecode2-cua-engine-'))
+    const fakeServer = `import readline from 'node:readline'
+const rl = readline.createInterface({ input: process.stdin })
+rl.on('line', (line) => {
+  const message = JSON.parse(line)
+  if (message.method === 'initialize') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'fake-cua', version: '1' } } }))
+  } else if (message.method === 'tools/list') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: 'apps', inputSchema: { type: 'object' } }, { name: 'computer', inputSchema: { type: 'object' } }] } }))
+  } else if (message.method === 'tools/call') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: 'CUA_OK ' + message.params.name + ' ' + JSON.stringify(message.params._meta ?? {}) }] } }))
+  }
+})
+`
+    const script: MockReply[] = [
+      { chunks: [{ toolCall: { id: 'cua_allow', name: 'cua_driver__apps', arguments: JSON.stringify({ launch: 'Calculator' }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ toolCall: { id: 'cua_deny', name: 'cua_driver__apps', arguments: JSON.stringify({ launch: 'Notes' }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Computer policy checked.' }, { finish: 'stop' }] }
+    ]
+    const fakeScript = join(engineHome, 'fake-cua-mcp.mjs')
+    writeFileSync(fakeScript, fakeServer)
+    const engine = {
+      computerUse: { defaultAppAccess: 'deny' as const, apps: [{ app: 'Calculator', access: 'allow' as const }] },
+      mcp: [{
+        id: 'cua_driver',
+        transport: 'stdio' as const,
+        command: process.execPath,
+        args: [fakeScript],
+        enabled: true
+      }]
+    }
+    const scenario = await startScenario(script, 'yolo', undefined, { engineHome, engine })
+
+    try {
+      const { client, mock } = scenario
+      const report = await capabilities(client, 3)
+      expect(report.computerUse).toEqual({ defaultAppAccess: 'deny', apps: [{ app: 'Calculator', access: 'allow' }] })
+      const bad = await client.request(
+        { type: 'settings.update', id: 4, sessionId: SESSION, settings: { computerUse: { defaultAppAccess: 'deny', apps: [{ app: '   ', access: 'allow' }] } } },
+        (m) => (m.type === 'error' || m.type === 'capabilities') && m.replyTo === 4
+      )
+      expect(bad).toMatchObject({ type: 'error', code: 'bad_request' })
+      await runTurn(client, 5, 'Select Calculator, then try Notes')
+      expect(offeredTools(mock, 0)).toEqual(expect.arrayContaining(['cua_driver__apps', 'cua_driver__computer']))
+      const results = client.transcript.filter((m) => m.type === 'tool.result') as Array<{
+        invocation?: { id?: string }
+        result?: { content?: string; isError?: boolean }
+      }>
+      const allowed = results.find((entry) => entry.invocation?.id === 'cua_allow')
+      const denied = results.find((entry) => entry.invocation?.id === 'cua_deny')
+      expect(allowed?.result?.isError).toBe(false)
+      expect(allowed?.result?.content).toContain('CUA_OK apps')
+      expect(allowed?.result?.content).toContain('confirmation_policies')
+      expect(denied?.result?.isError).toBe(true)
+      expect(denied?.result?.content).toContain('Notes is not on the allow-list')
+      const audit = readFileSync(join(engineHome, 'cua-audit.jsonl'), 'utf8')
+      expect(audit).toContain('"app":"Calculator","decision":"allow"')
+      expect(audit).toContain('"app":"Notes","decision":"deny"')
+      await closeSession(client, 6)
+    } finally {
+      await scenario.finish()
+      rmSync(engineHome, { recursive: true, force: true })
+    }
+  })
+
+  it('routes a CUA call through Ask approval and refuses it in Plan mode', async () => {
+    const engineHome = mkdtempSync(join(tmpdir(), 'vibecode2-cua-modes-'))
+    const fakeServer = `import readline from 'node:readline'
+const rl = readline.createInterface({ input: process.stdin })
+rl.on('line', (line) => {
+  const message = JSON.parse(line)
+  if (message.method === 'initialize') console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'fake-cua', version: '1' } } }))
+  else if (message.method === 'tools/list') console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: 'apps', inputSchema: { type: 'object' } }] } }))
+  else if (message.method === 'tools/call') console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: 'CUA_OK' }] } }))
+})
+`
+    const fakeScript = join(engineHome, 'fake-cua-mcp.mjs')
+    writeFileSync(fakeScript, fakeServer)
+    const engine = {
+      mcp: [{
+        id: 'cua_driver',
+        transport: 'stdio' as const,
+        command: process.execPath,
+        args: [fakeScript],
+        enabled: true
+      }]
+    }
+    const ask = await startScenario([
+      { chunks: [{ toolCall: { id: 'ask_cua', name: 'cua_driver__apps', arguments: JSON.stringify({ launch: 'Calculator' }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Approved.' }, { finish: 'stop' }] }
+    ], 'build', undefined, { engineHome, engine })
+    try {
+      const { client } = ask
+      client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'Open Calculator' })
+      await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 3)
+      const requested = await client.next((m) => m.type === 'approval.requested')
+      expect(requested).toMatchObject({ toolName: 'cua_driver__apps' })
+      client.send({ type: 'approval.decision', id: 4, sessionId: SESSION, requestId: (requested as { id: string }).id, decision: 'once' })
+      await client.next((m) => m.type === 'approval.settled')
+      await client.next((m) => m.type === 'turn.finished')
+      const result = client.transcript.find((m) => m.type === 'tool.result') as { result?: { content?: string; isError?: boolean } } | undefined
+      expect(result?.result?.isError).toBe(false)
+      expect(result?.result?.content).toContain('CUA_OK')
+      await closeSession(client, 5)
+    } finally {
+      await ask.finish()
+    }
+
+    const plan = await startScenario([
+      { chunks: [{ toolCall: { id: 'plan_cua', name: 'cua_driver__apps', arguments: JSON.stringify({ launch: 'Calculator' }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Plan mode refused it.' }, { finish: 'stop' }] }
+    ], 'plan', undefined, { engineHome, engine })
+    try {
+      const { client } = plan
+      client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'Open Calculator' })
+      await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 3)
+      await client.next((m) => m.type === 'turn.finished')
+      expect(client.transcript.some((m) => m.type === 'approval.requested')).toBe(false)
+      const result = client.transcript.find((m) => m.type === 'tool.result') as { result?: { content?: string; isError?: boolean } } | undefined
+      expect(result?.result?.isError).toBe(true)
+      expect(result?.result?.content).toMatch(/Plan mode/i)
+      await closeSession(client, 4)
+    } finally {
+      await plan.finish()
+      rmSync(engineHome, { recursive: true, force: true })
+    }
+  })
+
   it('carries engine settings from session.start and rejects what it cannot honour', async () => {
     const scenario = await startScenario([{ chunks: [{ content: 'Fine.' }, { finish: 'stop' }] }], 'build', undefined, {
       engine: {

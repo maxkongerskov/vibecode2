@@ -30,11 +30,14 @@ struct EnginePreferences: Sendable {
     /// The project's browsing policy (Phase 9). Off with an empty allow-list until the user adds
     /// hosts in Settings → Browser; `allowedHosts` is the whole list, never a wildcard.
     var browser = ProtocolV0.BrowserSettings(enabled: false, allowedHosts: [])
+    /// Per-app computer-use policy (Codex-style): default allow/deny plus rules that override it.
+    var computerUse = ProtocolV0.ComputerUseSettings(defaultAppAccess: .allow, apps: [])
 
     static let maxHooks = 40
     static let maxServers = 50
     static let maxSkills = 200
     static let maxBrowserHosts = 60
+    static let maxComputerUseApps = 60
 
     /// Tools the desk never offers: computer use needs OS permissions VibeCode2 does not ask for.
     /// The four browser verbs are not withheld in general — they exist only while this project's
@@ -176,6 +179,9 @@ struct EnginePreferences: Sendable {
         if let memory = patch.memory {
             self.memory = memory
         }
+        if let computerUse = patch.computerUse {
+            self.computerUse = try EnginePreferences.validatedComputerUse(computerUse)
+        }
 
         // Declarative plugin bundles can ship hooks and MCP servers in plugin.json;
         // merge them after the desk's own entries (desk ids win on conflicts).
@@ -206,20 +212,47 @@ struct EnginePreferences: Sendable {
         // AgentCore's master switch: off keeps all four browser verbs out of the loop no matter
         // what the toggle map says; the project's allow-list and the driver do the rest.
         settings.browserUseEnabled = browser.enabled
-        settings.mcpServers = mcp.map { EnginePreferences.serverConfig($0) }
+        settings.mcpServers = mcp.map { EnginePreferences.serverConfig($0, computerUse: computerUse) }
         settings.memoryEnabled = memory.enabled
         settings.injectProjectMemory = memory.injectProjectMemory
         settings.dreamEnabled = memory.consolidate
         return settings
     }
 
-    private static func serverConfig(_ spec: ProtocolV0.MCPServerSpec) -> MCPServerConfig {
+    private static func serverConfig(
+        _ spec: ProtocolV0.MCPServerSpec,
+        computerUse: ProtocolV0.ComputerUseSettings
+    ) -> MCPServerConfig {
         var env: [String: String] = [:]
         for pair in spec.env ?? [] { env[pair.name] = pair.value }
         var config: MCPServerConfig
         switch spec.transport {
         case .stdio:
-            config = .stdio(name: spec.id, command: spec.command ?? "", args: spec.args ?? [], env: env)
+            let command = spec.command ?? ""
+            let args = spec.args ?? []
+            // Wrap cua_driver in VibeCode2's own stdio proxy. The proxy enforces the per-app
+            // allow/deny policy before any tools/call reaches the driver, adds the Codex-style
+            // confirmation policy metadata, and writes a local audit trail. Other MCP servers
+            // pass through untouched.
+            if spec.id == "cua_driver", !command.isEmpty,
+               let policy = try? encodeComputerUsePolicy(computerUse) {
+                let executable = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.path
+                if FileManager.default.isExecutableFile(atPath: executable) {
+                    var proxyEnv = env
+                    proxyEnv["VIBECODE2_CUA_POLICY"] = policy
+                    proxyEnv["VIBECODE2_CUA_AUDIT"] = EngineHome.directory
+                        .appendingPathComponent("cua-audit.jsonl", isDirectory: false).path
+                    config = .stdio(
+                        name: spec.id,
+                        command: executable,
+                        args: ["--cua-proxy", "--", command] + args,
+                        env: proxyEnv)
+                } else {
+                    config = .stdio(name: spec.id, command: command, args: args, env: env)
+                }
+            } else {
+                config = .stdio(name: spec.id, command: command, args: args, env: env)
+            }
         case .http:
             config = .http(name: spec.id, url: spec.url ?? "", headers: env)
         case .sse:
@@ -227,6 +260,16 @@ struct EnginePreferences: Sendable {
         }
         config.enabled = spec.enabled
         return config
+    }
+
+    private static func encodeComputerUsePolicy(_ settings: ProtocolV0.ComputerUseSettings) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = try encoder.encode(settings)
+        guard let text = String(data: data, encoding: .utf8) else {
+            throw EngineSettingError("could not encode computer-use policy")
+        }
+        return text
     }
 
     /* ── What the desk and the engine actually see ─────────────────────────────── */
@@ -284,6 +327,7 @@ struct EnginePreferences: Sendable {
             mcp: mcp,
             memory: memory,
             browser: browser,
+            computerUse: computerUse,
             files: EngineHome.descriptor(projectRoot: projectRoot, skillFiles: Array(files.values)))
     }
 
@@ -325,6 +369,31 @@ struct EnginePreferences: Sendable {
             if seen.insert(host).inserted { hosts.append(host) }
         }
         return ProtocolV0.BrowserSettings(enabled: settings.enabled, allowedHosts: hosts.sorted())
+    }
+
+    // MARK: - computer-use app policy
+
+    /// Validate and normalise a per-app computer-use policy: bounded rules, one outcome per
+    /// app (first wins), trimmed identifiers without control characters.
+    static func validatedComputerUse(_ settings: ProtocolV0.ComputerUseSettings) throws -> ProtocolV0.ComputerUseSettings {
+        guard settings.apps.count <= maxComputerUseApps else {
+            throw EngineSettingError("at most \(maxComputerUseApps) computer-use app rules")
+        }
+        var seen = Set<String>()
+        var rules: [ProtocolV0.ComputerUseAppRule] = []
+        for rule in settings.apps {
+            let app = rule.app.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !app.isEmpty, app.count <= 200,
+                  !app.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7f }) else {
+                throw EngineSettingError("computer-use app rule must name an app (1–200 characters)")
+            }
+            if seen.insert(app.lowercased()).inserted {
+                rules.append(ProtocolV0.ComputerUseAppRule(app: app, access: rule.access))
+            }
+        }
+        return ProtocolV0.ComputerUseSettings(
+            defaultAppAccess: settings.defaultAppAccess,
+            apps: rules)
     }
 
     /// A hostname as the allow-list stores it: trimmed, lowercase, `[a-z0-9.-]` labels only.

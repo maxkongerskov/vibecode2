@@ -710,6 +710,73 @@ function isComputerTool(block: TranscriptBlock): block is ToolBlock {
   return block.kind === 'tool' && block.name.startsWith('cua_driver__')
 }
 
+/** A short, human-readable action line from the tool's own JSON arguments. */
+function computerActionSummary(block: ToolBlock): string {
+  const tool = block.name.replace(/^cua_driver__/, '')
+  let args: Record<string, unknown> | null = null
+  try {
+    const parsed = block.arguments ? (JSON.parse(block.arguments) as unknown) : null
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      args = parsed as Record<string, unknown>
+    }
+  } catch {
+    args = null
+  }
+  if (tool === 'apps') {
+    if (typeof args?.launch === 'string' && args.launch.trim()) return `open ${args.launch.trim()}`
+    if (typeof args?.select === 'number') return `select app #${args.select}`
+    return 'list apps'
+  }
+  if (tool === 'computer') {
+    if (args?.stop === true) return 'stop'
+    const actions = Array.isArray(args?.actions) ? args.actions : []
+    if (actions.length > 0) {
+      const first = actions[0]
+      if (first && typeof first === 'object') {
+        const entries = Object.entries(first as Record<string, unknown>)
+        const [verb, detail] = entries[0] ?? ['action', null]
+        const label = verb.replace(/_/g, ' ')
+        if (verb === 'key' && typeof detail === 'string') return `${label} ${detail}`
+        if (verb === 'menu' && Array.isArray(detail)) return `${label} ${detail.join(' › ')}`
+        if (verb === 'click' && detail && typeof detail === 'object') {
+          const target = detail as Record<string, unknown>
+          if (typeof target.name === 'string') return `click ${target.name}`
+          if (typeof target.row === 'number') return `click row ${target.row}`
+          if (Array.isArray(target.point)) return `click ${target.point.join(',')}`
+        }
+        if (verb === 'type' && detail && typeof detail === 'object') {
+          const value = (detail as Record<string, unknown>).value
+          if (typeof value === 'string') {
+            const preview = value.replace(/\s+/g, ' ').slice(0, 28)
+            return `type “${preview}${value.length > 28 ? '…' : ''}”`
+          }
+        }
+        if (verb === 'insert' && typeof detail === 'string') {
+          const preview = detail.replace(/\s+/g, ' ').slice(0, 28)
+          return `insert “${preview}${detail.length > 28 ? '…' : ''}”`
+        }
+        return label
+      }
+    }
+    if (typeof args?.view === 'number') return `observe view ${args.view}`
+    if (typeof args?.window === 'number') return `window ${args.window}`
+    return 'observe'
+  }
+  if (tool === 'browser') {
+    if (typeof args?.app === 'string') return `browser ${args.app}`
+    if (typeof args?.pid === 'number') return `browser #${args.pid}`
+    return 'browser'
+  }
+  return block.label || tool
+}
+
+function computerFailureSummary(block: ToolBlock): string {
+  const text = (block.resultContent ?? block.output ?? '').trim()
+  const first = text.split('\n').map((line) => line.trim()).find(Boolean) ?? ''
+  const cleaned = first.replace(/^Denied by VibeCode2 computer-use policy:\s*/i, 'Denied: ')
+  return cleaned.length > 72 ? `${cleaned.slice(0, 71)}…` : cleaned
+}
+
 /** Codex-style grouped computer activity: one quiet summary row per consecutive CUA batch. */
 const ComputerActivityView = memo(function ComputerActivityView({
   blocks,
@@ -726,7 +793,9 @@ const ComputerActivityView = memo(function ComputerActivityView({
   const failures = blocks.filter((block) => block.state === 'error').length
   const [open, setOpen] = useState(active)
   const latest = blocks[blocks.length - 1]
-  const latestLabel = latest?.label || latest?.name.replace(/^cua_driver__/, '') || 'computer'
+  const latestLabel = latest ? computerActionSummary(latest) : 'computer'
+  const failureBlock = blocks.find((block) => block.state === 'error')
+  const failureLabel = failureBlock ? computerFailureSummary(failureBlock) : ''
   const unit = blocks.length === 1 ? 'action' : 'actions'
   return (
     <div
@@ -747,7 +816,9 @@ const ComputerActivityView = memo(function ComputerActivityView({
         <span className="vc-computer-group__title">{active ? 'Using computer' : 'Used computer'}</span>
         <span className="vc-computer-group__meta">· {blocks.length} {unit}</span>
         {failures > 0 ? <span className="vc-computer-group__failed">· {failures} failed</span> : null}
-        <span className="vc-computer-group__latest">{latestLabel}</span>
+        <span className="vc-computer-group__latest" title={failureLabel || latestLabel}>
+          {failures > 0 && failureLabel ? failureLabel : latestLabel}
+        </span>
         <Icon name="chevron-down" size={13} className={`vc-computer-group__chev${open ? ' is-open' : ''}`} />
       </button>
       {open ? (

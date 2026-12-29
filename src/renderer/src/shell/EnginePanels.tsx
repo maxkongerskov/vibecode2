@@ -24,6 +24,10 @@ import {
   HOOK_EVENT_CHOICES,
   MCP_TRANSPORT_CHOICES,
   browserHostError,
+  computerUseAppError,
+  withComputerUse,
+  withComputerUseApp,
+  withoutComputerUseApp,
   hookDraftError,
   hookId,
   hookSpecFromDraft,
@@ -1619,8 +1623,12 @@ export function ComputerUsePanel({ settings, projectRoot, onChange, onRefresh, r
   const toast = useToast()
   const [probe, setProbe] = useState<{ installed: boolean; path: string | null; version: string | null; permissions: string | null } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [appDraft, setAppDraft] = useState('')
+  const [appAccess, setAppAccess] = useState<'allow' | 'deny'>('deny')
+  const [appError, setAppError] = useState<string | null>(null)
   const server = settings.mcp.find((entry) => entry.id === 'cua_driver')
   const enabled = Boolean(server?.enabled)
+  const policy = settings.computerUse
 
   useEffect(() => {
     const workspace = windowWorkspace()
@@ -1695,6 +1703,94 @@ export function ComputerUsePanel({ settings, projectRoot, onChange, onRefresh, r
         disabled={busy || !projectRoot}
         onChange={toggle}
       />
+      <div className="vc-engine__files" data-testid="computer-use-policy">
+        <h4 className="vc-engine__subheading">App access policy</h4>
+        <p className="vc-engine__note">
+          Checked before every cua_driver selection or action, even in Yolo. Plan mode
+          refuses computer use; Ask mode still shows its approval row. An app name or
+          bundle id can be listed below; a rule overrides the default.
+        </p>
+        <Switch
+          label="Allow all apps by default"
+          hint={
+            policy.defaultAppAccess === 'allow'
+              ? 'Any app can be selected unless it has a Deny rule.'
+              : 'Only apps with an Allow rule can be selected.'
+          }
+          checked={policy.defaultAppAccess === 'allow'}
+          onChange={(next) =>
+            onChange(withComputerUse(settings, { defaultAppAccess: next ? 'allow' : 'deny' }))
+          }
+        />
+        {policy.apps.length > 0 ? (
+          <div data-testid="computer-use-app-rules">
+            {policy.apps.map((rule) => (
+              <div className="vc-engine__row" key={rule.app} data-testid="computer-use-app-rule">
+                <div className="vc-engine__rowtext">
+                  <code className="vc-engine__name">{rule.app}</code>
+                </div>
+                <div className="vc-engine__form-actions" style={{ alignItems: 'center' }}>
+                  <Badge tone={rule.access === 'allow' ? 'ok' : 'err'}>
+                    {rule.access === 'allow' ? 'Allow' : 'Deny'}
+                  </Badge>
+                  <IconButton
+                    icon="trash"
+                    label={`Remove rule for ${rule.app}`}
+                    onClick={() => onChange(withoutComputerUseApp(settings, rule.app))}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="vc-docs__state">No per-app rules. The default applies to every app.</div>
+        )}
+        <div className="vc-engine__form" data-testid="computer-use-app-form">
+          <label className="vc-engine__field vc-engine__field--wide">
+            App name or bundle id
+            <input
+              value={appDraft}
+              placeholder="Calculator or com.apple.calculator"
+              onChange={(event) => {
+                setAppDraft(event.target.value)
+                setAppError(null)
+              }}
+            />
+          </label>
+          <label className="vc-engine__field">
+            Access
+            <select
+              value={appAccess}
+              onChange={(event) => setAppAccess(event.target.value as 'allow' | 'deny')}
+            >
+              <option value="deny">Deny</option>
+              <option value="allow">Allow</option>
+            </select>
+          </label>
+          {appError ? <p className="vc-engine__error">{appError}</p> : null}
+          <div className="vc-engine__form-actions">
+            <Button
+              size="sm"
+              disabled={!appDraft.trim()}
+              onClick={() => {
+                const problem = computerUseAppError(
+                  appDraft,
+                  policy.apps.map((rule) => rule.app)
+                )
+                if (problem) {
+                  setAppError(problem)
+                  return
+                }
+                onChange(withComputerUseApp(settings, appDraft, appAccess))
+                setAppDraft('')
+                setAppError(null)
+              }}
+            >
+              Add rule
+            </Button>
+          </div>
+        </div>
+      </div>
       <div className="vc-engine__files" data-testid="computer-use-status">
         <h4 className="vc-engine__subheading">Driver status</h4>
         <div className="vc-engine__form-actions" style={{ marginBottom: 8 }}>

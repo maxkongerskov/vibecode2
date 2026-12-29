@@ -411,7 +411,15 @@ describe('transcript renderer (SSR)', () => {
 })
 
 describe('computer activity grouping', () => {
-  const tool = (id: string, name: string, state: ToolBlock['state'], start = 0, end = 100): ToolBlock => ({
+  const tool = (
+    id: string,
+    name: string,
+    state: ToolBlock['state'],
+    start = 0,
+    end = 100,
+    args = '{}',
+    result: string | undefined = undefined
+  ): ToolBlock => ({
     id,
     kind: 'tool',
     turnId: 't1',
@@ -422,16 +430,17 @@ describe('computer activity grouping', () => {
     startedAtMs: start,
     finishedAtMs: end,
     durationMs: end - start,
-    ...(state === 'error' ? { isError: true, resultContent: 'element_disabled' } : {})
+    arguments: args,
+    ...(state === 'error' ? { isError: true, resultContent: result ?? 'element_disabled' } : {})
   })
 
   it('groups consecutive cua_driver tools into one quiet summary with failure count', () => {
     const done = {
       ...emptyTranscript(),
       blocks: [
-        tool('c1', 'cua_driver__apps', 'ok', 0, 20),
-        tool('c2', 'cua_driver__computer', 'error', 20, 50),
-        tool('c3', 'cua_driver__computer', 'ok', 60, 120)
+        tool('c1', 'cua_driver__apps', 'ok', 0, 20, '{"launch":"Calculator"}'),
+        tool('c2', 'cua_driver__computer', 'error', 20, 50, '{"view":1,"actions":[{"click":{"name":"Equals"}}]}', 'element_disabled'),
+        tool('c3', 'cua_driver__computer', 'ok', 60, 120, '{"view":2,"actions":[{"key":"enter"}]}')
       ]
     } as TranscriptState
     const html = render(done, { verbose: 'standard', focus: false })
@@ -440,15 +449,17 @@ describe('computer activity grouping', () => {
     expect(html).toContain('3 actions')
     expect(html).toContain('1 failed')
     expect(html).toContain('data-count="3"')
+    expect(html).toContain('element_disabled')
     expect(html).not.toContain('data-block="tool"')
 
     const active = {
       ...emptyTranscript(),
-      blocks: [tool('c4', 'cua_driver__computer', 'running', 0, 0)]
+      blocks: [tool('c4', 'cua_driver__computer', 'running', 0, 0, '{"view":1,"actions":[{"type":{"value":"19*23"}}]}')]
     } as TranscriptState
     const live = render(active, { verbose: 'standard', focus: false })
     expect(live).toContain('Using computer')
     expect(live).toContain('1 action')
+    expect(live).toContain('type “19*23”')
     expect(live).toContain('data-block="tool"')
   })
 })
