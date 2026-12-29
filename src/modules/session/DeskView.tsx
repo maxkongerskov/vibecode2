@@ -4,13 +4,13 @@
 // instrument reducers. Phase 6 lets the shell hand in its own controller (so checkpoints
 // persist to VibeCode2's store), a session-title node, the worktree chip and a restored
 // transcript; the legacy #/desk gate route still builds its own controller.
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { BackendConfig, EngineReport, EngineSettings, PermissionRule,
   EventMessage
 } from '@modules/protocol'
 import { Badge, Icon } from '@modules/design-system'
 import { Composer } from '@modules/composer'
-import { HudPill, StateLine, isInstrumentActive } from '@modules/instrument'
+import { HudPill, StateLine, contextView, isInstrumentActive } from '@modules/instrument'
 import { viewOptions } from '@modules/modes'
 import { Transcript } from '@modules/transcript'
 import { upsertRule, type BlockedEntry } from '@modules/permissions'
@@ -222,6 +222,11 @@ export function DeskView({
   const displayModel = model ? modelLabel(model) : undefined
   const ready = state.status === 'ready'
   const view = viewOptions(state.modes)
+  const { lastPromptTokens, contextLength, lastCompactedAtMs } = state.instrument
+  const context = useMemo(
+    () => contextView({ lastPromptTokens, contextLength, lastCompactedAtMs }, state.engineHistory),
+    [lastPromptTokens, contextLength, lastCompactedAtMs, state.engineHistory]
+  )
 
   const submit = (text: string): void => {
     void ctrl.send(text).then((result) => {
@@ -329,6 +334,11 @@ export function DeskView({
             worktree={worktree}
             ruleCount={(rules ?? state.rules).length}
             onOpenPermissions={onOpenPermissions}
+            context={context}
+            contextCompacting={state.contextCompacting}
+            onCompactContext={() => {
+              void ctrl.compactContext()
+            }}
             disabled={!ready}
           />
           <span className="vc-desk__hint" data-testid="desk-hint">

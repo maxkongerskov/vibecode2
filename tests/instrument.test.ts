@@ -139,9 +139,25 @@ describe('instrument state machine', () => {
     expect(state.phase).toBe('writing')
     state = applyInstrumentEvent(state, { type: 'context.compacted', summaryPreview: 'Earlier…', droppedMessages: 6 }, 200)
     expect(state.phase).toBe('compacting')
+    expect(state.lastCompactedAtMs).toBe(200)
     state = applyInstrumentEvent(state, { type: 'text.delta', text: ' more' }, 300)
     expect(state.phase).toBe('writing')
     expect(state.resumePhase).toBeNull()
+    expect(state.lastCompactedAtMs).toBe(200)
+  })
+
+  it('manual compaction between turns keeps the settled phase and clears stale prompt usage', () => {
+    let state = configureInstrument(createInstrument(), { contextLength: 1000 })
+    state = applyInstrumentEvent(state, { type: 'turn.started', turnId: 't' }, 0)
+    state = applyInstrumentEvent(state, { type: 'usage', promptTokens: 400, completionTokens: 10 }, 100)
+    state = applyInstrumentEvent(state, { type: 'turn.finished', reason: 'stop' }, 200)
+    expect(state.phase).toBe('done')
+    expect(state.lastPromptTokens).toBe(400)
+    state = applyInstrumentEvent(state, { type: 'context.compacted', summaryPreview: 'sum', droppedMessages: 4 }, 300)
+    expect(state.phase).toBe('done')
+    expect(isInstrumentActive(state)).toBe(false)
+    expect(state.lastCompactedAtMs).toBe(300)
+    expect(state.lastPromptTokens).toBe(0)
   })
 
   it('maps turn.error and turn.finished("error: …") to Error and stops the timer', () => {
@@ -349,6 +365,13 @@ describe('instrument surfaces (SSR)', () => {
     expect(resumed.instrument.phase).toBe('writing')
     const done = fullSnapshot(questionTurn)
     expect(done.instrument.phase).toBe('done')
+  })
+
+  it('streaming dots keyframes use valid CSS percentages', () => {
+    const css = readFileSync(join(__dirname, '..', 'src', 'modules', 'instrument', 'stream-dots.css'), 'utf8')
+    expect(css).not.toContain('%%')
+    expect(css).toContain('@keyframes vc-stream-dot-a')
+    expect(css).toMatch(/50(?:\.00)?% \{/)
   })
 
   it('error-turn ends in Error with the error timing preserved', () => {

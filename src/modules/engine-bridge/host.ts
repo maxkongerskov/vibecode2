@@ -57,6 +57,7 @@ export type EngineCommand = (
   | { type: 'permissions.set'; rules: PermissionRule[] }
   | { type: 'capabilities.inspect' }
   | { type: 'settings.update'; settings: EngineSettings }
+  | { type: 'context.compact' }
   | { type: 'cancel' }
   | { type: 'close' }
 ) & { chatKey?: string }
@@ -305,6 +306,10 @@ export class EngineHost {
         const settings = command.settings
         const result = await channel.request<CapabilitiesReply>((id) => ({ type: 'settings.update', id, sessionId, settings }))
         return capabilitiesResult('settings.update', result)
+      }
+      case 'context.compact': {
+        const result = await channel.request((id) => ({ type: 'context.compact', id, sessionId }))
+        return ackResult(result)
       }
       case 'cancel': {
         const result = await channel.request((id) => ({ type: 'cancel', id, sessionId }))

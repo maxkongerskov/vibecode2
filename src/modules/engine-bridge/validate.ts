@@ -427,6 +427,8 @@ function parseCommand(value: Record<string, unknown>): EngineCommand | null {
       const settings = sanitizeEngineSettings(value.settings)
       return settings ? { type: 'settings.update', settings } : null
     }
+    case 'context.compact':
+      return { type: 'context.compact' }
     case 'cancel':
       return { type: 'cancel' }
     case 'close':

@@ -4,6 +4,8 @@
 // Verbose and Focus are presentation-only; Think and Permission reach the engine.
 import { useEffect, useRef, type KeyboardEvent } from 'react'
 import { Chip, Icon, IconButton, type ChipItem, type IconName } from '@modules/design-system'
+import type { ContextView } from '@modules/instrument'
+import { ContextButton } from './ContextButton'
 import {
   PERMISSION_OPTIONS,
   THINK_CHIP_VALUES,
@@ -70,6 +72,11 @@ export interface ComposerProps {
   /** Permission-rules chip (Phase 7): opens the permissions sheet; count from the store. */
   ruleCount?: number
   onOpenPermissions?(): void
+  /** Context usage inspector below the card; omit to hide the circular button. */
+  context?: ContextView | null
+  /** True while a manual "Compact now" request is in flight. */
+  contextCompacting?: boolean
+  onCompactContext?(): void
   onAttach?(): void
   onMention?(): void
   placeholder?: string
@@ -120,6 +127,9 @@ export function Composer({
   worktree = null,
   ruleCount = 0,
   onOpenPermissions,
+  context = null,
+  contextCompacting = false,
+  onCompactContext,
   onAttach,
   onMention,
   placeholder = 'Message your model — plan, edit, or paste a diff…',
@@ -311,6 +321,9 @@ export function Composer({
           ) : null}
         </div>
         <div className="vc-composer__meta-permission">
+          {context ? (
+            <ContextButton view={context} compacting={contextCompacting} onCompact={onCompactContext} />
+          ) : null}
           <Chip
             label="Permission"
             value={permissionLabel(modes.permission)}

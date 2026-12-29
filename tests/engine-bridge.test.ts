@@ -179,6 +179,7 @@ describe('sanitizeCommand', () => {
       requestId: 'q1',
       answer: 'Blue'
     })
+    expect(sanitizeCommand({ type: 'context.compact' })).toEqual({ type: 'context.compact' })
     expect(sanitizeCommand({ type: 'cancel' })).toEqual({ type: 'cancel' })
     expect(sanitizeCommand({ type: 'close' })).toEqual({ type: 'close' })
   })

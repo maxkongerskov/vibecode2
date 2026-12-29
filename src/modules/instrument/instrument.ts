@@ -47,6 +47,8 @@ export interface InstrumentState {
   lastPromptTokens: number
   contextLength: number | null
   model: string | null
+  /** Arrival stamp of the latest context.compacted event (context inspector footer). */
+  lastCompactedAtMs: number | null
   /** Arrival stamp of the first streamed delta this turn. */
   streamStartedAtMs: number | null
   lastDeltaAtMs: number | null
@@ -76,6 +78,7 @@ export function createInstrument(context: InstrumentContext = {}): InstrumentSta
     lastPromptTokens: 0,
     contextLength: context.contextLength ?? null,
     model: context.model ?? null,
+    lastCompactedAtMs: null,
     streamStartedAtMs: null,
     lastDeltaAtMs: null,
     lastReason: null,
@@ -262,8 +265,13 @@ export function applyInstrumentEvent(state: InstrumentState, event: EventMessage
     }
 
     case 'context.compacted': {
-      if (state.phase === 'compacting') return state
-      return { ...state, phase: 'compacting', resumePhase: state.phase }
+      const lastCompactedAtMs = nowMs ?? state.lastCompactedAtMs
+      // Manual compaction runs between turns: keep the settled phase instead of parking
+      // the instrument in Compacting. The old prompt total no longer describes the window.
+      if (!isInstrumentActive(state) || state.phase === 'compacting') {
+        return { ...state, lastCompactedAtMs, lastPromptTokens: 0 }
+      }
+      return { ...state, phase: 'compacting', resumePhase: state.phase, lastCompactedAtMs, lastPromptTokens: 0 }
     }
 
     case 'turn.error':

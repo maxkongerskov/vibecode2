@@ -118,6 +118,8 @@ export interface DeskState {
   capabilities: EngineReport | null
   /** A follow-up typed while a turn is running. */
   queued: string | null
+  /** True while a manual `context.compact` request is in flight. */
+  contextCompacting: boolean
   /** Last rejected command (send/cancel/approval); cleared by the next send. */
   lastError: string | null
   /** Latest exact AgentCore message history sent by the sidecar (for relaunch resume). */
@@ -188,6 +190,7 @@ export function initialDeskState(): DeskState {
     engine: defaultDeskEngineState(),
     capabilities: null,
     queued: null,
+    contextCompacting: false,
     lastError: null,
     engineHistory: null
   }
@@ -492,6 +495,7 @@ export class DeskController {
       transcript: restored,
       instrument: createInstrument(),
       queued: null,
+      contextCompacting: false,
       lastError: null,
       engineHistory: null
     })
@@ -758,6 +762,20 @@ export class DeskController {
       return false
     }
     this.set({ capabilities: result.report })
+    return true
+  }
+
+  /** Compact older messages now (between turns) through the sidecar's own compactor. */
+  async compactContext(): Promise<boolean> {
+    if (!this.bridge || this.state.status !== 'ready') return false
+    if (isInstrumentActive(this.state.instrument) || this.state.contextCompacting) return false
+    this.set({ contextCompacting: true })
+    const result = await this.command({ type: 'context.compact' })
+    this.set({ contextCompacting: false })
+    if (!result.ok) {
+      this.set({ lastError: result.message ?? result.code ?? 'Could not compact the conversation' })
+      return false
+    }
     return true
   }
 

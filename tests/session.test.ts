@@ -534,6 +534,30 @@ describe('DeskController turns', () => {
   })
 })
 
+describe('DeskController context compaction', () => {
+  it('sends context.compact between turns and surfaces a rejection', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+
+    expect(await controller.compactContext()).toBe(true)
+    expect(bridge.ofType('context.compact')).toEqual([{ type: 'context.compact' }])
+    expect(controller.getSnapshot().contextCompacting).toBe(false)
+
+    bridge.commandResult = (command) => (command.type === 'context.compact' ? { ok: false, message: 'Nothing to compact' } : { ok: true })
+    expect(await controller.compactContext()).toBe(false)
+    expect(controller.getSnapshot().lastError).toBe('Nothing to compact')
+    expect(controller.getSnapshot().contextCompacting).toBe(false)
+
+    // Busy turns refuse locally without reaching the engine.
+    await controller.send('hello')
+    bridge.emit(event('turn.started', { turnId: 'turn-1' }))
+    expect(await controller.compactContext()).toBe(false)
+    expect(bridge.ofType('context.compact')).toHaveLength(2)
+    controller.dispose()
+  })
+})
+
 describe('DeskController model picker', () => {
   it('switching model sends model.set and re-clamps Think for the new family', async () => {
     const bridge = new FakeBridge()

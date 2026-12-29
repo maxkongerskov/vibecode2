@@ -122,6 +122,8 @@ actor Sidecar {
             handleCapabilitiesInspect(request, replyTo: replyTo)
         case .settingsUpdate(let request):
             await handleSettingsUpdate(request, replyTo: replyTo)
+        case .contextCompact(let request):
+            await handleContextCompact(request, replyTo: replyTo)
         case .patchDecision(let request):
             await handlePatchDecision(request, replyTo: replyTo)
         case .cancel(let request):
@@ -459,6 +461,42 @@ actor Sidecar {
         outbox.send(ProtocolV0.CapabilitiesReply(
             replyTo: replyTo ?? 0,
             report: engine.report(projectRoot: live.projectRoot)))
+    }
+
+    /// Manual "Compact now" between turns: summarize older active messages, keep the recent
+    /// turns verbatim behind a compaction boundary, and emit the same events the loop's own
+    /// compaction emits so the desk can update its context meter and history.
+    private func handleContextCompact(_ request: ProtocolV0.ContextCompactRequest, replyTo: Int?) async {
+        guard var live = requireSession(request.sessionId, replyTo: replyTo) else { return }
+        guard activeTask == nil else {
+            sendError(replyTo, .turn_active, "wait for turn.finished before compacting")
+            return
+        }
+        let active = live.conversation.activeMessages
+        let result = await FullReplaceCompactor.compact(
+            active,
+            systemPromptTokens: 0,
+            budgetTokens: 0,
+            keepRecent: 6)
+        guard result.droppedCount > 0 else {
+            sendError(replyTo, .invalid_state, "Not enough conversation to compact")
+            return
+        }
+        live.conversation.applyManualCompactionBoundary(
+            compacted: result.messages,
+            summaryText: result.summary)
+        live.conversation.pendingPostCompactRestoration = true
+        session = live
+        outbox.send(ProtocolV0.ContextCompactedEvent(
+            summaryPreview: String(result.summary.prefix(240)),
+            droppedMessages: result.droppedCount))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        if let data = try? encoder.encode(live.conversation.messages),
+           let json = String(data: data, encoding: .utf8) {
+            outbox.send(ProtocolV0.SessionHistoryEvent(messages: json))
+        }
+        ack(replyTo)
     }
 
     // MARK: - the browser driver

@@ -70,6 +70,7 @@ export type DeskCommand = (
   | { type: 'permissions.set'; rules: PermissionRule[] }
   | { type: 'capabilities.inspect' }
   | { type: 'settings.update'; settings: EngineSettings }
+  | { type: 'context.compact' }
   | { type: 'cancel' }
   | { type: 'close' }
 ) & { chatKey?: string }

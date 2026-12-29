@@ -252,6 +252,13 @@ export interface SettingsUpdateRequest {
   settings: EngineSettings
 }
 
+export interface ContextCompactRequest {
+  type: 'context.compact'
+  /** Request correlation id; the reply carries the same value as replyTo. */
+  id?: number
+  sessionId: string
+}
+
 export interface ReadyReply {
   type: 'ready'
   replyTo: number
@@ -510,6 +517,7 @@ export type ClientMessage =
   | SessionCloseRequest
   | CapabilitiesInspectRequest
   | SettingsUpdateRequest
+  | ContextCompactRequest
 
 export type ReplyMessage =
   | ReadyReply
@@ -835,6 +843,12 @@ export const PROTOCOL_SCHEMA = {
       "fields": {
         "sessionId": "string",
         "settings": "EngineSettings"
+      }
+    },
+    "context.compact": {
+      "note": "Manual compaction between turns. Summarizes older messages, keeps recent turns, emits context.compacted and session.history, then acks. Refused while a turn is active or when there is too little history to compact.",
+      "fields": {
+        "sessionId": "string"
       }
     }
   },

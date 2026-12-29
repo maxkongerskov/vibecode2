@@ -31,6 +31,18 @@ export {
 } from './instrument'
 export { HudPill, StateLine, TokenOdometer, type HudPillProps, type StateLineProps, type TokenOdometerProps } from './components'
 export {
+  contextCategories,
+  contextMessageCount,
+  contextView,
+  estimateTokens,
+  formatCompactedAgo,
+  formatContextCount,
+  type ContextCategory,
+  type ContextCategoryId,
+  type ContextSource,
+  type ContextView
+} from './context'
+export {
   InstrumentStage,
   snapshotScenario,
   type InstrumentFixture,

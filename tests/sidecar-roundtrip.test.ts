@@ -155,6 +155,45 @@ describe('sidecar protocol conformance', () => {
     }
   })
 
+  it('compacts older history between turns and keeps recent messages active', async () => {
+    const history = JSON.stringify(
+      Array.from({ length: 10 }, (_, index) => ({
+        role: index % 2 === 0 ? 'user' : 'assistant',
+        content: `message ${index} `.repeat(20)
+      }))
+    )
+    const scenario = await startScenario([], 'build', undefined, { history })
+    try {
+      const { client } = scenario
+      const ack = await client.request(
+        { type: 'context.compact', id: 3, sessionId: SESSION },
+        (m) => m.type === 'ack' && m.replyTo === 3
+      )
+      expect(ack).toMatchObject({ type: 'ack' })
+      const compacted = client.transcript.find((m) => m.type === 'context.compacted')
+      expect(compacted).toMatchObject({ type: 'context.compacted' })
+      expect((compacted as Extract<ServerMessage, { type: 'context.compacted' }>).droppedMessages).toBeGreaterThan(0)
+      const historyEvent = client.transcript.find((m) => m.type === 'session.history')
+      expect(historyEvent).toMatchObject({ type: 'session.history' })
+      const messages = JSON.parse(
+        (historyEvent as Extract<ServerMessage, { type: 'session.history' }>).messages
+      ) as Array<{ role: string; content: string }>
+      const boundaryIndex = messages.findIndex((message) => message.role === 'system' && message.content.startsWith('[Compacted:'))
+      expect(boundaryIndex).toBeGreaterThanOrEqual(0)
+      expect(messages.length - boundaryIndex).toBe(7)
+
+      // Already compacted down to the kept suffix: a second click is refused cleanly.
+      const refused = await client.request(
+        { type: 'context.compact', id: 4, sessionId: SESSION },
+        (m) => m.type === 'error' && m.replyTo === 4
+      )
+      expect(refused).toMatchObject({ type: 'error', code: 'invalid_state' })
+      await closeSession(client, 5)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
   it('validates session.start and session-scoped requests', async () => {
     const client = new SidecarClient(sidecarBinary())
     try {
