@@ -52,6 +52,23 @@ describe('local remote API', () => {
     const health = await fetch(`http://127.0.0.1:${port}/health`)
     expect(health.status).toBe(200)
     expect(await health.json()).toMatchObject({ ok: true, app: 'VibeCode2' })
+    writeFileSync(join(dir, 'sessions.json'), JSON.stringify({ version: 1, sessions: [{ id: 's1' }, { id: 's2' }] }))
+    writeFileSync(join(dir, 'projects.json'), JSON.stringify({ version: 1, projects: [{ id: 'p1' }] }))
+    const statusDenied = await fetch(`http://127.0.0.1:${port}/status`)
+    expect(statusDenied.status).toBe(401)
+    const statusResponse = await fetch(`http://127.0.0.1:${port}/status`, {
+      headers: { authorization: `Bearer ${token}` }
+    })
+    expect(statusResponse.status).toBe(200)
+    const statusBody = (await statusResponse.json()) as Record<string, unknown>
+    expect(statusBody).toMatchObject({
+      ok: true,
+      app: 'VibeCode2',
+      counts: { sessions: 2, projects: 1 },
+      channels: { telegram: false, discord: false, slack: false },
+      pendingRequests: 0
+    })
+    expect(JSON.stringify(statusBody)).not.toContain(token)
     const denied = await fetch(`http://127.0.0.1:${port}/api/message`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

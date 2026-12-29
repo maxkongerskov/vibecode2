@@ -20,6 +20,7 @@ import {
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import electronPath from 'electron'
+import { formatVerifyReport, verifyPackage } from './verify-package.mjs'
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'))
@@ -212,7 +213,23 @@ const report = {
   signing,
   notarized,
   dmg,
+  dmgBytes: statSync(dmg).size,
   sha256: manifest.sha256,
-  manifest: join(dist, 'latest-mac.json')
+  manifest: join(dist, 'latest-mac.json'),
+  updateChannel: join(dist, 'update-channel.json'),
+  builtAt: manifest.releasedAt
 }
+writeFileSync(join(dist, 'package-report.json'), `${JSON.stringify(report, null, 2)}\n`)
 console.log(`VIBECODE2_PACKAGE ${JSON.stringify(report)}`)
+
+// Optional post-package verification: `npm run package -- --verify` (or VIBECODE2_VERIFY_PACKAGE=1).
+const verifyAfter =
+  process.argv.includes('--verify') || process.env.VIBECODE2_VERIFY_PACKAGE === '1'
+if (verifyAfter) {
+  const result = await verifyPackage({ distDir: dist, expectedVersion: version, requireNotarized: notarized })
+  console.log(formatVerifyReport(result))
+  if (!result.ok) {
+    console.error('[package] verification failed; see VIBECODE2_VERIFY report above')
+    process.exit(1)
+  }
+}

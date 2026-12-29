@@ -32,6 +32,9 @@
     "smoke:browser": "electron-vite build && node scripts/smoke-browser.mjs",
     "smoke:ux": "electron-vite build && node scripts/smoke-ux.mjs",
     "package": "node scripts/package.mjs",
+    "package:verify": "node scripts/verify-package.mjs",
+    "verify": "node scripts/verify-package.mjs",
+    "status": "node scripts/harness-status.mjs",
     "smoke:live": "node scripts/smoke-live.mjs",
     "smoke:parity": "node scripts/smoke-parity.mjs",
     "bench": "node scripts/benchmark/run.mjs"

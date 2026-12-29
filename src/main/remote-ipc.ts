@@ -221,6 +221,16 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
     res.end(JSON.stringify(body))
   }
 
+  const storeCollectionCount = (name: string, key: string): number | null => {
+    try {
+      const raw = JSON.parse(readFileSync(join(options.storeDir, name), 'utf8')) as Record<string, unknown>
+      const value = raw[key]
+      return Array.isArray(value) ? value.length : null
+    } catch {
+      return null
+    }
+  }
+
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? '/', `http://127.0.0.1:${config.port}`)
     if (req.method === 'GET' && url.pathname === '/health') {
@@ -232,7 +242,7 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
       sendJson(res, 401, { ok: false, error: 'Unauthorized' })
       return
     }
-    if (req.method === 'GET' && url.pathname === '/api/status') {
+    if (req.method === 'GET' && (url.pathname === '/api/status' || url.pathname === '/status')) {
       const active = storedSession(activeSessionId)
       const pendingSessions = [
         ...new Set(
@@ -246,6 +256,10 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
         app: 'VibeCode2',
         version: '0.0.1',
         running: server !== null,
+        uptimeSeconds: Math.floor(process.uptime()),
+        platform: process.platform,
+        node: process.versions.node,
+        storeDir: options.storeDir,
         activeSessionId,
         activeSession: active
           ? {
@@ -257,7 +271,16 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
             }
           : null,
         pendingRequests: pending.size,
-        pendingSessionIds: pendingSessions
+        pendingSessionIds: pendingSessions,
+        counts: {
+          sessions: storeCollectionCount('sessions.json', 'sessions'),
+          projects: storeCollectionCount('projects.json', 'projects')
+        },
+        channels: {
+          telegram: Boolean(config.telegramBotToken),
+          discord: Boolean(config.discordBotToken),
+          slack: Boolean(config.slackBotToken)
+        }
       })
       return
     }

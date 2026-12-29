@@ -94,7 +94,14 @@ Phase 11 is packaging: `npm run package` builds the release sidecar, assembles
 `dist/VibeCode2.app` from the local Electron template, bundles `out/` and the sidecar under
 `Contents/Resources`, sets `dev.max.vibecode2`, ad-hoc signs locally (or signs with a
 Developer ID SHA-1 supplied in `VIBECODE2_SIGN_IDENTITY`), notarizes only with credentials,
-creates the DMG and writes `latest-mac.json` / `update-channel.json`. `npm run smoke:live`
+creates the DMG and writes `latest-mac.json` / `update-channel.json` (plus
+`package-report.json`). `npm run package -- --verify` runs the verifier at the end of a
+build; `npm run verify` checks an existing dist offline (app/subapp signature, bundled
+sidecar executable, manifest fields, update-channel consistency and the DMG size/sha256
+against the real file; pass `-- --dist <dir>` for another folder or
+`-- --require-notarized` to enforce notarization). `npm run status` is a local-only
+read-only harness report (repo/build artifacts, dist verification summary, store counts;
+no network, no tokens/keys/content; `-- --json` for machine output). `npm run smoke:live`
 copies the packaged app into a clean temp folder, verifies its signature and takes one live
 turn on the local Unsloth Studio or Ollama model (the Studio Qwen4 gate passed).
 
@@ -124,6 +131,8 @@ npm run smoke:settings # build, drive the settings sheet → tools/hooks/skills/
 npm run smoke:browser  # build, drive the Phase-9 browser gate (navigate/snapshot/click/type approvals, refusal, browse log) in dark theme
 npm run smoke:ux       # build, play the Phase-10 scripted stream, reduced motion, and capture mode/theme screenshots
 npm run package        # release sidecar + dist/VibeCode2.app, ad-hoc (or Developer ID) signing, DMG + update manifest
+npm run verify         # offline verify existing dist: app signature, sidecar, latest-mac.json fields, update-channel, DMG sha256/size
+npm run status         # local-only harness status report (repo, artifacts, dist verify summary, store counts)
 npm run smoke:live     # clean-install the packaged app and take one live turn on the local Unsloth Studio / Ollama model
 ```
 
