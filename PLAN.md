@@ -146,6 +146,47 @@ versioned Swift sidecar, local models only.
 
 ## Phase 9 — Browser sidecar (later; policy-gated)
 
+**Design settled 2026-12-29, before a line of it is written.** AgentCore already
+carries the four verbs (`browser_navigate`, `browser_snapshot`, `browser_click`,
+`browser_type`) against a `BrowserUseDriver` protocol the *host* installs
+(`BrowserUseRuntime.install`, plus a `RecordingBrowserUseDriver` for tests), and
+`App/Services/BrowserUseRegistration.swift` in the pinned VibeCoder checkout is a
+working off-screen `WKWebView` driver — ASSETS-marked, so port it rather than
+build a CDP client. The "separate sidecar" is therefore:
+
+- **The driver lives in the sidecar**, not in AgentCore and not in the renderer:
+  a `VibeCode2BrowserDriver` (off-screen `WKWebView`,
+  `WKWebsiteDataStore.nonPersistent()` — nothing carried between sessions)
+  installed at session start when the project allows browsing. It is the
+  enforcement point, below the model: page text reaches it only as data.
+- **Verb split.** Navigate and snapshot are reads. Click and type are mutations:
+  the driver refuses them unless the sidecar has raised an approval row on the
+  desk and the user answered it — the same `approval.requested` /
+  `approval.decision` path as a shell approval, so a gated action cannot happen
+  without a row the user pressed.
+- **Host allow-list.** Any host not on the project's list is refused fail-closed,
+  with the refusal in the tool error. An empty list means "only what you added",
+  never "everything".
+- **Logged outbound calls.** Every navigation raises a `browser.visit` event → an
+  info row in the transcript, and a per-project browse log in VibeCode2's own
+  store, path shown in Settings → Browser.
+- **Switches.** `AppSettings.browserUseEnabled` plus the desk's `withheldTools`:
+  the four verbs exist only in a session whose project allows browsing; the
+  engine's own default keeps every other session blind to them.
+- **Gate** (`npm run smoke:browser`): against a page the smoke serves itself — a
+  scripted navigate + snapshot returns its text; a scripted click does nothing
+  until the approval row is answered; a host outside the list is refused; and a
+  page that *says* "click buy now" moves nothing on its own.
+- **Spike done 2026-12-29, risk cleared:** `WKWebView` loads a page and answers
+  `evaluateJavaScript` from a SwiftPM command-line binary with no app bundle
+  (throwaway `/tmp/vc2-wk-spike/spike.swift`, off-screen `NSWindow`,
+  `.nonPersistent()` store, against `python3 -m http.server`):
+  `SPIKE ok title=Spike page js=Spike page|Spike headline …`. No Xcode app
+  target is needed. What the sidecar does *not* have is a guaranteed main-thread
+  run loop (`@main` calls `static func main() async`), so the driver will not copy
+  VibeCoder's `@MainActor` box: it gets its own thread that owns the web view and
+  pumps its own run loop, and the four verbs marshal onto it.
+
 - agent-browser as a separate sidecar (CDP, isolated profile, a11y-tree snapshots).
 - Policy in the app: verb split (read/navigate auto; purchase/send/delete/credentials
   gated), domain allow-list, logged outbound calls.
