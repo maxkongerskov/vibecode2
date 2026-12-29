@@ -43,6 +43,10 @@ import {
   withSkill,
   withTool,
   windowWorkspace,
+  parseTimeOfDay,
+  scheduleLabel,
+  type Automation,
+  type AutomationFrequency,
   withoutBrowserHost,
   type HookDraft,
   type McpDraft,
@@ -552,6 +556,102 @@ export function SkillsPanel({
       ))}
       <RefreshRow onRefresh={onRefresh} refreshing={refreshing} />
         </>
+      )}
+    </>
+  )
+}
+
+export function AutomationsPanel({
+  automations = [],
+  onChange,
+  onRun
+}: {
+  automations?: Automation[]
+  onChange?(tasks: Automation[]): void
+  onRun?(task: Automation): void
+}) {
+  const [name, setName] = useState('')
+  const [prompt, setPrompt] = useState('')
+  const [frequency, setFrequency] = useState<AutomationFrequency>('daily')
+  const [time, setTime] = useState('09:00')
+  const list = automations
+  const create = (): void => {
+    if (!name.trim() || !prompt.trim()) return
+    const task: Automation = {
+      id: `a-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      name: name.trim(),
+      prompt: prompt.trim(),
+      frequency,
+      ...(frequency === 'daily' || frequency === 'weekdays'
+        ? { timeOfDayMinutes: parseTimeOfDay(time) ?? 9 * 60 }
+        : {}),
+      enabled: true,
+      createdAt: Date.now()
+    }
+    onChange?.([...list, task])
+    setName('')
+    setPrompt('')
+  }
+  return (
+    <>
+      <p className="vc-engine__note">
+        Automations run prompts on a schedule while VibeCode2 is open, sending them to the active chat.
+        They are stored locally in this window&apos;s workspace storage.
+      </p>
+      <div className="vc-engine__form" data-testid="automation-form">
+        <label className="vc-engine__field">
+          <span>Name</span>
+          <input data-testid="automation-name" value={name} placeholder="Morning test sweep" onChange={(event) => setName(event.target.value)} />
+        </label>
+        <label className="vc-engine__field vc-engine__field--wide">
+          <span>Prompt</span>
+          <input data-testid="automation-prompt" value={prompt} placeholder="Run the test suite and report failures" onChange={(event) => setPrompt(event.target.value)} />
+        </label>
+        <label className="vc-engine__field">
+          <span>Schedule</span>
+          <select data-testid="automation-frequency" value={frequency} onChange={(event) => setFrequency(event.target.value as AutomationFrequency)}>
+            <option value="manual">Manual only</option>
+            <option value="hourly">Every hour</option>
+            <option value="daily">Daily</option>
+            <option value="weekdays">Weekdays</option>
+          </select>
+        </label>
+        {frequency === 'daily' || frequency === 'weekdays' ? (
+          <label className="vc-engine__field">
+            <span>Time</span>
+            <input data-testid="automation-time" type="time" value={time} onChange={(event) => setTime(event.target.value)} />
+          </label>
+        ) : null}
+        <div className="vc-engine__form-actions">
+          <Button size="sm" variant="primary" data-testid="automation-create" disabled={!name.trim() || !prompt.trim()} onClick={create}>
+            Add automation
+          </Button>
+        </div>
+      </div>
+      {list.length === 0 ? (
+        <p className="vc-engine__empty" data-testid="automation-empty">No automations yet.</p>
+      ) : (
+        <div className="vc-engine__files">
+          {list.map((task) => (
+            <div className="vc-engine__row" key={task.id} data-testid="automation-row" data-automation={task.id}>
+              <Switch
+                label={task.name}
+                hint={`${scheduleLabel(task)} · ${task.prompt}`}
+                checked={task.enabled}
+                onChange={(next) => onChange?.(list.map((entry) => (entry.id === task.id ? { ...entry, enabled: next } : entry)))}
+              />
+              <Button size="sm" variant="ghost" data-testid="automation-run" onClick={() => onRun?.(task)}>
+                Run now
+              </Button>
+              <IconButton
+                icon="trash"
+                label={`Remove ${task.name}`}
+                size="sm"
+                onClick={() => onChange?.(list.filter((entry) => entry.id !== task.id))}
+              />
+            </div>
+          ))}
+        </div>
       )}
     </>
   )

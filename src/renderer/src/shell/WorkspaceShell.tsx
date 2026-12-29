@@ -14,6 +14,10 @@ import {
   defaultEngineSettings,
   engineSettingsFrom,
   pruneSkillSwitches,
+  automationDue,
+  loadAutomations,
+  saveAutomations,
+  type Automation,
   type ThemeChoice,
   type WorkspaceEngineSettings,
   type WorkspaceSearchResult,
@@ -154,6 +158,7 @@ export function WorkspaceShell() {
   const [section, setSection] = useState<SidebarSection>('chats')
   const [query, setQuery] = useState('')
   const [searchResults, setSearchResults] = useState<WorkspaceSearchResult[]>([])
+  const [automations, setAutomations] = useState<Automation[]>(() => loadAutomations())
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [reviewSessionId, setReviewSessionId] = useState<string | null>(null)
@@ -232,6 +237,57 @@ export function WorkspaceShell() {
       window.clearTimeout(timer)
     }
   }, [query, ws.sessions])
+
+  useEffect(() => {
+    saveAutomations(automations)
+  }, [automations])
+
+  // Local automation scheduler while the shell is open.
+  useEffect(() => {
+    const runTask = (task: Automation): void => {
+      const session = ws.sessions.find((entry) => entry.id === ws.activeSessionId) ?? ws.sessions[0]
+      if (!session) {
+        toast.push(`Automation “${task.name}” skipped — no chat is open.`, 'warn')
+        return
+      }
+      const desk = deskFor(session.id)
+      void desk.send(task.prompt).then((result) => {
+        if (!result.ok) {
+          toast.push(`Automation “${task.name}” failed: ${result.error ?? 'could not send'}`, 'err')
+          return
+        }
+        setAutomations((current) =>
+          current.map((entry) => (entry.id === task.id ? { ...entry, lastRunAt: Date.now() } : entry))
+        )
+        toast.push(`Automation “${task.name}” sent.`, 'ok')
+      })
+    }
+    const timer = window.setInterval(() => {
+      const now = Date.now()
+      for (const task of automations) {
+        if (automationDue(task, now)) runTask(task)
+      }
+    }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [automations, ws.activeSessionId, ws.sessions, deskFor, toast])
+
+  const runAutomationNow = (task: Automation): void => {
+    const session = ws.sessions.find((entry) => entry.id === ws.activeSessionId) ?? ws.sessions[0]
+    if (!session) {
+      toast.push(`Automation “${task.name}” skipped — no chat is open.`, 'warn')
+      return
+    }
+    void deskFor(session.id).send(task.prompt).then((result) => {
+      if (!result.ok) {
+        toast.push(`Automation “${task.name}” failed: ${result.error ?? 'could not send'}`, 'err')
+        return
+      }
+      setAutomations((current) =>
+        current.map((entry) => (entry.id === task.id ? { ...entry, lastRunAt: Date.now() } : entry))
+      )
+      toast.push(`Automation “${task.name}” sent.`, 'ok')
+    })
+  }
 
   // ⌘K / Ctrl-K opens the command palette from anywhere in the shell.
   useEffect(() => {
@@ -622,6 +678,9 @@ export function WorkspaceShell() {
         onTheme={(theme: ThemeChoice) => void controller.setTheme(theme)}
         onFontScale={(scale) => void controller.setFontScale(scale)}
         onSandbox={(enabled) => void controller.setSandbox(enabled)}
+        automations={automations}
+        onAutomationsChange={setAutomations}
+        onRunAutomation={runAutomationNow}
         onModelContext={(modelId, tokens) => void controller.setModelContext(modelId, tokens)}
         onOpenPermissions={() => {
           setSettingsOpen(false)

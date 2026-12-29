@@ -45,6 +45,22 @@ export const BUILTIN_COMMANDS: readonly SlashCommand[] = [
   },
   { name: 'stop', description: 'Stop the active turn', source: 'builtin' },
   {
+    name: 'goal',
+    description: 'Set an objective and work until it is met',
+    args: '<objective>',
+    source: 'builtin',
+    template:
+      'Goal for this session: $ARGUMENTS\n\nWork toward this goal across turns until it is demonstrably achieved. Before finishing, state the evidence that proves the goal is met; if blocked, explain exactly what is needed.'
+  },
+  {
+    name: 'loop',
+    description: 'Run a recurring prompt on a schedule',
+    args: '<prompt>',
+    source: 'builtin',
+    template:
+      'Create a local automation for this recurring task (while VibeCode2 is open): $ARGUMENTS\n\nIf a scheduled task cannot be created directly, tell the user the exact Settings → Automations entry to add (name, prompt and cadence).'
+  },
+  {
     name: 'init',
     description: 'Draft or improve AGENTS.md for this repository',
     args: '[extra instructions]',

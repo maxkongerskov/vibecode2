@@ -135,3 +135,15 @@ export {
   type ProjectDocKind,
   type WorkspaceSearchResult
 } from './workspace-bridge'
+
+export {
+  AUTOMATION_STORAGE_KEY,
+  automationDue,
+  formatAutomationTime,
+  loadAutomations,
+  parseTimeOfDay,
+  saveAutomations,
+  scheduleLabel,
+  type Automation,
+  type AutomationFrequency
+} from './automations'

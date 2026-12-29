@@ -23,6 +23,7 @@ import {
 } from '@modules/session'
 import {
   AgentsPanel,
+  AutomationsPanel,
   BrowserPanel,
   ComputerUsePanel,
   HooksPanel,
@@ -40,6 +41,7 @@ export type SettingsGroup =
   | 'skills'
   | 'mcp'
   | 'agents'
+  | 'automations'
   | 'memory'
   | 'browser'
   | 'computer'
@@ -64,6 +66,9 @@ export interface SettingsSheetProps {
   onTheme(theme: ThemeChoice): void
   onFontScale(scale: WorkspaceFontScale): void
   onSandbox(enabled: boolean): void
+  automations?: import('@modules/session').Automation[]
+  onAutomationsChange?(tasks: import('@modules/session').Automation[]): void
+  onRunAutomation?(task: import('@modules/session').Automation): void
   onModelContext(modelId: string, tokens: number | null): void
   onOpenPermissions(): void
   onClearBrowse(projectRoot: string): void
@@ -116,6 +121,7 @@ const GROUPS: GroupMeta[] = [
   { id: 'skills', label: 'Skills', icon: 'bolt', needsProject: true },
   { id: 'mcp', label: 'MCP', icon: 'external', needsProject: true },
   { id: 'agents', label: 'Agents', icon: 'bolt', needsProject: true },
+  { id: 'automations', label: 'Automations', icon: 'bolt' },
   { id: 'memory', label: 'Memory', icon: 'focus', needsProject: true },
   { id: 'browser', label: 'Browser', icon: 'external', needsProject: true },
   { id: 'computer', label: 'Computer', icon: 'eye', needsProject: true },
@@ -164,6 +170,9 @@ export function SettingsSheet({
   onTheme,
   onFontScale,
   onSandbox,
+  automations,
+  onAutomationsChange,
+  onRunAutomation,
   onModelContext,
   onOpenPermissions,
   onClearBrowse
@@ -542,6 +551,14 @@ export function SettingsSheet({
         return <McpPanel {...panelProps} />
       case 'agents':
         return <AgentsPanel projectRoot={projectRoot} />
+      case 'automations':
+        return (
+          <AutomationsPanel
+            automations={automations}
+            onChange={onAutomationsChange}
+            onRun={onRunAutomation}
+          />
+        )
       case 'memory':
         return <MemoryPanel {...panelProps} />
       case 'browser':

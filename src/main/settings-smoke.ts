@@ -411,7 +411,7 @@ export async function runSettingsSmoke(win: BrowserWindow): Promise<void> {
       ['desk ready', deskReady],
       ['first turn ended', sentFirst && turnOne],
       ['settings sheet open', sheetOpen],
-      ['thirteen groups in the rail', connection.rail.length === 13 && connection.rail.includes('agents') && connection.rail.includes('computer')],
+      ['fourteen groups in the rail', connection.rail.length === 14 && connection.rail.includes('agents') && connection.rail.includes('computer') && connection.rail.includes('automations')],
       ['endpoint shown', endpointShown],
       ['a key was already stored for the backend', connection.keySet === 'true'],
       ['forgetting the key cleared it', keyForgotten],
