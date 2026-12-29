@@ -14,7 +14,7 @@ enum SecretRedactor {
             // Authorization header / Bearer token; 16+ token chars avoids ordinary prose.
             (#"(\bBearer\s+)[A-Za-z0-9._~+/-]{16,}=*"#, [.caseInsensitive], "$1[REDACTED:bearer]"),
             // OpenAI / Anthropic style `sk-` keys (including sk-proj- / sk-ant- / sk-live-).
-            (#"\bsk-(?:(?:proj|ant|live)-)?[A-Za-z0-9_-]{16,}\b"#, [], "[REDACTED:api-key]"),
+            (#"\bsk-(?:(?:proj|ant|live)-)?[A-Za-z0-9_-]{12,}\b"#, [], "[REDACTED:api-key]"),
             // GitHub classic and fine-grained personal access tokens.
             (#"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"#, [], "[REDACTED:github-token]"),
             // Slack bot/user/app/refresh/session tokens and incoming webhook URLs.

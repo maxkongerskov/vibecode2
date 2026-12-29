@@ -1,35 +1,5 @@
 import Foundation
 
-/// Redacts obvious secret-bearing tokens from audit reasons and failure previews. This is a
-/// last-resort guard for logs and refusal messages, not a general data-loss filter on tool output.
-enum SecretRedactor {
-    private static let rules: [(NSRegularExpression, String)] = {
-        let specs: [(String, String)] = [
-            ("(?i)\\bBearer\\s+[A-Za-z0-9._~+/=-]{8,}", "Bearer [REDACTED]"),
-            ("\\bsk-[A-Za-z0-9_-]{8,}", "sk-[REDACTED]"),
-            ("\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}", "[REDACTED]"),
-            ("\\bgithub_pat_[A-Za-z0-9_]{20,}", "[REDACTED]"),
-            ("\\bxox[baprs]-[A-Za-z0-9-]{10,}", "[REDACTED]"),
-            ("\\bAKIA[0-9A-Z]{16}\\b", "[REDACTED]"),
-            ("(?i)\\b(api[_-]?key|access[_-]?token|secret|password)\\b(\\s*[=:]\\s*)[\"']?[A-Za-z0-9._~+/=-]{8,}", "$1$2[REDACTED]")
-        ]
-        return specs.compactMap { pattern, template in
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
-            return (regex, template)
-        }
-    }()
-
-    static func redact(_ text: String) -> String {
-        guard !text.isEmpty else { return text }
-        var output = text
-        for (regex, template) in rules {
-            let range = NSRange(output.startIndex..., in: output)
-            output = regex.stringByReplacingMatches(in: output, options: [], range: range, withTemplate: template)
-        }
-        return output
-    }
-}
-
 /// Bounded output for MCP tool results: trims every text block with the same UTF-8-safe
 /// head+tail elision used for shell output, leaving image and other binary blocks untouched.
 enum MCPOutputBudget {

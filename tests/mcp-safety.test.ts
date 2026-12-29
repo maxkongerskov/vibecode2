@@ -166,8 +166,8 @@ describe('generic stdio MCP proxy safety', () => {
       expect(proxy.responses.get(1)?.result?.content?.[0]?.text).toContain('element_disabled')
       const refused = proxy.responses.get(2)?.result?.content?.[0]?.text ?? ''
       expect(refused).toContain('Refusing to repeat the identical MCP `fail` call')
-      expect(refused).toContain('Bearer [REDACTED]')
-      expect(refused).toContain('sk-[REDACTED]')
+      expect(refused).toContain('Bearer [REDACTED:bearer]')
+      expect(refused).toContain('[REDACTED:api-key]')
       expect(refused).not.toContain('supersecret123456')
       expect(refused).not.toContain('sk-live-secret123456')
       // The changed call clears the lock and reaches the server; the refused call never did.
@@ -175,7 +175,7 @@ describe('generic stdio MCP proxy safety', () => {
 
       const auditText = readFileSync(audit, 'utf8')
       expect(auditText).toContain('Refusing to repeat the identical MCP `fail` call')
-      expect(auditText).toContain('[REDACTED]')
+      expect(auditText).toContain('[REDACTED')
       expect(auditText).not.toContain('supersecret123456')
       expect(auditText).not.toContain('sk-live-secret123456')
       expect(auditText).not.toContain('sk-argsecret123456')
@@ -209,7 +209,7 @@ describe('generic stdio MCP proxy safety', () => {
       expect(allowed).toContain('"confirmation_policies":{"computer_use":"allow"}')
       const refused = proxy.responses.get(3)?.result?.content?.[0]?.text ?? ''
       expect(refused).toContain('Refusing to repeat the identical cua_driver `fail` call')
-      expect(refused).toContain('Bearer [REDACTED]')
+      expect(refused).toContain('Bearer [REDACTED:bearer]')
 
       const auditText = readFileSync(audit, 'utf8')
       expect(auditText).toContain('"decision":"allow","reason":"","timestamp"')
