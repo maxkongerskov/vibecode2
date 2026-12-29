@@ -1,0 +1,86 @@
+import AgentCore
+import Foundation
+
+/// Apply the final wire budget after AgentCore has assembled tools, memory,
+/// reminders and structural compaction. The persisted transcript stays intact.
+struct PlannedBackend: InferenceBackend {
+    let base: any InferenceBackend
+    let plan: ContextPlanner
+    var identifier: BackendIdentifier { base.identifier }
+    func listModels() async throws -> [ModelDescriptor] { try await base.listModels() }
+    func warmUp(model: ModelDescriptor) async throws { try await base.warmUp(model: model) }
+    func unload(model: ModelDescriptor) async throws { try await base.unload(model: model) }
+    func cancel(streamID: UUID) async { await base.cancel(streamID: streamID) }
+
+    func stream(request: ChatRequest) -> AsyncThrowingStream<ChatChunk, Error> {
+        var groups = [[ChatMessage]]()
+        var reminders = Set<String>()
+        var calls = Set<String>()
+        var required = Set<Int>()
+        var lastUser: Int?
+        var system = 0
+        for var message in request.messages {
+            if message.isWireOnlySystemReminder && !reminders.insert(message.content).inserted { continue }
+            if message.role == .tool {
+                guard let id = message.toolCallID, calls.remove(id) != nil else { continue }
+                message.content = OutputBudget.trim(message.content, maxBytes: plan.toolBytes)
+                groups[groups.count - 1].append(message)
+                continue
+            }
+            calls = Set(message.toolCalls.map(\.id))
+            if message.role == .system {
+                system += ChatLoop.estimateMessageTokens(message)
+                required.insert(groups.count)
+            } else if message.role == .user && !message.isWireOnlySystemReminder { lastUser = groups.count }
+            groups.append([message])
+        }
+        if let lastUser { required.insert(lastUser) }
+        if let last = groups.indices.last { required.insert(last) }
+        let costs = groups.map { group in
+            group[0].role == .system ? 0 : ChatLoop.estimateTotalTokens(systemPromptTokens: 0, messages: group)
+        }
+        let budget = plan.schemaBudget(system: system, pinned: required.reduce(0) { $0 + costs[$1] })
+        let encoder = JSONEncoder()
+        let priority = ["tool_search", "read_file", "grep_code", "edit_file", "write_file", "run_shell"]
+        let ranked = request.tools.indices.sorted {
+            (priority.firstIndex(of: request.tools[$0].name) ?? priority.count) <
+                (priority.firstIndex(of: request.tools[$1].name) ?? priority.count)
+        }
+        var schemas = 0
+        var included = Set<Int>()
+        for i in ranked {
+            guard let bytes = try? encoder.encode(request.tools[i]).count else { continue }
+            let cost = (bytes + 3) / 4 + 10
+            if schemas + cost <= budget { included.insert(i); schemas += cost }
+        }
+        let tools = included.sorted().map { request.tools[$0] }
+        guard let selected = plan.retain(costs: costs, system: system, schemas: schemas, required: required) else {
+            return AsyncThrowingStream { $0.finish(throwing: ToolError.execution("Context budget exhausted: required messages and tools exceed the input window")) }
+        }
+        var sampling = request.sampling
+        sampling.maxTokens = min(sampling.maxTokens ?? plan.output, plan.output)
+        return base.stream(request: ChatRequest(model: request.model, messages: selected.flatMap { groups[$0] },
+            tools: tools, sampling: sampling, streamID: request.streamID, thinking: request.thinking))
+    }
+}
+
+actor TurnCallBudget {
+    private var remaining: Int
+    private let limit: Int
+    private var stopped = false
+
+    init(_ limit: Int) { self.limit = limit; remaining = limit }
+
+    func accept(_ event: LoopEvent) -> LoopEvent {
+        // AgentLoop awaits assistantMessage before dispatch, then pairs each
+        // cancelled invocation with a synthetic result. Reject a batch atomically.
+        if case .toolResult = event, !stopped { remaining -= 1 }
+        if case .assistantMessage(let message) = event, message.toolCalls.count > remaining { stopped = true }
+        if !stopped && remaining == 0 { stopped = true }
+        if stopped && !Task.isCancelled {
+            withUnsafeCurrentTask { $0?.cancel() }
+        }
+        if case .finished = event, stopped { return .finished(reason: "tool call limit (\(limit))") }
+        return event
+    }
+}

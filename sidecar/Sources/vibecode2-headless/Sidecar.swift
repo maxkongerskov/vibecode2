@@ -889,6 +889,11 @@ actor Sidecar {
             hostBlocks.append(extraSkills)
         }
         config.hostSystemPrompt = hostBlocks.joined(separator: "\n\n")
+        let plan = ContextPlanner(window: model.contextLength, compact: modelProfile == .compactLocal,
+                                  threshold: config.contextBudgetTokens)
+        config.contextBudgetTokens = plan.trigger
+        config.maxIterations = min(config.maxIterations, plan.maxSteps)
+        let calls = TurnCallBudget(plan.maxCalls)
         let sampling = prepared.sampling
         let conversation = snapshot.conversation
         // Vision image attachments: AgentCore downscales and encodes only real raster files,
@@ -897,14 +902,14 @@ actor Sidecar {
             fromPaths: imagePaths.map { path in (path: path, displayName: nil) },
             maxImages: VisionImageEncoder.maxImagesPerMessage)
         let work = Task {
-            let loop = AgentLoop(backend: backend, model: model, config: config)
+            let loop = AgentLoop(backend: PlannedBackend(base: backend, plan: plan), model: model, config: config)
             return try await loop.run(
                 userMessage: text,
                 conversation: conversation,
                 sampling: sampling,
                 images: images
             ) { loopEvent in
-                emitter.emit(loopEvent: loopEvent)
+                emitter.emit(loopEvent: await calls.accept(loopEvent))
             }
         }
         return try await withTaskCancellationHandler {

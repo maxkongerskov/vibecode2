@@ -2063,6 +2063,24 @@ const MARKER_TS_ERROR = [
   "process.exit(1)"
 ].join('\n')
 
+describe('context planner', () => {
+  it.each([24, 25])('stops at the call budget with paired results for a batch of %i', async size => {
+    const calls = Array.from({ length: size }, (_, index) => ({ toolCall: {
+      index, id: `budget_${index}`, name: 'read_file', arguments: JSON.stringify({ path: 'app.ts' })
+    } }))
+    const scenario = await startScenario([{ chunks: [...calls, { finish: 'tool_calls' }] }], 'yolo')
+    try {
+      await runTurn(scenario.client, 3, 'Read the files')
+      const events = scenario.client.transcript
+      expect(events.find(m => m.type === 'turn.finished')).toMatchObject({ reason: 'tool call limit (24)' })
+      expect(events.filter(m => m.type === 'tool.started')).toHaveLength(size === 24 ? 24 : 0)
+      expect(events.filter(m => m.type === 'tool.result').map(m => m.invocation.id)).toEqual(calls.map(c => c.toolCall.id))
+    } finally {
+      await scenario.finish()
+    }
+  })
+})
+
 describe('post-edit LSP', () => {
   function call(id: string, name: string, args: object): MockReply {
     return { chunks: [{ toolCall: { id, name, arguments: JSON.stringify(args) } }, { finish: 'tool_calls' }] }
