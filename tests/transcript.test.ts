@@ -312,7 +312,9 @@ describe('transcript renderer (SSR)', () => {
     expect(html).toContain('List directory…')
     expect(html).not.toContain('vc-tool__body')
     expect(html).not.toContain('data-tone="usage"')
-    expect(html).toContain('Done')
+    expect(html).toContain('class="vc-turn"')
+    expect(html).toContain('data-reason="stop"')
+    expect(html).not.toContain('>Done<')
     expect(html).toContain('data-testid="turn-tokens"')
   })
 
@@ -322,6 +324,7 @@ describe('transcript renderer (SSR)', () => {
     expect(html).toContain('Arguments')
     expect(html).toContain('hello.txt')
     expect(html).toContain('data-tone="usage"')
+    expect(html).toContain('Done')
     expect(html).toContain('140 in · 17 out')
   })
 

@@ -1574,3 +1574,73 @@
 .vc-computer-group__rows .vc-tool {
   animation: none;
 }
+
+/* ── Calm turn groups (Claude Desktop-style hover metadata) ─────────────────── */
+
+.vc-turn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vc-space-3);
+  min-width: 0;
+}
+
+.vc-turn > * {
+  min-width: 0;
+}
+
+/* Thinking stays out of the resting transcript; Verbose still opens its details. */
+.vc-transcript:not([data-verbosity='verbose']) .vc-turn .vc-block--thinking,
+.vc-transcript:not([data-verbosity='verbose']) .vc-turn .vc-thinking {
+  display: none;
+}
+
+/* A normal completion footer is invisible until the turn is hovered/focused. While
+   hidden it takes no vertical slot, so the resting transcript is just the prose. */
+.vc-turn > .vc-turn-footer[data-reason='stop'] {
+  opacity: 0;
+  height: 0;
+  margin-top: calc(-1 * var(--vc-space-3));
+  padding: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.vc-turn:hover > .vc-turn-footer[data-reason='stop'],
+.vc-turn:focus-within > .vc-turn-footer[data-reason='stop'] {
+  opacity: 0.78;
+  height: auto;
+  margin-top: 2px;
+  pointer-events: auto;
+}
+
+.vc-turn:hover > .vc-turn-footer[data-reason='stop']:hover,
+.vc-turn > .vc-turn-footer[data-reason='stop']:focus-within {
+  opacity: 1;
+}
+
+.vc-turn-footer__fork {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vc-muted);
+  cursor: pointer;
+}
+
+.vc-turn-footer__fork:hover,
+.vc-turn-footer__fork:focus-visible {
+  background: var(--vc-surface-hover);
+  color: var(--vc-ink);
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vc-turn-footer {
+    transition: none;
+  }
+}

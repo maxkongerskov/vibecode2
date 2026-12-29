@@ -1,7 +1,7 @@
 // Transcript renderer — one component per block kind, memoised on the block object.
 // Structural sharing in blocks.ts means an arriving text.delta re-renders only the
 // streaming prose; every earlier row is skipped by React.memo identity comparison.
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Badge, Button, Icon, type BadgeTone, type IconName } from '@modules/design-system'
 import type { ApprovalDecision, PatchDecision } from '@modules/protocol'
 import { suggestionForApproval, suggestionLabel, type PermissionRule } from '@modules/permissions'
@@ -652,9 +652,10 @@ const TurnFooterView = memo(function TurnFooterView({
   const duration = formatDuration(block.durationMs)
   const total = block.promptTokens + block.completionTokens
   const model = block.model ?? modelName
+  const normalStop = block.reason === 'stop'
   return (
     <div className="vc-turn-footer" data-block="footer" data-reason={block.reason}>
-      <Badge tone={meta.tone}>{meta.label}</Badge>
+      {!normalStop || verbosity === 'verbose' ? <Badge tone={meta.tone}>{meta.label}</Badge> : null}
       <span className="vc-turn-footer__meta">
         {duration ? <span>{duration}</span> : null}
         {total > 0 ? (
@@ -675,9 +676,10 @@ const TurnFooterView = memo(function TurnFooterView({
           className="vc-turn-footer__fork"
           data-testid="fork-turn"
           title="Fork a new chat from this turn"
+          aria-label="Fork a new chat from this turn"
           onClick={() => onFork(block.turnId)}
         >
-          Fork
+          <Icon name="git-branch" size={14} />
         </button>
       ) : null}
     </div>
@@ -931,7 +933,7 @@ export function Transcript({
       <div className="vc-transcript__inner">
         {(() => {
           const visible = state.blocks.filter((block) => !isBlockHidden(block, view))
-          const rows: ReactNode[] = []
+          const entries: Array<{ key: string; turnId: string; node: ReactNode }> = []
           for (let index = 0; index < visible.length; index += 1) {
             const block = visible[index]!
             if (isComputerTool(block)) {
@@ -940,18 +942,43 @@ export function Transcript({
                 index += 1
                 run.push(visible[index] as ToolBlock)
               }
-              rows.push(
-                <ComputerActivityView
-                  key={`computer-${run[0]!.id}`}
-                  blocks={run}
-                  verbosity={verbosity}
-                  actions={actions}
-                  modelName={modelName}
-                />
-              )
+              entries.push({
+                key: `computer-${run[0]!.id}`,
+                turnId: run[0]!.turnId,
+                node: (
+                  <ComputerActivityView
+                    blocks={run}
+                    verbosity={verbosity}
+                    actions={actions}
+                    modelName={modelName}
+                  />
+                )
+              })
             } else {
-              rows.push(renderBlock(block, verbosity, actions, modelName))
+              entries.push({
+                key: block.id,
+                turnId: block.turnId,
+                node: renderBlock(block, verbosity, actions, modelName)
+              })
             }
+          }
+          // Group each turn so its quiet metadata (thinking, footer/actions) can reveal on
+          // hover without cluttering the resting transcript.
+          const rows: ReactNode[] = []
+          for (let index = 0; index < entries.length; index += 1) {
+            const turnId = entries[index]!.turnId
+            const group = [entries[index]!]
+            while (index + 1 < entries.length && entries[index + 1]!.turnId === turnId) {
+              index += 1
+              group.push(entries[index]!)
+            }
+            rows.push(
+              <div className="vc-turn" data-turn={turnId} key={`turn-${turnId}-${index}`}>
+                {group.map((entry) => (
+                  <Fragment key={entry.key}>{entry.node}</Fragment>
+                ))}
+              </div>
+            )
           }
           return rows
         })()}
