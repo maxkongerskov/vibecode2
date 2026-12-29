@@ -3,8 +3,8 @@
 **The desk for your own models.**
 
 VibeCode2 is a desktop coding agent for local models. Electron + TypeScript shell, React
-surface, and VibeCoder's `AgentCore` (Swift) as a pinned sidecar. No cloud models, no cloud
-telemetry.
+surface, and VibeCoder's `AgentCore` (Swift) as a pinned sidecar. Local by default; named
+cloud providers are explicit opt-in, and there is no telemetry.
 
 > Working name and working tagline — both are open decisions in DIRECTION §10.
 

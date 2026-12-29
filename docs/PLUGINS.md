@@ -1,19 +1,30 @@
 # Declarative plugins
 
-VibeCode2 plugins are **data-only bundles** stored in the bound project:
+VibeCode2 plugins are **declarative bundles with optional managed executable tools** stored
+in the bound project:
 
 ```text
 .vibecoder/plugins/<id>/
-  plugin.json                 optional metadata + hooks/MCP declarations
+  plugin.json                 optional metadata + tools/hooks/MCP declarations
   commands/*.md               slash commands (/name) expanded by the composer
   agents/*.md                 custom task subagents
   skills/<name>/SKILL.md      model-invocable skills
+  bin/<tool>                  optional executable referenced by plugin.json tools[]
 ```
 
 `<id>` is the folder name and must match `^[a-z0-9][a-z0-9_-]{0,63}$`. `plugin.json` is
-optional; when present it may carry `name`, `description`, `hooks` and `mcp` arrays in the
-same shape as `settings.update` (so bundle ids stay lowercase and path-safe). No executable
-JavaScript, binaries or arbitrary code loading is supported — Markdown and JSON only.
+optional; when present it may carry `name`, `description`, `tools`, `hooks` and `mcp` arrays
+in the same shape as `settings.update` (so bundle ids stay lowercase and path-safe).
+
+Executable tools are opt-in and bounded: each entry declares a bundle-relative `command`,
+optional `args`, a closed scalar `inputSchema` (string/integer/number/boolean properties and
+string enums, `additionalProperties: false`), `timeoutSeconds` (1–60, default 10), `maxBytes`
+(≤ 65,536, default 8,192) and `maxStderrBytes` (≤ 16,384, default 2,048). Input arrives as
+JSON on stdin; the tool must print a JSON object `{"content": "...", "isError"?: bool}` on
+stdout. Execution goes through normal permission/approval routing (Plan refuses it), runs in
+a managed process group, receives only `PATH`, `LANG` and `TMPDIR`, and is killed on
+timeout/cancel. Shell/SDK-level arbitrary code loading is not supported beyond these
+declared entries.
 
 ## What loads
 

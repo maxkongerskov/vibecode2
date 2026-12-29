@@ -35,13 +35,13 @@ engineering**.
 | # | Category | What "good" means | Current VibeCode2 status |
 | --- | --- | --- | --- |
 | 1 | **Agent loop & control flow** | turn lifecycle, stop detection, continuation, cancellation, live steering, budget caps | Strong: loop, stop policies, steer, cancel, background jobs |
-| 2 | **Context engineering** | model-aware prompt, context assembly, compaction, output budgets, memory, resume | Medium-strong: budget/compaction plus model-aware harness profiles (compact local vs frontier) in the sidecar; compact focus UX and model-specific tool/iteration budgets still missing |
-| 3 | **Tool orchestration** | typed schemas, discovery, parallel/serial dispatch, MCP lifecycle, capability gating | Strong, but generic MCP output budgeting and cross-provider recovery need hardening |
-| 4 | **Permissions & safety** | modes, rules, approvals, sandbox, path confinement, prompt-injection boundaries, audit | Strong: policy guard, CUA allow/deny, audit; secrets/prompt-injection testing thinner |
-| 5 | **Verification & code intelligence** | edit verification, build/test loop, LSP diagnostics, diff review, evidence | Medium-strong: model-callable `project_diagnostics` (TS `tsc --noEmit`, Python syntax compile, Swift package build) with capped `file:line` output and Plan/Ask gates, plus UI tsc panel and build guards; real LSP diagnostics and automatic post-edit push missing |
-| 6 | **Evaluation & benchmarking** | scripted conformance, real-model task suite, scorecards, regression gates | Improving: 33 scripted offline tasks plus an opt-in live/local-model runner with natural-prompt tasks and JSON/Markdown scorecards; published cross-model live scorecards and long-horizon tasks still missing |
-| 7 | **Extensibility** | skills, hooks, plugins, custom commands, custom tools, MCP OAuth/tasks | Strong: declarative plugin bundles (commands/agents/skills/hooks/MCP) with path confinement, provenance and task discovery; skills, hooks, MCP; plugin custom executable tools and SDK surface missing |
-| 8 | **Interop & runtime APIs** | NDJSON protocol, ACP/app-server streaming, auth, session lifecycle, replay | Good: streaming ACP updates/cancel/approval + local API; full session fork/resume ACP still missing |
+| 2 | **Context engineering** | model-aware prompt, context assembly, compaction, output budgets, memory, resume | Strong in sidecar: deterministic profile planner (output reserve, tool-result cap, schema pruning, history retention, compaction trigger, max steps/call batches), `/compact [focus]`, final-wire audit via `VIBECODE2_CONTEXT_AUDIT`; engine-owned resumable turn state still missing |
+| 3 | **Tool orchestration** | typed schemas, discovery, parallel/serial dispatch, MCP lifecycle, capability gating | Strong: built-ins, generic MCP proxy, CUA policy proxy, managed plugin executable tools; nested call accounting/coordinated cancellation qualification remains |
+| 4 | **Permissions & safety** | modes, rules, approvals, sandbox, path confinement, prompt-injection boundaries, audit | Strong: policy guard, CUA allow/deny, plugin approvals, approximation-free ACP decision typing, independent cloud opt-in, audit; instruction-isolation coverage thinner |
+| 5 | **Verification & code intelligence** | edit verification, build/test loop, LSP diagnostics, diff review, evidence | Strong: model-callable `project_diagnostics` plus real versioned LSP diagnostics after approved mutations (host-configured executable via `VIBECODE2_LSP_<LANGUAGE>`), Plan/Ask gates and build guards; auto-discovery of language servers still missing |
+| 6 | **Evaluation & benchmarking** | scripted conformance, real-model task suite, scorecards, regression gates | Improving: 33 scripted offline tasks, opt-in live/local runner and offline long-horizon repair suite (`--long-horizon`); published cross-model live scorecards and sustained endurance remain missing |
+| 7 | **Extensibility** | skills, hooks, plugins, custom commands, custom tools, MCP OAuth/tasks | Strong: declarative plugin bundles plus executable custom tools with scalar schemas, process budgets, approvals and provenance; stable SDK/version negotiation remains missing |
+| 8 | **Interop & runtime APIs** | NDJSON protocol, ACP/app-server streaming, auth, session lifecycle, replay | Good: ACP streaming, cancel, approvals with settlement acknowledgement, durable cursor journal, fork and replay; exactly-once command execution qualification remains |
 | 9 | **Computer/browser automation** | target binding, visible foreground, app policy, approvals, screenshots/activity | Strong start: CUA proxy policy, foreground launch, grouped activity, audit |
 | 10 | **Human-in-the-loop UX** | calm transcript, approval clarity, steer/queue feedback, checkpoints, accessibility | Improving: hover metadata + Steer button + groups; steer feedback and some polish remain |
 | 11 | **Persistence & recovery** | checkpoints, rewind, fork, worktrees, crash recovery, export | Strong: turn checkpoints, fork, worktrees, restore |
@@ -57,16 +57,16 @@ Benchmark modes:
 
 ## 3. What we are still missing (priority order)
 
-1. **Real-model scorecards** — the opt-in live runner and natural-prompt suite exist, but scorecards still need to be run and published against local Unsloth/Qwen and a cloud model; long-horizon repair tasks are also still missing.
-2. **Model-aware harness budgets** — the sidecar now adapts prompt guidance for compact local vs frontier/cloud models from model metadata; model-specific tool/iteration budgets and compact focus UX remain.
-3. **Compaction UX** — `/compact [focus]`, preserve instructions, archived transcript access, visible compaction summary.
-4. **True LSP code intelligence** — language-server diagnostics (TS/Swift/Python/Rust) and automatic post-edit diagnostics fed back to the model beyond the model-callable `project_diagnostics` command checks.
-5. **Generic MCP hardening** — output budgets, repeat guard for all MCP servers (not only CUA), health/retry visibility.
-6. **Safety depth** — secret redaction, prompt-injection/instruction-hierarchy tests, denial/audit review.
-7. **Extensibility** — plugin-provided custom tools and a stable local SDK surface.
-8. **Full ACP/session lifecycle** — create/resume/fork/close sessions and approvals with exact IDs, not only the active chat.
-9. **HITL polish** — visible "Steer queued/delivered" status, queued-vs-steer clarity, keyboard/accessibility pass.
-10. **Distribution** — Developer ID signing/notarization, updater verification, clean-machine live smoke.
+1. **Execution integrity and recovery** — engine-owned resumable turn state, effect reconciliation, durable checkpoint outcomes, single terminal-outcome contract; tracked in `Astra.md`.
+2. **Real-model scorecards** — the opt-in live runner and natural-prompt suite exist; publish fixed-hardware scorecards and sustained 100-turn endurance.
+3. **LSP auto-discovery** — post-edit LSP diagnostics require host-configured `VIBECODE2_LSP_<LANGUAGE>` executables; add safe discovery/settings for TS/Swift/Python/Rust.
+4. **Context accounting contract** — unify AgentCore and sidecar budget calculations behind one measured wire-contract test matrix.
+5. **Safety depth** — instruction-isolation/fixture coverage across file/web/MCP/plugin outputs and provenance audit.
+6. **Extensibility SDK** — stable plugin/SDK version negotiation and third-party conformance fixtures.
+7. **ACP exactness** — exactly-once command execution, journal retention/deletion policy, multi-reader qualification.
+8. **HITL/accessibility** — keyboard-only approval/restore, 200% zoom, VoiceOver and contrast checks.
+9. **Distribution** — Developer ID signing/notarization, updater rollback, clean-machine live smoke, Intel/low-RAM qualification.
+10. **Storage/operations** — single-instance store locking, migration matrix, docs/claim corrections, test-flakiness cleanup.
 
 ## 4. The Super Ultra Prompt (copy-ready)
 

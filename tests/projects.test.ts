@@ -182,6 +182,67 @@ describe('WorkspaceStore', () => {
     expect(reopened.conversationFile('../bad')).toBeNull()
   })
 
+  it('loads archived v1 files with safe defaults and tolerates malformed optional rows', () => {
+    const dir = scratch('vc2-store-upgrade-')
+    const projectRoot = join(dir, 'project')
+    mkdirSync(projectRoot, { recursive: true })
+    writeFileSync(
+      join(dir, 'settings.json'),
+      JSON.stringify({ version: 1, settings: { backend: { kind: 'lmStudio' }, theme: 'light', legacyKey: true } })
+    )
+    writeFileSync(
+      join(dir, 'sessions.json'),
+      JSON.stringify({
+        version: 1,
+        sessions: [
+          {
+            id: 's-legacy',
+            title: 'Legacy chat',
+            projectId: 'p-legacy',
+            projectRoot,
+            workdir: projectRoot,
+            worktree: null,
+            backend: { kind: 'ollama' },
+            modelId: 'old-model',
+            modes: { think: 'low', verbose: 'standard', focus: false, permission: 'build' },
+            createdAt: 1,
+            updatedAt: 2,
+            legacyField: 'kept-out',
+            preview: 'legacy',
+            turns: 1
+          }
+        ]
+      })
+    )
+    writeFileSync(
+      join(dir, 'permissions.json'),
+      JSON.stringify({ version: 1, projects: { [projectRoot]: [{ kind: 'ask', tool: 'run_shell' }] } })
+    )
+    writeFileSync(
+      join(dir, 'blocked.json'),
+      JSON.stringify({
+        version: 1,
+        entries: [
+          {
+            id: 'ok', timestamp: '2026-01-02T03:04:05Z', tool: 'run_shell', subject: 'touch x',
+            reason: 'plan', outcome: 'denied', projectRoot
+          },
+          { broken: true }
+        ]
+      })
+    )
+    const store = new WorkspaceStore(dir)
+    const snapshot = store.load()
+    expect(snapshot.ok).toBe(true)
+    expect(snapshot.settings).toMatchObject({ backend: { kind: 'lmStudio' }, theme: 'light', sandbox: true, allowCloudProviders: false })
+    expect(snapshot.sessions).toHaveLength(1)
+    expect(snapshot.sessions[0]).toMatchObject({ id: 's-legacy', title: 'Legacy chat', turns: 1 })
+    expect(snapshot.permissionRules[projectRoot]).toEqual([{ kind: 'ask', tool: 'run_shell' }])
+    expect(snapshot.blocked).toHaveLength(1)
+    // Loading never mutates archived input files.
+    expect(JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')).settings.legacyKey).toBe(true)
+  })
+
   it('copies and deletes conversations and survives corrupt files', () => {
     const dir = scratch('vc2-store-')
     const store = new WorkspaceStore(dir)

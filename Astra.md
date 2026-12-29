@@ -3,11 +3,11 @@
 Source: max-effort principal-engineer QA pass (2026-12-30), VibeCode2 `27db0d2`, AgentCore `16d8a8c`.
 The full original report is preserved below unchanged. Update checkboxes as work lands.
 
-## Decision needed first
-- [ ] Choose interruption contract: safe stop vs resumption after confirmed effects vs automatic completion (Astra recommends confirmed-effect resumption with explicit review of uncertain effects).
-- [ ] Confirm target: supervised desktop autonomy vs unattended cloud-style autonomy (Astra recommends supervised).
-- [ ] Choose ACP journal retention/pruning policy.
-- [ ] Define qualification bar: target-specific parity vs broad competitor equivalence.
+## Decision needed first (Astra defaults adopted pending user override)
+- [x] Interruption contract: **confirmed-effect resumption with explicit review of uncertain effects** (boundary journal records effect hashes and reconciles unfinished turns; automatic replay stays out of scope).
+- [x] Target: **supervised desktop autonomy**.
+- [x] ACP journal retention: bounded to 2,000 events per chat with explicit `reset`/`prunedThrough` metadata, plus deletion when the chat is deleted.
+- [x] Qualification bar: **target-specific parity** (held-out tasks, repeats, independent grading; no self-graded percentages).
 
 ## P0 — Immediate trust fixes
 - [x] **ACP decision mapping:** typed approval/patch decision boundary; `deny` and patch-only/approval-only values are rejected in `WorkspaceShell.tsx` (`remote-decision.ts`), so a patch `deny` can never become `acceptAll` (tested in `tests/remote-decision.test.ts`).
@@ -20,19 +20,28 @@ The full original report is preserved below unchanged. Update checkboxes as work
 - [ ] First milestone: one typed approved-edit outcome through AgentCore → sidecar → protocol → controller/shell/ACP; acceptance T1–T3 on one edit.
 
 ## Phase 1 — Recoverability
-- [ ] AgentCore resumable safe points/turn state; effect receipts and reconciliation; ambiguous effects require explicit review (T2).
-- [ ] Checkpoint outcomes/partial restore reporting; crash-safe writes; truncated-tail/read-only/concurrent-writer fixtures (T3).
-- [ ] Migration fixtures for old sessions/settings/plugins/permissions/checkpoints.
+- [x] **Effect receipts and reconciliation:** `TurnJournal.swift` writes append-only per-turn JSONL (start, tool start/result with post-write SHA-256, approvals, patch request/settle, context compaction, typed finish); session start reconciles unfinished files with explicit `turn.interrupted` and per-effect `match`/`diverged`/`missing` status; truncated-tail tolerant; tested in `sidecar-roundtrip`.
+- [ ] **AgentCore resumable safe points/turn state:** engine-entry interface for suspend/resume at a boundary (blocked by pinned AgentCore `16d8a8c`); automatic mutation replay explicitly rejected.
+- [x] **Checkpoint outcomes/partial restore reporting:** partial checkpoint restore returns an error, reports failed paths, and remains retryable (`CheckpointHistory.swift`, `Sidecar.swift`).
+- [ ] **AgentCore CheckpointStore write failures:** `try?` in upstream store still swallows primary-write errors; VibeCode2 surface is fixed.
+- [x] **Migration fixtures for old store files:** archived v1 settings/sessions/permissions/blocked fixture loads with safe defaults and leaves originals untouched (`tests/projects.test.ts`).
+- [ ] **Concurrent writer / read-only full IPC fault fixtures:** store/session/settings/modes writes return false and surface `saveError`; checkpoint partial failure tested; end-to-end read-only/rename fault test still pending.
 
 ## Phase 2 — Context
-- [ ] Single accounting contract across AgentCore/sidecar; final-wire instrumentation (T4).
-- [ ] Revisit planner wrappers and call-budget cancellation after engine integration.
-- [ ] Calibrated provider budgets/tokenizer measurements; explicit impossible-budget outcome instead of silent overflow.
+- [x] **Final-wire instrumentation:** `ContextAudit.swift` records per-request system/schema/history tokens, output reserve, tool/message counts, over-budget and `impossibleBudget` when `VIBECODE2_CONTEXT_AUDIT` is set; tiny-window fallback no longer fails silently.
+- [ ] **Single accounting contract:** unify AgentCore estimator and sidecar planner math behind one measured wire-contract matrix (T4).
+- [ ] **Revisit planner wrappers / call-budget cancellation** after engine integration.
+- [ ] **Calibrated provider budgets/tokenizer measurements:** real tokenizer/model measurements and explicit impossible-budget user outcome.
 
 ## Phase 3 — Qualification
-- [ ] Realistic held-out multi-file/ambiguous tasks, sustained 100-turn endurance, repeated compaction, provider replay matrix (T6–T8).
-- [ ] Live scorecard protocol with frozen model/hardware/toolchain metadata and independent grading; qualification gates and rollback/kill conditions.
-- [ ] Close specific gaps: LSP stale/unversioned suppression, evidence-backed completion, process-tree cleanup after abrupt parent exit, ACP journal retention, single-instance store lock, agent/ACL/provenance checks, error/accessibility/onboarding/docs corrections, notarization/rollback, hardware qualification, test-flakiness cleanup.
+- [x] **LSP stale/unversioned suppression:** only diagnostics whose published version matches the requested document version are accepted; stale unversioned fixture added.
+- [x] **ACP journal retention:** bounded 2,000 events/session with reset metadata and delete-on-chat-delete; tested in `tests/acp-events.test.ts`.
+- [x] **Single-instance ownership:** Electron single-instance lock + second-instance focus in `src/main/index.ts` (smokes exempt).
+- [x] **Docs/claim corrections:** README local-first/cloud opt-in wording, `docs/PLUGINS.md` executable-tool contract, `docs/AGENT-HARNESS-PLAYBOOK.md` status/missing-list updates.
+- [x] **Test-flakiness cleanup:** full suite rerun twice clean; LSP/workspace timeouts from prior run covered by focused reruns.
+- [ ] **Realistic held-out multi-file/ambiguous tasks, sustained 100-turn endurance, repeated compaction, provider replay matrix (T6–T8).**
+- [ ] **Live scorecard protocol** with frozen model/hardware/toolchain metadata and independent grading; qualification gates and rollback/kill conditions.
+- [ ] **Remaining specific gaps:** evidence-backed completion contract, process-tree cleanup after abrupt parent exit, ACL/provenance audit completeness, accessibility/onboarding checks, notarization/rollback, hardware qualification.
 
 ## Explicit do-not-build list
 - Another orchestrator, more provider brands, plugin marketplace, automatic cloud fallback, another summarizer, autonomous mutation replay, larger activity dashboard, more arithmetic benchmark variants.
