@@ -9,7 +9,7 @@ import { promisify } from 'node:util'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
-import { dialog, ipcMain, type BrowserWindow } from 'electron'
+import { dialog, ipcMain, shell, type BrowserWindow } from 'electron'
 import {
   WorkspaceStore,
   createWorktree,
@@ -116,7 +116,8 @@ const CHANNELS = [
   'workspace:terminal:stop',
   'workspace:computer-use:probe',
   'workspace:diagnostics',
-  'workspace:mcp:probe'
+  'workspace:mcp:probe',
+  'workspace:computer-use:open'
 ] as const
 
 const SYNC_CHANNELS = ['workspace:session:put-sync'] as const
@@ -453,6 +454,14 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     const root = commandRoot(rawRoot)
     if (!root) return { ok: false, command: null, diagnostics: [], error: 'No project is bound.', durationMs: 0 }
     return runProjectDiagnostics(root)
+  })
+
+  ipcMain.handle('workspace:computer-use:open', async () => {
+    const path = findCuaDriver()
+    if (!path) return { ok: false, error: 'cua-driver is not installed.' }
+    const appPath = process.platform === 'darwin' ? '/Applications/CuaDriver.app' : path
+    const error = await shell.openPath(existsSync(appPath) ? appPath : path)
+    return error ? { ok: false, error } : { ok: true }
   })
 
   ipcMain.handle('workspace:computer-use:probe', async () => {

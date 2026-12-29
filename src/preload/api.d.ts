@@ -330,6 +330,7 @@ export interface WorkspaceBridge {
   onTerminalData?(listener: (id: string, data: string) => void): () => void
   onTerminalExit?(listener: (id: string, code: number | null) => void): () => void
   computerUseProbe(): Promise<{ installed: boolean; path: string | null; version: string | null; permissions: string | null }>
+  computerUseOpen(): Promise<{ ok: boolean; error?: string }>
   runDiagnostics(root: string): Promise<DiagnosticsReportView>
   probeMcp(server: MCPServerSpecView): Promise<McpProbeResultView>
 }

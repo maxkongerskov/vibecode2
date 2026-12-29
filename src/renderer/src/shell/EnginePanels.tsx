@@ -1186,6 +1186,14 @@ export function ComputerUsePanel({ settings, projectRoot, onChange, onRefresh, r
       />
       <div className="vc-engine__files" data-testid="computer-use-status">
         <h4 className="vc-engine__subheading">Driver status</h4>
+        <div className="vc-engine__form-actions" style={{ marginBottom: 8 }}>
+          <Button size="sm" variant="ghost" onClick={() => {
+            const workspace = windowWorkspace()
+            if (!workspace?.computerUseProbe) return
+            void workspace.computerUseProbe().then(setProbe).catch(() => undefined)
+          }}>Refresh</Button>
+          <Button size="sm" variant="ghost" onClick={() => { void windowWorkspace()?.computerUseOpen?.() }}>Open CuaDriver</Button>
+        </div>
         {probe === null ? (
           <div className="vc-docs__state">Checking for cua-driver…</div>
         ) : probe.installed ? (
