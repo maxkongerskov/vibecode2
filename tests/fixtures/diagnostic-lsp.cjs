@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* eslint-disable */
 const fs = require('node:fs')
 let buffer = Buffer.alloc(0)
 let original
