@@ -162,7 +162,7 @@ private final class DiagnosticSession {
         while let message = try await next(until: end) {
             guard message["method"] as? String == "textDocument/publishDiagnostics",
                   let params = message["params"] as? [String: Any], params["uri"] as? String == uri,
-                  (params["version"] as? Int ?? version) == version,
+                  params["version"] as? Int == version,
                   let issues = params["diagnostics"] as? [[String: Any]] else { continue }
             latest = issues.compactMap(Issue.init)
             end = min(deadline, ContinuousClock.now + .milliseconds(60))

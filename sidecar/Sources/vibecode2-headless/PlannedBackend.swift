@@ -55,6 +55,7 @@ struct PlannedBackend: InferenceBackend {
         }
         let tools: [ToolSchema]
         let selected: [Int]
+        var impossibleBudget = false
         if let fitted = plan.retain(costs: costs, system: system, schemas: schemas, required: required) {
             tools = included.sorted().map { request.tools[$0] }
             selected = fitted
@@ -62,9 +63,20 @@ struct PlannedBackend: InferenceBackend {
             // Fixed host prompt and mandatory recent messages can exceed a very small
             // advertised window. Keep the turn alive with mandatory context only and no
             // tool schemas; the backend can still answer or report its own context error.
+            impossibleBudget = true
             tools = []
             selected = Array(required).sorted()
         }
+        ContextAudit.record(
+            model: request.model.id,
+            window: plan.window,
+            outputReserve: plan.output,
+            systemTokens: system,
+            schemaTokens: schemas,
+            historyTokens: selected.reduce(0) { $0 + costs[$1] },
+            toolCount: tools.count,
+            messageCount: selected.reduce(0) { $0 + groups[$1].count },
+            impossibleBudget: impossibleBudget)
         var sampling = request.sampling
         sampling.maxTokens = min(sampling.maxTokens ?? plan.output, plan.output)
         return base.stream(request: ChatRequest(model: request.model, messages: selected.flatMap { groups[$0] },

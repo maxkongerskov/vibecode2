@@ -27,7 +27,10 @@ function handle({ method, params, id }) {
     return frame({ method: 'textDocument/publishDiagnostics', params: { uri, version: v, diagnostics } })
   }
   const errors = source.split('\n').filter(line => line.startsWith('error'))
-  const data = Buffer.concat([publish(['transient']), publish(errors), publish(['stale'], 0)])
+  const unversioned = frame({ method: 'textDocument/publishDiagnostics', params: { uri, diagnostics: [{
+    range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }, message: 'stale-unversioned'
+  }] } })
+  const data = Buffer.concat([publish(['transient']), unversioned, publish(errors), publish(['stale'], 0)])
   const cut = data.indexOf('🍎') + 2
   process.stdout.write(data.subarray(0, cut))
   setImmediate(() => process.stdout.write(data.subarray(cut)))

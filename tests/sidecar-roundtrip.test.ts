@@ -3,7 +3,8 @@
 // Every server line is validated by @modules/protocol. Event streams are pinned in
 // fixtures/transcripts/*.jsonl (event lines only — acks and replies stay in the test).
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -2143,11 +2144,13 @@ describe('context planner', () => {
         content: `message ${index} ${'context '.repeat(900)}`
       }))
     )
+    const auditDir = mkdtempSync(join(tmpdir(), 'vibecode2-context-audit-'))
+    const auditPath = join(auditDir, 'audit.jsonl')
     const scenario = await startScenario(
       [{ chunks: [{ content: 'Continued after compaction.' }, { finish: 'stop' }] }],
       'build',
       undefined,
-      { history, model: { id: 'mock-model', contextLength: 1200 } }
+      { history, model: { id: 'mock-model', contextLength: 1200 }, extraEnv: { VIBECODE2_CONTEXT_AUDIT: auditPath } }
     )
     try {
       await runTurn(scenario.client, 3, 'Continue after the long context.')
@@ -2159,8 +2162,18 @@ describe('context planner', () => {
       const body = (scenario.mock.requests[0]?.body ?? {}) as { tools?: unknown[] }
       expect(body.tools ?? []).toEqual([])
       expect(JSON.stringify(body).length).toBeLessThan(50_000)
+      const audit = readFileSync(auditPath, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+      expect(audit.at(-1)).toMatchObject({
+        model: 'mock-model',
+        window: 1200,
+        toolCount: 0,
+        impossibleBudget: true,
+        overBudget: true
+      })
+      expect(audit.at(-1).historyTokens).toBeGreaterThan(0)
     } finally {
       await scenario.finish()
+      rmSync(auditDir, { recursive: true, force: true })
     }
   })
 
@@ -2543,6 +2556,86 @@ describe('sidecar project_diagnostics tool', () => {
     } finally {
       await ask.finish()
       rmSync(askHome, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('turn journal', () => {
+  it('records turn boundaries, tool receipts with post-write hashes, and typed outcome', async () => {
+    const reply: MockReply = {
+      chunks: [
+        { toolCall: { id: 'journal-write', name: 'write_file', arguments: JSON.stringify({ path: 'journal-note.txt', content: 'journaled\n' }) } },
+        { finish: 'tool_calls' }
+      ]
+    }
+    const verify: MockReply = {
+      chunks: [
+        { toolCall: { id: 'journal-read', name: 'read_file', arguments: JSON.stringify({ path: 'journal-note.txt' }) } },
+        { finish: 'tool_calls' }
+      ]
+    }
+    const scenario = await startScenario([reply, verify, { chunks: [{ content: 'Done.' }, { finish: 'stop' }] }], 'yolo')
+    try {
+      await runTurn(scenario.client, 3, 'Write journal-note.txt')
+      const dir = join(scenario.projectRoot, '.vibecoder', 'turns')
+      const files = readdirSync(dir).filter((name) => name.endsWith('.jsonl'))
+      expect(files).toHaveLength(1)
+      const rows = readFileSync(join(dir, files[0]!), 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+      expect(rows.find((row) => row.event === 'turn.start')).toMatchObject({
+        sessionId: SESSION,
+        permission: 'yolo',
+        inputDigest: expect.stringMatching(/^[0-9a-f]{64}$/)
+      })
+      expect(rows.some((row) => row.event === 'tool.start' && row.tool === 'write_file')).toBe(true)
+      const receipt = rows.find((row) => row.event === 'tool.result') as {
+        tool?: string; isError?: boolean; files?: Array<{ path: string; sha256: string }>
+      }
+      expect(receipt).toMatchObject({ tool: 'write_file', isError: false })
+      const effect = receipt.files?.find((file) => file.path.endsWith('journal-note.txt'))
+      expect(effect?.sha256).toBe(createHash('sha256').update('journaled\n').digest('hex'))
+      expect(rows.at(-1)).toMatchObject({ event: 'turn.finish', reason: 'stop', outcome: 'completed' })
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('reconciles unfinished journal files on session start and tolerates a truncated tail', async () => {
+    const scenario = await startScenario([], 'build', undefined, {
+      prepare: (root) => {
+        const dir = join(root, '.vibecoder', 'turns')
+        mkdirSync(dir, { recursive: true })
+        const effectPath = join(root, 'effect.txt')
+        writeFileSync(effectPath, 'now\n')
+        const digest = createHash('sha256').update('now\n').digest('hex')
+        writeFileSync(
+          join(dir, 'old-turn.jsonl'),
+          [
+            JSON.stringify({ event: 'turn.start', turnId: 'old-turn', sessionId: 'olds', permission: 'build', inputDigest: 'x', timestamp: '2026-01-01T00:00:00Z' }),
+            JSON.stringify({
+              event: 'tool.result', callId: 'c1', tool: 'write_file', isError: false,
+              mutatedPaths: [effectPath], files: [{ path: effectPath, exists: true, sha256: digest }],
+              contentDigest: 'y', contentBytes: 0, timestamp: '2026-01-01T00:00:01Z'
+            })
+          ].join('\n') + '\n{"event":"truncated'
+        )
+      }
+    })
+    try {
+      const rows = readFileSync(join(scenario.projectRoot, '.vibecoder', 'turns', 'old-turn.jsonl'), 'utf8')
+        .split('\n')
+        .flatMap((line) => {
+          try { return [JSON.parse(line) as Record<string, unknown>] } catch { return [] }
+        })
+      const interrupted = rows.find((row) => row.event === 'turn.interrupted') as {
+        effects?: Array<{ status: string; path: string }>
+      }
+      expect(interrupted).toBeTruthy()
+      expect(interrupted.effects?.[0]).toMatchObject({ status: 'match', path: join(scenario.projectRoot, 'effect.txt') })
+    } finally {
+      await scenario.finish()
     }
   })
 })

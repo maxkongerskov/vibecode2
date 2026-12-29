@@ -272,6 +272,8 @@ actor Sidecar {
             pendingPostCompactRestoration: history.pendingRestoration,
             compactionBoundaryMessageId: history.boundary)
 
+        TurnJournal.reconcileUnfinished(projectRoot: rootURL)
+
         session = LiveSession(
             id: request.sessionId,
             projectRoot: rootURL,
@@ -766,13 +768,16 @@ actor Sidecar {
 
     private func runTurn(turnId: String, text: String, displayText: String?, imagePaths: [String], snapshot: LiveSession) async {
         let emitter = EventEmitter(turnId: turnId, outbox: outbox, displayText: displayText)
+        let journal = TurnJournal(projectRoot: snapshot.projectRoot, turnId: turnId)
+        journal.start(sessionId: snapshot.id, permission: snapshot.permission.rawValue, text: text)
         currentEmitter = emitter
         emitter.emit(ProtocolV0.TurnStartedEvent(turnId: turnId))
         var nextConversation: Conversation?
         var cancelled = false
         var failure: String?
         do {
-            nextConversation = try await execute(text: text, imagePaths: imagePaths, snapshot: snapshot, emitter: emitter)
+            nextConversation = try await execute(
+                text: text, imagePaths: imagePaths, snapshot: snapshot, emitter: emitter, journal: journal)
         } catch is CancellationError {
             cancelled = true
         } catch {
@@ -783,20 +788,28 @@ actor Sidecar {
         // before turn.finished leaves the process. A client that sends the next
         // user.message the instant it sees turn.finished must never race turn_active.
         let recorded = emitter.finishedReason
+        let finalReason: String
+        let turnedError: String?
+        if let recorded {
+            finalReason = recorded
+            turnedError = nil
+        } else if cancelled {
+            finalReason = "cancelled"
+            turnedError = nil
+        } else {
+            // Setup failure or a loop that returned/threw without a terminal event.
+            finalReason = "error: \(failure ?? "turn ended without a terminal event")"
+            turnedError = failure ?? "turn ended without a terminal event"
+        }
+        journal.finish(reason: finalReason, outcome: TurnOutcome.classify(reason: finalReason, cancelled: cancelled))
         finishTurn(turnId: turnId, conversation: nextConversation)
         if let live = session, let json = try? PortableHistory.encode(live.conversation) {
             emitter.emit(ProtocolV0.SessionHistoryEvent(messages: json))
         }
-        if let recorded {
-            emitter.emit(ProtocolV0.TurnFinishedEvent(reason: recorded))
-        } else if cancelled {
-            emitter.emit(ProtocolV0.TurnFinishedEvent(reason: "cancelled"))
-        } else {
-            // Setup failure or a loop that returned/threw without a terminal event.
-            let description = failure ?? "turn ended without a terminal event"
-            emitter.emit(ProtocolV0.TurnErrorEvent(description: description))
-            emitter.emit(ProtocolV0.TurnFinishedEvent(reason: "error: \(description)"))
+        if let turnedError {
+            emitter.emit(ProtocolV0.TurnErrorEvent(description: turnedError))
         }
+        emitter.emit(ProtocolV0.TurnFinishedEvent(reason: finalReason))
     }
 
     /// Actor-isolated state update only — no awaits, so no other client line can interleave
@@ -812,7 +825,7 @@ actor Sidecar {
         }
     }
 
-    private func execute(text: String, imagePaths: [String], snapshot: LiveSession, emitter: EventEmitter) async throws -> Conversation {
+    private func execute(text: String, imagePaths: [String], snapshot: LiveSession, emitter: EventEmitter, journal: TurnJournal) async throws -> Conversation {
         // Session start validated the backend; model.set validates it again. Each local
         // backend kind gets AgentCore's own client (custom → OpenAI-compatible at baseURL).
         let backend = Self.makeBackend(snapshot.backend, modelID: snapshot.model.id)
@@ -825,7 +838,10 @@ actor Sidecar {
         let desk = self.desk
         let coordinator = ShellApprovalCoordinator(
             review: { request in await desk.waitForApproval(request.id) },
-            onEvent: { event in emitter.emit(approvalEvent: event) })
+            onEvent: { event in
+                journal.recordApprovalEvent(event)
+                emitter.emit(approvalEvent: event)
+            })
         let questionReviewer = UserQuestionReviewer(ask: { question in
             emitter.emit(ProtocolV0.QuestionAskedEvent(
                 id: question.id.uuidString,
@@ -843,12 +859,14 @@ actor Sidecar {
             let id = UUID()
             let label = previews.count == 1 ? previews[0].path : "\(previews.count) files"
             let diff = previews.map { $0.unifiedReviewPreview() }.joined(separator: "\n")
+            journal.recordPatchRequested(id: id.uuidString, path: label, fileCount: previews.count)
             emitter.emit(ProtocolV0.PatchRequestedEvent(
                 id: id.uuidString,
                 path: label,
                 diff: diff,
                 fileCount: previews.count))
             let decision = await deskForPatches.waitForPatch(id)
+            journal.recordPatchSettled(id: id.uuidString, decision: decision == .acceptAll ? "acceptAll" : "rejectAll")
             emitter.emit(ProtocolV0.PatchSettledEvent(
                 id: id.uuidString,
                 decision: decision == .acceptAll ? .acceptAll : .rejectAll))
@@ -914,7 +932,9 @@ actor Sidecar {
                 sampling: sampling,
                 images: images
             ) { loopEvent in
-                emitter.emit(loopEvent: await calls.accept(loopEvent))
+                let accepted = await calls.accept(loopEvent)
+                journal.record(loopEvent: accepted)
+                emitter.emit(loopEvent: accepted)
             }
         }
         return try await withTaskCancellationHandler {
