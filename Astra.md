@@ -1,7 +1,7 @@
 # Astra.md — Principal Harness Review & Working Backlog
 
 Source: max-effort principal-engineer QA pass (2026-12-30), VibeCode2 `27db0d2`, AgentCore `16d8a8c`.
-The full original report is preserved below unchanged. Update checkboxes as work lands.
+The full original report is preserved below unchanged. Update checkboxes as work lands. Current AgentCore pin: `29686cd` (safe-point resume + checkpoint persistence outcomes).
 
 ## Decision needed first (Astra defaults adopted pending user override)
 - [x] Interruption contract: **confirmed-effect resumption with explicit review of uncertain effects** (boundary journal records effect hashes and reconciles unfinished turns; automatic replay stays out of scope).
@@ -18,13 +18,15 @@ The full original report is preserved below unchanged. Update checkboxes as work
 - [x] Typed end-to-end turn outcomes; only clean `stop` becomes Done/`end_turn`; caps map to `max_turn_requests`, length to `max_tokens`, errors/timeouts/unknown to non-success (`instrument.ts`, `remote-outcome.ts`, `WorkspaceShell.tsx`, `remote-ipc.ts`; tests `instrument`, `remote-outcome`).
 - [x] Surface persistence failures: workspace store/session/settings/modes write failures return false and surface `saveError`; partial checkpoint restore reports failed paths, returns an error, and stays retryable (`workspace.ts`, `workspace-ipc.ts`, `projects/store.ts`, `CheckpointHistory.swift`, `Sidecar.swift`; tests `workspace`, `sidecar-roundtrip`). Note: AgentCore's internal `CheckpointStore` still swallows some writes upstream.
 - [x] **Typed turn outcome end-to-end:** `TurnOutcome` enum + optional `turn.finished.outcome` in `protocol/v0` (TS/Swift regenerated); sidecar emits it from the canonical classifier; instrument consumes typed outcome with legacy fallback; ACP maps caps/length/errors/timeouts away from `end_turn`; fixtures refrozen. Approved-edit receipts are journaled with hashes (T1/T3 covered; T2 restart resume remains blocked by AgentCore).
-- [ ] **Full first milestone:** engine-owned safe-point resume and approval continuation across process restart (T2); requires AgentCore resume interface.
+- [x] **Safe-point resume path:** AgentCore `safePointHandler` + `resume(conversation:)` (pin `29686cd`); sidecar persists full snapshots at iteration boundaries and resumes via new `turn.resume` protocol request without replaying completed work or duplicating the user message (tested in `sidecar-roundtrip` + `SafePointResumeTests`).
+- [ ] **Full interruption matrix (T2):** kill before dispatch/after write/before receipt/at approval/during verification across process restart; safe-point resume covers the boundary path and journal reconciliation covers receipts, but the 30-interruption matrix remains future work.
+- [x] **Transcript remount regression:** turn-group key was derived from the group's last index, remounting all blocks as a turn grew; now keyed by stable group start — `npm run smoke:ux` → **PASS** with `added:0 removed:0 remounted:0` (accessibility/UI qualification).
 
 ## Phase 1 — Recoverability
 - [x] **Effect receipts and reconciliation:** `TurnJournal.swift` writes append-only per-turn JSONL (start, tool start/result with post-write SHA-256, approvals, patch request/settle, context compaction, typed finish); session start reconciles unfinished files with explicit `turn.interrupted` and per-effect `match`/`diverged`/`missing` status; truncated-tail tolerant; tested in `sidecar-roundtrip`.
-- [ ] **AgentCore resumable safe points/turn state:** engine-entry interface for suspend/resume at a boundary (blocked by pinned AgentCore `16d8a8c`); automatic mutation replay explicitly rejected.
+- [x] **AgentCore resumable safe points/turn state:** `AgentLoop.Configuration.safePointHandler`, `AgentLoop.resume(conversation:)`, snapshot persistence and sidecar `turn.resume` tested (`29686cd`); automatic mutation replay explicitly rejected.
 - [x] **Checkpoint outcomes/partial restore reporting:** partial checkpoint restore returns an error, reports failed paths, and remains retryable (`CheckpointHistory.swift`, `Sidecar.swift`).
-- [ ] **AgentCore CheckpointStore write failures:** `try?` in upstream store still swallows primary-write errors; VibeCode2 surface is fixed.
+- [x] **AgentCore CheckpointStore write failures:** typed `CheckpointPersistenceStatus` primary/mirror outcome; ToolRegistry refuses a mutation if the pre-write snapshot cannot be persisted; tested (`SafePointResumeTests`, `29686cd`).
 - [x] **Migration fixtures for old store files:** archived v1 settings/sessions/permissions/blocked fixture loads with safe defaults and leaves originals untouched (`tests/projects.test.ts`).
 - [x] **Concurrent writer / read-only full IPC fault fixtures:** `tests/workspace-ipc-fault.test.ts` exercises read-only settings/modes writes returning false and recovery; `tests/projects.test.ts` exercises interleaved writers leaving valid JSON and no temp files; checkpoint partial failure covered.
 
@@ -41,12 +43,15 @@ The full original report is preserved below unchanged. Update checkboxes as work
 - [x] **Docs/claim corrections:** README local-first/cloud opt-in wording, `docs/PLUGINS.md` executable-tool contract, `docs/AGENT-HARNESS-PLAYBOOK.md` status/missing-list updates.
 - [x] **Test-flakiness cleanup:** full suite rerun twice clean; LSP/workspace timeouts from prior run covered by focused reruns.
 - [x] **Sustained 100-turn endurance fixture:** `npm run bench -- --endurance --turns 100` passes 100 turns / 200 steps with repeated compaction, retained sentinel, bounded context, exact diff and zero tool errors (`scripts/benchmark/long-horizon.mjs`, `tests/benchmark-long.test.ts`).
-- [ ] **Realistic held-out multi-file/ambiguous tasks and long-horizon provider replay matrix** (current long/endurance tasks are scripted operator substitutions).
+- [x] **Realistic multi-file repair task:** seeded `src/math.js` + `src/app.js` + `spec.txt` long-horizon task with recovery, edit, verification, diff and exact final output (`npm run bench -- --long-horizon` → **4/4**).
+- [ ] **Ambiguous-requirements tasks and long-horizon provider replay matrix** (current long/endurance tasks are scripted operator substitutions).
 - [x] **Live scorecard metadata (partial):** benchmark JSON/Markdown reports now include environment (OS/release/arch/CPU/memory/Node/sidecar) and live configuration (timeout/context/params/key presence).
 - [x] **Wire budget matrix tests:** final-wire audit verified at 1.2k (impossible-budget fallback), 8k and 32k windows with long history; tool presets and bounded input/output reserve checked (`sidecar-roundtrip`).
-- [ ] **Reproducible repeated-scorecard protocol:** frozen model digest/quantization, seeded repeats, independent grading; qualification gates and rollback/kill conditions.
+- [x] **Reproducible repeated-scorecard protocol:** live runner supports `--repeats`/`VIBECODE2_BENCH_REPEATS`, optional model-digest metadata (`--model-digest`), environment + configuration capture in JSON/Markdown, and per-attempt results (`scripts/benchmark/live-config.mjs`, `run.mjs`; tests `benchmark-live`).
+- [ ] **Qualification gates/rollback/kill conditions and independent grading audit** beyond existing task verifiers.
 - [x] **Provenance documentation note:** `THIRD_PARTY_NOTICES.md` records bundled dependency provenance via lockfile and direct dependency license families.
-- [ ] **Remaining specific gaps:** evidence-backed completion contract, process-tree cleanup after abrupt parent exit, full transitive license reconciliation, accessibility/onboarding checks, notarization/rollback, hardware qualification.
+- [x] **Accessibility/UX regression qualification:** `npm run smoke:ux` passes all 33 checks after fixing turn-group remount identity.
+- [ ] **Remaining specific gaps:** evidence-backed completion contract, process-tree cleanup after abrupt parent exit, full transitive license reconciliation, notarization/rollback, hardware qualification.
 
 ## Explicit do-not-build list
 - Another orchestrator, more provider brands, plugin marketplace, automatic cloud fallback, another summarizer, autonomous mutation replay, larger activity dashboard, more arithmetic benchmark variants.

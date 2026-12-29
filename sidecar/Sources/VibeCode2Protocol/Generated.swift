@@ -585,6 +585,19 @@ public enum ProtocolV0 {
         }
     }
 
+    public struct TurnResumeRequest: Codable, Sendable, Equatable {
+        public var type: String = "turn.resume"
+        public var id: Int?
+        public var sessionId: String
+        public var turnId: String?
+
+        public init(id: Int? = nil, sessionId: String, turnId: String? = nil) {
+            self.id = id
+            self.sessionId = sessionId
+            self.turnId = turnId
+        }
+    }
+
     public struct ModeSetRequest: Codable, Sendable, Equatable {
         public var type: String = "mode.set"
         public var id: Int?
@@ -1194,6 +1207,7 @@ public enum ProtocolV0 {
         case approvalDecision(ApprovalDecisionRequest)
         case questionAnswer(QuestionAnswerRequest)
         case cancel(CancelRequest)
+        case turnResume(TurnResumeRequest)
         case modeSet(ModeSetRequest)
         case modelSet(ModelSetRequest)
         case sessionClose(SessionCloseRequest)
@@ -1223,6 +1237,7 @@ public enum ProtocolV0 {
             case "approval.decision": return .approvalDecision(try JSONDecoder().decode(ApprovalDecisionRequest.self, from: data))
             case "question.answer": return .questionAnswer(try JSONDecoder().decode(QuestionAnswerRequest.self, from: data))
             case "cancel": return .cancel(try JSONDecoder().decode(CancelRequest.self, from: data))
+            case "turn.resume": return .turnResume(try JSONDecoder().decode(TurnResumeRequest.self, from: data))
             case "mode.set": return .modeSet(try JSONDecoder().decode(ModeSetRequest.self, from: data))
             case "model.set": return .modelSet(try JSONDecoder().decode(ModelSetRequest.self, from: data))
             case "session.close": return .sessionClose(try JSONDecoder().decode(SessionCloseRequest.self, from: data))

@@ -1030,13 +1030,14 @@ export function Transcript({
           const rows: ReactNode[] = []
           for (let index = 0; index < entries.length; index += 1) {
             const turnId = entries[index]!.turnId
+            const groupStart = index
             const group = [entries[index]!]
             while (index + 1 < entries.length && entries[index + 1]!.turnId === turnId) {
               index += 1
               group.push(entries[index]!)
             }
             rows.push(
-              <div className="vc-turn" data-turn={turnId} key={`turn-${turnId}-${index}`}>
+              <div className="vc-turn" data-turn={turnId} key={`turn-${turnId}-${groupStart}`}>
                 {group.map((entry) => (
                   <Fragment key={entry.key}>{entry.node}</Fragment>
                 ))}

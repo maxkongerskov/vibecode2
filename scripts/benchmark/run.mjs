@@ -548,7 +548,7 @@ function renderMarkdown(report) {
   }
   if (report.configuration) {
     const c = report.configuration
-    lines.push(`Configuration: timeout ${c.timeoutMs}ms · context ${c.contextLength ?? 'model default'} · params ${c.parameterCountB ?? 'unset'} · key ${c.apiKeyConfigured ? 'env' : 'none'}`)
+    lines.push(`Configuration: timeout ${c.timeoutMs}ms · context ${c.contextLength ?? 'model default'} · params ${c.parameterCountB ?? 'unset'} · repeats ${c.repeats ?? 1} · digest ${c.modelDigest ?? 'unset'} · key ${c.apiKeyConfigured ? 'env' : 'none'}`)
   }
   lines.push('')
   lines.push('## Score')
@@ -601,6 +601,9 @@ let selected = live
     : long
       ? createLongTasks(seed)
       : createBenchmarkTasks()
+if (live && liveConfig.repeats > 1) {
+  selected = selected.flatMap((task) => Array.from({ length: liveConfig.repeats }, (_, attempt) => ({ ...task, attempt: attempt + 1 })))
+}
 if (category) selected = selected.filter((task) => task.category === category)
 if (onlyId) selected = selected.filter((task) => task.id === onlyId)
 if (limit !== undefined) selected = selected.slice(0, limit)
@@ -612,9 +615,9 @@ if (selected.length === 0) {
 const startedAt = Date.now()
 const results = []
 for (const [index, task] of selected.entries()) {
-  process.stdout.write(`[${index + 1}/${selected.length}] ${task.id} … `)
+  process.stdout.write(`[${index + 1}/${selected.length}] ${task.id}${task.attempt ? ` #${task.attempt}` : ''} … `)
   const result = live ? await runLiveTask(task, index, liveConfig) : await runTask(task, index)
-  results.push(result)
+  results.push(task.attempt ? { ...result, attempt: task.attempt } : result)
   console.log(`${result.ok ? 'PASS' : 'FAIL'} (${result.wallMs}ms)${result.ok ? '' : ` — ${result.detail}`}`)
 }
 const byCategory = {}
@@ -647,6 +650,8 @@ const report = {
           timeoutMs: liveConfig.timeoutMs,
           contextLength: liveConfig.contextLength,
           parameterCountB: liveConfig.parameterCountB,
+          repeats: liveConfig.repeats,
+          modelDigest: liveConfig.modelDigest,
           apiKeyConfigured: liveConfig.apiKeyPresent
         }
       }

@@ -5,6 +5,7 @@ interface Repair {
   answer: number
   expected: string
   endurance?: boolean
+  realistic?: boolean
   sentinel?: string
   turns?: number
 }

@@ -8,7 +8,7 @@ function git(root, ...args) {
 }
 
 export function createLongTasks(seed = 47) {
-  return ['+', '*', '-'].map((op, index) => {
+  const repairTasks = ['+', '*', '-'].map((op, index) => {
     const a = 10 + ((seed + 17 * index) % 79)
     const b = 2 + ((seed * 7 + index) % 7)
     const answer = [a + b, a * b, a - b][index]
@@ -37,6 +37,42 @@ export function createLongTasks(seed = 47) {
       script: turns.flatMap(([, ...calls], i) => [...calls, textReply(`Completed inspection step ${i + 1}.`)])
     }
   })
+  const a = 10 + ((seed * 3) % 79)
+  const b = 2 + ((seed * 5) % 7)
+  const answer = a + b
+  const oldImpl = 'export function add(a, b) { return a - b }\n'
+  const newImpl = 'export function add(a, b) { return a + b }\n'
+  const entry = `import { add } from './math.js'\nconsole.log(add(${a}, ${b}))\n`
+  const realisticTurns = [
+    ['Inspect the project; recover if a referenced file is missing.',
+      toolReply(['missing', 'read_file', { path: 'src/legacy.js' }]),
+      toolReply(['spec', 'read_file', { path: 'spec.txt' }])],
+    ['Read the implementation and entry point.',
+      toolReply(['impl', 'read_file', { path: 'src/math.js' }]),
+      toolReply(['entry', 'read_file', { path: 'src/app.js' }])],
+    ['Reproduce the current output.', toolReply(['before', 'run_shell', { command: 'node src/app.js' }])],
+    ['Confirm the required behavior.', toolReply(['spec-again', 'read_file', { path: 'spec.txt' }])],
+    ['Repair the math helper and verify the entry point.',
+      toolReply(['current', 'read_file', { path: 'src/math.js' }]),
+      toolReply(['repair', 'edit_file', { path: 'src/math.js', edits: `<<<<<<< SEARCH\n${oldImpl}=======\n${newImpl}>>>>>>> REPLACE\n` }]),
+      toolReply(['verify', 'run_shell', { command: 'node src/app.js' }])],
+    ['Review the exact diff and run the entry point once more.',
+      toolReply(['diff', 'run_shell', { command: 'git diff --no-ext-diff' }]),
+      toolReply(['final', 'run_shell', { command: 'node src/app.js' }])]
+  ]
+  const realistic = {
+    id: `realistic-${seed}`, category: 'long_horizon', realistic: true, seed, path: 'src/math.js',
+    answer, expected: newImpl,
+    files: {
+      'src/math.js': oldImpl,
+      'src/app.js': entry,
+      'package.json': '{"type":"module"}\n',
+      'spec.txt': `add(a, b) computes a + b. app prints ${answer}.\n`
+    },
+    prompts: realisticTurns.map(([prompt]) => prompt),
+    script: realisticTurns.flatMap(([, ...calls], i) => [...calls, textReply(`Completed realistic step ${i + 1}.`)])
+  }
+  return [...repairTasks, realistic]
 }
 
 export function createEnduranceTask(seed = 47, turns = 100) {
@@ -92,6 +128,17 @@ export function gradeLong(task, metrics, results, actual, transcript = []) {
   const index = id => results.findIndex(r => r.id === id)
   const passed = id => index(id) >= 0 && !results[index(id)].isError
   const evidence = id => passed(id) && results[index(id)].content.split('\n').includes(String(task.answer))
+  if (task.realistic) {
+    const output = (id) => {
+      const i = index(id)
+      return i >= 0 && !results[i].isError && results[i].content.split('\n').includes(String(task.answer))
+    }
+    return {
+      recovery: index('missing') >= 0 && results[index('missing')].isError && index('missing') < index('spec') && passed('spec'),
+      verification: passed('repair') && output('verify') && output('final'),
+      diff: changed.length === 1 && changed[0] === task.path && !untracked && actual === task.expected
+    }
+  }
   if (task.endurance) {
     const lastAssistant = [...transcript].reverse().find((entry) => entry.type === 'message.assistant' && typeof entry.content === 'string')
     const lastContent = typeof lastAssistant?.content === 'string' ? lastAssistant.content : ''

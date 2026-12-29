@@ -124,6 +124,69 @@ final class TurnJournal: @unchecked Sendable {
         append(["event": "patch.settled", "id": id, "decision": decision])
     }
 
+    func recordSafePoint(_ conversation: Conversation, iteration: Int) {
+        let snapshotURL = fileURL.deletingPathExtension().appendingPathExtension("snapshot.json")
+        let snapshot = SnapshotFile(conversation: conversation, iteration: iteration)
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        try? data.write(to: snapshotURL, options: .atomic)
+        append(["event": "safe_point", "iteration": iteration, "snapshot": snapshotURL.lastPathComponent])
+    }
+
+    struct Resumable: Sendable {
+        let turnId: String
+        let conversation: Conversation
+        let iteration: Int
+    }
+
+    /// Find the most recent unfinished turn with a persisted safe-point snapshot.
+    static func resumable(projectRoot: URL, sessionId: String, turnId: String? = nil) -> Resumable? {
+        let dir = directory(projectRoot: projectRoot.standardizedFileURL)
+        guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else {
+            return nil
+        }
+        let sorted = files.filter { $0.pathExtension == "jsonl" }.sorted {
+            let d0 = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let d1 = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return d0 > d1
+        }
+        for file in sorted {
+            let id = file.deletingPathExtension().lastPathComponent
+            if let turnId, id != turnId { continue }
+            guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
+            let rows = parseRows(text)
+            let starts = rows.filter { $0["event"] as? String == "turn.start" }
+            guard let start = starts.first,
+                  (start["sessionId"] as? String) == sessionId else { continue }
+            let names = rows.compactMap { $0["event"] as? String }
+            guard !names.contains("turn.finish"), !names.contains("turn.resumed") else { continue }
+            guard let point = rows.last(where: { $0["event"] as? String == "safe_point" }),
+                  let snapshotName = point["snapshot"] as? String else { continue }
+            let snapshotURL = dir.appendingPathComponent(snapshotName)
+            guard let data = try? Data(contentsOf: snapshotURL),
+                  let snapshot = try? JSONDecoder().decode(SnapshotFile.self, from: data) else { continue }
+            return Resumable(turnId: id, conversation: snapshot.conversation, iteration: snapshot.iteration)
+        }
+        return nil
+    }
+
+    static func markResumed(projectRoot: URL, turnId: String, by newTurnId: String) {
+        let dir = directory(projectRoot: projectRoot.standardizedFileURL)
+        let file = dir.appendingPathComponent("\(turnId).jsonl")
+        append(["event": "turn.resumed", "turnId": turnId, "resumedBy": newTurnId], to: file)
+    }
+
+    private struct SnapshotFile: Codable {
+        let conversation: Conversation
+        let iteration: Int
+    }
+
+    private static func parseRows(_ text: String) -> [[String: Any]] {
+        text.split(separator: "\n").compactMap { line in
+            guard let data = line.data(using: .utf8) else { return nil }
+            return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        }
+    }
+
     /// Close any journal file left without a terminal boundary and record each receipt's
     /// current on-disk status: match, diverged, or missing.
     static func reconcileUnfinished(projectRoot: URL) {
@@ -136,7 +199,8 @@ final class TurnJournal: @unchecked Sendable {
                 return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             }
             let names = rows.compactMap { $0["event"] as? String }
-            guard !names.contains("turn.finish"), !names.contains("turn.interrupted") else { continue }
+            guard !names.contains("turn.finish"), !names.contains("turn.interrupted"),
+                  !names.contains("turn.resumed") else { continue }
             var effects: [[String: Any]] = []
             for row in rows where row["event"] as? String == "tool.result" {
                 for fileRow in row["files"] as? [[String: Any]] ?? [] {

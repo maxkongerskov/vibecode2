@@ -264,6 +264,14 @@ export interface CancelRequest {
   sessionId: string
 }
 
+export interface TurnResumeRequest {
+  type: 'turn.resume'
+  /** Request correlation id; the reply carries the same value as replyTo. */
+  id?: number
+  sessionId: string
+  turnId?: string
+}
+
 export interface ModeSetRequest {
   type: 'mode.set'
   /** Request correlation id; the reply carries the same value as replyTo. */
@@ -609,6 +617,7 @@ export type ClientMessage =
   | ApprovalDecisionRequest
   | QuestionAnswerRequest
   | CancelRequest
+  | TurnResumeRequest
   | ModeSetRequest
   | ModelSetRequest
   | SessionCloseRequest
@@ -976,6 +985,13 @@ export const PROTOCOL_SCHEMA = {
     "cancel": {
       "fields": {
         "sessionId": "string"
+      }
+    },
+    "turn.resume": {
+      "note": "Resumes the latest unfinished turn from a persisted AgentCore safe-point snapshot without replaying completed work or appending a new user message. Answers turn.accepted, or error when no resumable snapshot exists.",
+      "fields": {
+        "sessionId": "string",
+        "turnId?": "string"
       }
     },
     "mode.set": {

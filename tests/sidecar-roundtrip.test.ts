@@ -2669,3 +2669,42 @@ describe('wire budget matrix', () => {
     }
   })
 })
+
+describe('safe-point resume', () => {
+  it('resumes from the persisted safe point without appending or duplicating the user message', async () => {
+    const scenario = await startScenario([
+      { chunks: [{ content: 'First answer.' }, { finish: 'stop' }] },
+      { chunks: [{ content: 'Resumed answer.' }, { finish: 'stop' }] }
+    ], 'build')
+    try {
+      const { client, mock } = scenario
+      await runTurn(client, 3, 'Initial request')
+      const dir = join(scenario.projectRoot, '.vibecoder', 'turns')
+      const file = join(dir, readdirSync(dir).find((name) => name.endsWith('.jsonl'))!)
+      const rows = readFileSync(file, 'utf8').trim().split('\n')
+      expect(rows.some((line) => line.includes('"event":"safe_point"'))).toBe(true)
+      writeFileSync(file, `${rows.filter((line) => !line.includes('"event":"turn.finish"')).join('\n')}\n`)
+      expect(readdirSync(dir).some((name) => name.endsWith('.snapshot.json'))).toBe(true)
+
+      client.send({ type: 'turn.resume', id: 4, sessionId: SESSION })
+      const accepted = await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 4)
+      expect(accepted).toMatchObject({ type: 'turn.accepted' })
+      expect(await client.next((m) => m.type === 'turn.finished')).toMatchObject({
+        reason: 'stop',
+        outcome: 'completed'
+      })
+      const resumedRequestBody = mock.requests.at(-1)?.body as { messages?: Array<{ role?: string; content?: string }> }
+      const userMessages = (resumedRequestBody.messages ?? []).filter((message) => message.role === 'user')
+      expect(userMessages).toHaveLength(1)
+      expect(userMessages[0]?.content).toBe('Initial request')
+      const assistants = client.transcript.filter(
+        (message) => message.type === 'message.assistant' && typeof (message as { content?: string }).content === 'string'
+      ) as Array<{ content?: string }>
+      expect(assistants.at(-1)?.content).toBe('Resumed answer.')
+      const journal = readFileSync(file, 'utf8')
+      expect(journal).toContain('"event":"turn.resumed"')
+    } finally {
+      await scenario.finish()
+    }
+  })
+})

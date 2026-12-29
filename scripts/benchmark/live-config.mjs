@@ -11,7 +11,9 @@ export const LIVE_ENV = {
   apiKeyEnv: 'VIBECODE2_BENCH_API_KEY_ENV',
   timeoutMs: 'VIBECODE2_BENCH_TIMEOUT_MS',
   contextLength: 'VIBECODE2_BENCH_CONTEXT_LENGTH',
-  parametersB: 'VIBECODE2_BENCH_PARAMETERS_B'
+  parametersB: 'VIBECODE2_BENCH_PARAMETERS_B',
+  repeats: 'VIBECODE2_BENCH_REPEATS',
+  modelDigest: 'VIBECODE2_BENCH_MODEL_DIGEST'
 }
 
 export const DEFAULT_API_KEY_ENV = 'VIBECODE2_BENCH_API_KEY'
@@ -106,6 +108,8 @@ export function parseLiveConfig({ args = [], env = {} } = {}) {
   const rawTimeout = flagValue(args, 'timeout-ms') ?? env[LIVE_ENV.timeoutMs]
   const rawContext = flagValue(args, 'context-length') ?? env[LIVE_ENV.contextLength]
   const rawParameters = flagValue(args, 'parameters-b') ?? env[LIVE_ENV.parametersB]
+  const rawRepeats = flagValue(args, 'repeats') ?? env[LIVE_ENV.repeats]
+  const modelDigest = (flagValue(args, 'model-digest') ?? env[LIVE_ENV.modelDigest] ?? '').trim() || null
 
   if (!live) {
     return {
@@ -120,6 +124,8 @@ export function parseLiveConfig({ args = [], env = {} } = {}) {
       timeoutMs: DEFAULT_LIVE_TIMEOUT_MS,
       contextLength: null,
       parameterCountB: null,
+      repeats: 1,
+      modelDigest: null,
       target: null
     }
   }
@@ -158,6 +164,12 @@ export function parseLiveConfig({ args = [], env = {} } = {}) {
   }
   const parameters = parsePositiveNumber(rawParameters, 'parameters-b')
   if (!parameters.ok) return { ok: false, live: true, error: parameters.error }
+  const repeats = parsePositiveNumber(rawRepeats, 'repeats')
+  if (!repeats.ok) return { ok: false, live: true, error: repeats.error }
+  const repeatCount = repeats.value === null ? 1 : repeats.value
+  if (!Number.isInteger(repeatCount) || repeatCount < 1 || repeatCount > 50) {
+    return { ok: false, live: true, error: 'repeats must be an integer between 1 and 50' }
+  }
 
   const rawKey = env[apiKeyEnv]
   const apiKey = typeof rawKey === 'string' && rawKey.trim() !== '' ? rawKey.trim() : null
@@ -174,6 +186,8 @@ export function parseLiveConfig({ args = [], env = {} } = {}) {
     timeoutMs: timeout.value ?? DEFAULT_LIVE_TIMEOUT_MS,
     contextLength: context.value,
     parameterCountB: parameters.value,
+    repeats: repeatCount,
+    modelDigest,
     target: {
       backendKind,
       baseURL: publicBaseURL(rawBaseURL),

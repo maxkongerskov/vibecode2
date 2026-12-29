@@ -10,33 +10,33 @@
     "node": "v26.8.2",
     "sidecar": "sidecar/.build/debug/vibecode2-headless"
   },
-  "generatedAt": "2026-12-29T23:28:35.261Z",
-  "durationMs": 3954,
+  "generatedAt": "2026-12-29T23:43:49.466Z",
+  "durationMs": 5010,
   "summary": {
-    "tasks": 3,
-    "passed": 3,
+    "tasks": 4,
+    "passed": 4,
     "failed": 0,
     "successRate": 1,
-    "avgSteps": 19,
-    "avgWallMs": 1282,
-    "toolCalls": 33,
-    "toolErrors": 4,
+    "avgSteps": 18.5,
+    "avgWallMs": 1215,
+    "toolCalls": 44,
+    "toolErrors": 5,
     "wrongToolRate": 0,
     "repeatedFailedCalls": 0,
     "errorRecoveryRate": 1,
-    "tasksWithErrors": 3,
-    "contextTokensAvg": 6119,
-    "contextTokensMax": 6120,
+    "tasksWithErrors": 4,
+    "contextTokensAvg": 6138,
+    "contextTokensMax": 6196,
     "prematureStopRate": 0,
     "verificationSuccessRate": 1,
-    "verificationTasks": 3
+    "verificationTasks": 4
   },
   "byCategory": {
     "long_horizon": {
-      "tasks": 3,
-      "passed": 3,
-      "avgSteps": 19,
-      "toolErrors": 4
+      "tasks": 4,
+      "passed": 4,
+      "avgSteps": 18.5,
+      "toolErrors": 5
     }
   },
   "results": [
@@ -45,7 +45,7 @@
       "category": "long_horizon",
       "ok": true,
       "detail": "",
-      "wallMs": 1165,
+      "wallMs": 1171,
       "steps": 17,
       "toolCalls": 10,
       "toolErrors": 2,
@@ -90,7 +90,7 @@
       "category": "long_horizon",
       "ok": true,
       "detail": "",
-      "wallMs": 1218,
+      "wallMs": 1255,
       "steps": 19,
       "toolCalls": 11,
       "toolErrors": 1,
@@ -136,7 +136,7 @@
       "category": "long_horizon",
       "ok": true,
       "detail": "",
-      "wallMs": 1463,
+      "wallMs": 1310,
       "steps": 21,
       "toolCalls": 12,
       "toolErrors": 1,
@@ -172,6 +172,48 @@
         "checks": {
           "contextGrowth": true,
           "compaction": true,
+          "recovery": true,
+          "verification": true,
+          "diff": true
+        }
+      }
+    },
+    {
+      "id": "realistic-47",
+      "category": "long_horizon",
+      "ok": true,
+      "detail": "",
+      "wallMs": 1125,
+      "steps": 17,
+      "toolCalls": 11,
+      "toolErrors": 1,
+      "wrongToolCalls": 0,
+      "repeatedFailedCalls": 0,
+      "contextTokens": 6196,
+      "prematureStop": false,
+      "verification": true,
+      "errorRecovery": "recovered",
+      "finishedReason": "stop",
+      "turnFinished": true,
+      "horizon": {
+        "seed": 47,
+        "turns": 6,
+        "context": [
+          4530,
+          4689,
+          4785,
+          4876,
+          6196,
+          5300
+        ],
+        "dropped": [
+          13
+        ],
+        "changed": [
+          "src/math.js"
+        ],
+        "untracked": "",
+        "checks": {
           "recovery": true,
           "verification": true,
           "diff": true

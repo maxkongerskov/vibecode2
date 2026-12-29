@@ -1,7 +1,7 @@
 # VibeCode2 harness benchmark
 
-Generated: 2026-12-29T23:28:38.249Z
-Mode: scripted-local · tasks: 33 · duration: 6940ms
+Generated: 2026-12-29T23:43:44.277Z
+Mode: scripted-local · tasks: 33 · duration: 7512ms
 Environment: darwin 27.3.0 arm64 · Apple M3 Ultra · 512 GiB · Node v26.8.2
 
 ## Score
@@ -14,8 +14,8 @@ Environment: darwin 27.3.0 arm64 · Apple M3 Ultra · 512 GiB · Node v26.8.2
 | Wrong-tool rate | 1.7% (59 calls) |
 | Repeated failed calls | 2 |
 | Premature-stop rate | 0.0% |
-| Context tokens (avg / max, est.) | 4711 / 6410 |
-| Average steps / wall time | 3.88 / 193ms |
+| Context tokens (avg / max, est.) | 4713 / 6410 |
+| Average steps / wall time | 3.88 / 199ms |
 
 ## By category
 
@@ -36,7 +36,7 @@ Environment: darwin 27.3.0 arm64 · Apple M3 Ultra · 512 GiB · Node v26.8.2
 | edit-greeting | read_fix_verify | PASS | 5 | 2 | 4736 |  |
 | fix-js-bug | read_fix_verify | PASS | 4 | 3 | 4588 |  |
 | read-offset | read_fix_verify | PASS | 2 | 1 | 4368 |  |
-| grep-then-edit | read_fix_verify | PASS | 6 | 3 | 4790 |  |
+| grep-then-edit | read_fix_verify | PASS | 6 | 3 | 4856 |  |
 | list-then-read | read_fix_verify | PASS | 3 | 2 | 4438 |  |
 | shell-verify | read_fix_verify | PASS | 2 | 1 | 4371 |  |
 | multi-block-edit | read_fix_verify | PASS | 5 | 2 | 4759 |  |

@@ -308,6 +308,13 @@
         "sessionId": "string"
       }
     },
+    "turn.resume": {
+      "note": "Resumes the latest unfinished turn from a persisted AgentCore safe-point snapshot without replaying completed work or appending a new user message. Answers turn.accepted, or error when no resumable snapshot exists.",
+      "fields": {
+        "sessionId": "string",
+        "turnId?": "string"
+      }
+    },
     "mode.set": {
       "note": "Applies to the next turn. Changing effort takes a model whose ThinkingCapability is recognised; otherwise effort is ignored.",
       "fields": {

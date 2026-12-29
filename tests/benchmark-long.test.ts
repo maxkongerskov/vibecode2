@@ -5,7 +5,7 @@ it('reproduces the full repair scripts for a seed', () => {
   const tasks = createLongTasks(123)
   expect(tasks).toEqual(createLongTasks(123))
   expect(tasks[0].files).not.toEqual(createLongTasks(124)[0].files)
-  expect(tasks.map(task => task.prompts.length)).toEqual([7, 8, 9])
+  expect(tasks.map(task => task.prompts.length)).toEqual([7, 8, 9, 6])
 })
 
 it('requires ordered recovery, real verification output, context growth, compaction and an exact diff', () => {

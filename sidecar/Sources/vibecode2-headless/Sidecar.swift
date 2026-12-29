@@ -8,7 +8,7 @@ import VibeCode2Protocol
 actor Sidecar {
     static let version = "0.0.1"
     /// The AgentCore revision this sidecar was pinned to when built.
-    static let engineRevision = "16d8a8c477183bda35e50c14e6dc450b4191d52d"
+    static let engineRevision = "29686cd5d6f5eb11271f2d2d2c8b94ff0361b390"
 
     private struct LiveSession: Sendable {
         let id: String
@@ -119,6 +119,8 @@ actor Sidecar {
             await handleUserMessage(request, replyTo: replyTo)
         case .userSteer(let request):
             await handleUserSteer(request, replyTo: replyTo)
+        case .turnResume(let request):
+            await handleTurnResume(request, replyTo: replyTo)
         case .approvalDecision(let request):
             await handleApprovalDecision(request, replyTo: replyTo)
         case .questionAnswer(let request):
@@ -389,6 +391,38 @@ actor Sidecar {
         activeTurnId = turnId
         let task = Task {
             await self.runTurn(turnId: turnId, text: request.text, displayText: request.displayText, imagePaths: request.images ?? [], snapshot: live)
+        }
+        activeTask = task
+    }
+
+    private func handleTurnResume(_ request: ProtocolV0.TurnResumeRequest, replyTo: Int?) async {
+        guard let live = requireSession(request.sessionId, replyTo: replyTo) else { return }
+        guard activeTask == nil else {
+            sendError(replyTo, .turn_active, "a turn is already running; cancel it or wait for turn.finished")
+            return
+        }
+        guard let resumable = TurnJournal.resumable(
+            projectRoot: live.projectRoot,
+            sessionId: live.id,
+            turnId: request.turnId) else {
+            sendError(replyTo, .invalid_state, "no resumable safe point for this session")
+            return
+        }
+        let turnId = UUID().uuidString
+        outbox.send(ProtocolV0.TurnAcceptedReply(replyTo: replyTo ?? 0, turnId: turnId))
+        activeTurnId = turnId
+        var updated = live
+        updated.conversation = resumable.conversation
+        session = updated
+        TurnJournal.markResumed(projectRoot: live.projectRoot, turnId: resumable.turnId, by: turnId)
+        let task = Task {
+            await self.runTurn(
+                turnId: turnId,
+                text: "",
+                displayText: nil,
+                imagePaths: [],
+                snapshot: updated,
+                resumeConversation: resumable.conversation)
         }
         activeTask = task
     }
@@ -766,10 +800,20 @@ actor Sidecar {
         try data.write(to: file, options: .atomic)
     }
 
-    private func runTurn(turnId: String, text: String, displayText: String?, imagePaths: [String], snapshot: LiveSession) async {
+    private func runTurn(
+        turnId: String,
+        text: String,
+        displayText: String?,
+        imagePaths: [String],
+        snapshot: LiveSession,
+        resumeConversation: Conversation? = nil
+    ) async {
         let emitter = EventEmitter(turnId: turnId, outbox: outbox, displayText: displayText)
         let journal = TurnJournal(projectRoot: snapshot.projectRoot, turnId: turnId)
-        journal.start(sessionId: snapshot.id, permission: snapshot.permission.rawValue, text: text)
+        journal.start(
+            sessionId: snapshot.id,
+            permission: snapshot.permission.rawValue,
+            text: resumeConversation == nil ? text : "[resume]")
         currentEmitter = emitter
         emitter.emit(ProtocolV0.TurnStartedEvent(turnId: turnId))
         var nextConversation: Conversation?
@@ -777,7 +821,12 @@ actor Sidecar {
         var failure: String?
         do {
             nextConversation = try await execute(
-                text: text, imagePaths: imagePaths, snapshot: snapshot, emitter: emitter, journal: journal)
+                text: text,
+                imagePaths: imagePaths,
+                snapshot: snapshot,
+                emitter: emitter,
+                journal: journal,
+                resumeConversation: resumeConversation)
         } catch is CancellationError {
             cancelled = true
         } catch {
@@ -828,7 +877,14 @@ actor Sidecar {
         }
     }
 
-    private func execute(text: String, imagePaths: [String], snapshot: LiveSession, emitter: EventEmitter, journal: TurnJournal) async throws -> Conversation {
+    private func execute(
+        text: String,
+        imagePaths: [String],
+        snapshot: LiveSession,
+        emitter: EventEmitter,
+        journal: TurnJournal,
+        resumeConversation: Conversation? = nil
+    ) async throws -> Conversation {
         // Session start validated the backend; model.set validates it again. Each local
         // backend kind gets AgentCore's own client (custom → OpenAI-compatible at baseURL).
         let backend = Self.makeBackend(snapshot.backend, modelID: snapshot.model.id)
@@ -897,6 +953,9 @@ actor Sidecar {
         await ToolRegistry.shared.registerBuiltins()
 
         var config = prepared.config
+        config.safePointHandler = { conversation, iteration in
+            journal.recordSafePoint(conversation, iteration: iteration)
+        }
         config.disabledToolNames.formUnion(pluginNames.filter { snapshot.engine.tools[$0] == false })
         let hasCua = snapshot.engine.mcp.contains { $0.id == "cua_driver" && $0.enabled }
         var hostBlocks: [String] = []
@@ -929,16 +988,23 @@ actor Sidecar {
             maxImages: VisionImageEncoder.maxImagesPerMessage)
         let work = Task {
             let loop = AgentLoop(backend: PlannedBackend(base: backend, plan: plan), model: model, config: config)
-            return try await loop.run(
-                userMessage: text,
-                conversation: conversation,
-                sampling: sampling,
-                images: images
-            ) { loopEvent in
+            let handleEvent: @Sendable (LoopEvent) async -> Void = { loopEvent in
                 let accepted = await calls.accept(loopEvent)
                 journal.record(loopEvent: accepted)
                 emitter.emit(loopEvent: accepted)
             }
+            if let resumeConversation {
+                return try await loop.resume(
+                    conversation: resumeConversation,
+                    sampling: sampling,
+                    events: handleEvent)
+            }
+            return try await loop.run(
+                userMessage: text,
+                conversation: conversation,
+                sampling: sampling,
+                images: images,
+                events: handleEvent)
         }
         return try await withTaskCancellationHandler {
             try await work.value
