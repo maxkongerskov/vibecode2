@@ -842,7 +842,8 @@ actor Sidecar {
         hostBlocks.append(HarnessPrompt.text(hasCuaDriver: hasCua))
         if let extraSkills = EngineSkills.extraIndex(
             projectRoot: snapshot.projectRoot,
-            worktreeRoot: snapshot.conversation.worktreeRootURL) {
+            worktreeRoot: snapshot.conversation.worktreeRootURL,
+            includeCua: hasCua) {
             hostBlocks.append(extraSkills)
         }
         config.hostSystemPrompt = hostBlocks.joined(separator: "\n\n")
