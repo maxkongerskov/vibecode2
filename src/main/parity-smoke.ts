@@ -99,12 +99,22 @@ export async function runParitySmoke(win: BrowserWindow): Promise<void> {
     }
     const init = await acp({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })
     const session = await acp({ jsonrpc: '2.0', id: 2, method: 'session/new', params: { cwd: projectDir, mcpServers: [] } })
+    const sessionId = (session.result as { sessionId?: string } | undefined)?.sessionId ?? ''
+    if (sessionId) {
+      const attached = await waitFor(
+        `document.querySelector('[data-testid="shell"]')?.getAttribute('data-session') === ${JSON.stringify(sessionId)} && document.querySelector('[data-testid="desk"]')?.getAttribute('data-status') === 'ready'`,
+        15_000
+      )
+      if (!attached) {
+        console.log('VIBECODE2_SMOKE parity ACP session not ready', sessionId)
+      }
+    }
     const promptResult = await Promise.race([
       acp({
         jsonrpc: '2.0',
         id: 3,
         method: 'session/prompt',
-        params: { sessionId: 'vibecode2-active', prompt: [{ type: 'text', text: 'Run the parity script' }] }
+        params: { sessionId, prompt: [{ type: 'text', text: 'Run the parity script' }] }
       }),
       new Promise<Record<string, unknown>>((resolve) => setTimeout(() => resolve({ timeout: true }), 90_000))
     ])
@@ -143,7 +153,7 @@ export async function runParitySmoke(win: BrowserWindow): Promise<void> {
       yoloApplied &&
       running &&
       (init.result as { protocolVersion?: number } | undefined)?.protocolVersion === 1 &&
-      (session.result as { sessionId?: string } | undefined)?.sessionId === 'vibecode2-active' &&
+      sessionId.length > 0 &&
       acpText.includes('VIBECODE2 PARITY OK') &&
       toolSettled &&
       noteWritten &&
