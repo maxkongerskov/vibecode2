@@ -387,6 +387,7 @@ export interface McpProbeResultView {
   ok: boolean
   serverId: string
   tools: string[]
+  taskTools?: string[]
   error?: string
   durationMs: number
 }

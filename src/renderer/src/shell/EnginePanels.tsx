@@ -920,7 +920,9 @@ export function McpPanel({
             const result = probes[server.id] as McpProbeResult
             return (
               <div className="vc-engine__path" data-testid="mcp-probe-result" data-ok={String(result.ok)}>
-                {result.ok ? `Connected · ${result.tools.length} tool${result.tools.length === 1 ? '' : 's'}` : result.error ?? 'Probe failed.'}
+                {result.ok
+                  ? `Connected · ${result.tools.length} tool${result.tools.length === 1 ? '' : 's'}${result.taskTools && result.taskTools.length > 0 ? ` · ${result.taskTools.length} task-capable` : ''}`
+                  : result.error ?? 'Probe failed.'}
               </div>
             )
           })() : null}

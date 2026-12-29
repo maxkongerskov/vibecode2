@@ -235,6 +235,7 @@ export interface McpProbeResult {
   ok: boolean
   serverId: string
   tools: string[]
+  taskTools?: string[]
   error?: string
   durationMs: number
 }

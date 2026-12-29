@@ -15,6 +15,7 @@ export interface McpProbeResult {
   ok: boolean
   serverId: string
   tools: string[]
+  taskTools?: string[]
   error?: string
   durationMs: number
 }
@@ -44,6 +45,7 @@ export function probeMcpServer(server: McpProbeServer, timeoutMs = 6000): Promis
     let stderr = ''
     let settled = false
     let tools: string[] = []
+    let taskTools: string[] = []
     const finish = (ok: boolean, error?: string): void => {
       if (settled) return
       settled = true
@@ -54,7 +56,7 @@ export function probeMcpServer(server: McpProbeServer, timeoutMs = 6000): Promis
       } catch {
         // best effort
       }
-      resolvePromise({ ok, serverId: server.id, tools, ...(error ? { error } : {}), durationMs: Date.now() - started })
+      resolvePromise({ ok, serverId: server.id, tools, ...(taskTools.length > 0 ? { taskTools } : {}), ...(error ? { error } : {}), durationMs: Date.now() - started })
     }
     const timer = setTimeout(() => finish(false, tools.length > 0 ? undefined : 'MCP server did not answer in time.'), timeoutMs)
     const send = (payload: unknown): void => {
@@ -80,7 +82,7 @@ export function probeMcpServer(server: McpProbeServer, timeoutMs = 6000): Promis
         newline = buffer.indexOf('\n')
         if (!line) continue
         try {
-          const message = JSON.parse(line) as { id?: number; result?: { tools?: Array<{ name?: string }> }; error?: { message?: string } }
+          const message = JSON.parse(line) as { id?: number; result?: { tools?: Array<{ name?: string; execution?: { taskSupport?: string } }> }; error?: { message?: string } }
           if (message.id === 1 && message.error) {
             finish(false, message.error.message ?? 'MCP initialize failed.')
             return
@@ -91,6 +93,10 @@ export function probeMcpServer(server: McpProbeServer, timeoutMs = 6000): Promis
               return
             }
             tools = (message.result?.tools ?? []).map((tool) => tool.name ?? '').filter(Boolean)
+            taskTools = (message.result?.tools ?? [])
+              .filter((tool) => typeof tool.execution?.taskSupport === 'string' && tool.execution.taskSupport !== 'forbidden')
+              .map((tool) => tool.name ?? '')
+              .filter(Boolean)
             finish(true)
             return
           }
