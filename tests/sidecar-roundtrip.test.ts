@@ -1326,6 +1326,7 @@ describe('sidecar execute_code runner', () => {
     const code = [
       "const fs = require('node:fs');",
       "const data = call_tool('read_file', { path: 'hello.txt' });",
+      "call_tool('write_file', { path: 'exec-note.md', content: 'exec wrote this\\n' });",
       "console.log('TOOL:' + data.trim());",
       `try { fs.writeFileSync(${JSON.stringify(outside)}, 'escaped'); console.log('ESCAPED'); } catch (error) { console.log('BLOCKED:' + error.code); }`
     ].join('\n')
@@ -1345,12 +1346,20 @@ describe('sidecar execute_code runner', () => {
       const runApproved = async (messageId: number, approvalId: number, text: string): Promise<void> => {
         client.send({ type: 'user.message', id: messageId, sessionId: SESSION, text })
         await client.next((m) => m.type === 'turn.accepted' && m.replyTo === messageId)
-        const gate = await client.next((m) => m.type === 'approval.requested' || m.type === 'turn.finished')
-        if (gate.type === 'approval.requested') {
-          client.send({ type: 'approval.decision', id: approvalId, sessionId: SESSION, requestId: gate.id, decision: 'once' })
-          await client.next((m) => m.type === 'approval.settled' && m.id === gate.id)
-          await client.next((m) => m.type === 'turn.finished')
+        for (let step = 0; step < 8; step += 1) {
+          const gate = await client.next(
+            (m) => m.type === 'approval.requested' || m.type === 'patch.requested' || m.type === 'turn.finished'
+          )
+          if (gate.type === 'turn.finished') return
+          if (gate.type === 'approval.requested') {
+            client.send({ type: 'approval.decision', id: approvalId, sessionId: SESSION, requestId: gate.id, decision: 'once' })
+            await client.next((m) => m.type === 'approval.settled' && m.id === gate.id)
+          } else if (gate.type === 'patch.requested') {
+            client.send({ type: 'patch.decision', id: approvalId + 1, sessionId: SESSION, requestId: gate.id, decision: 'acceptAll' })
+            await client.next((m) => m.type === 'patch.settled' && m.id === gate.id)
+          }
         }
+        throw new Error('turn did not finish after approvals')
       }
       await runApproved(4, 40, 'Run the script')
       expect(offeredTools(mock, 0)).toContain('execute_code')
@@ -1365,6 +1374,7 @@ describe('sidecar execute_code runner', () => {
       expect(exec?.result?.content).toContain('BLOCKED:EPERM')
       expect(exec?.result?.content).not.toContain('ESCAPED')
       expect(existsSync(outside)).toBe(false)
+      expect(readFileSync(join(scenario.projectRoot, 'exec-note.md'), 'utf8')).toBe('exec wrote this\n')
       await runApproved(5, 50, 'Run python')
       const pyResults = client.transcript.filter((m) => m.type === 'tool.result') as Array<{ result?: { content?: string } }>
       expect(pyResults[pyResults.length - 1]?.result?.content).toContain('PY:42')

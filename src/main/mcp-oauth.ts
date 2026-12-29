@@ -27,7 +27,8 @@ export interface McpOAuthOptions {
 }
 
 export interface McpOAuthIpc {
-  authorizationHeader(serverId: string, url: string | undefined): string | null
+  /** Returns a valid bearer header, refreshing an expired token first when possible. */
+  authorizationHeader(serverId: string, url: string | undefined): Promise<string | null>
   dispose(): void
 }
 
@@ -54,11 +55,66 @@ export function registerMcpOAuth(options: McpOAuthOptions): McpOAuthIpc {
   }
   const open = options.openExternal ?? ((url: string) => shell.openExternal(url))
 
-  const authorizationHeader = (serverId: string, url: string | undefined): string | null => {
-    const token = load().tokens[key(serverId, url)]
+  const refreshes = new Map<string, Promise<McpOAuthToken | null>>()
+  const tokenFresh = (token: McpOAuthToken): boolean => !token.expiresAt || Date.now() < token.expiresAt - 60_000
+
+  const refreshToken = async (storeKey: string, token: McpOAuthToken): Promise<McpOAuthToken | null> => {
+    if (!token.refreshToken || !token.tokenEndpoint) return null
+    const body = new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: token.refreshToken,
+      ...(token.clientId ? { client_id: token.clientId } : {})
+    })
+    let response: Response | null = null
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        response = await fetch(token.tokenEndpoint, {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body
+        })
+        if (response.ok || (response.status >= 400 && response.status < 500)) break
+      } catch {
+        response = null
+      }
+      if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 150))
+    }
+    if (!response || !response.ok) return null
+    let payload: { access_token?: string; refresh_token?: string; expires_in?: number }
+    try {
+      payload = (await response.json()) as typeof payload
+    } catch {
+      return null
+    }
+    if (!payload.access_token) return null
+    const next: McpOAuthToken = {
+      accessToken: payload.access_token,
+      refreshToken: payload.refresh_token ?? token.refreshToken,
+      ...(typeof payload.expires_in === 'number' ? { expiresAt: Date.now() + payload.expires_in * 1000 } : {}),
+      tokenEndpoint: token.tokenEndpoint,
+      ...(token.clientId ? { clientId: token.clientId } : {})
+    }
+    const data = load()
+    data.tokens[storeKey] = next
+    save(data)
+    return next
+  }
+
+  const authorizationHeader = async (serverId: string, url: string | undefined): Promise<string | null> => {
+    const storeKey = key(serverId, url)
+    const token = load().tokens[storeKey]
     if (!token) return null
-    if (token.expiresAt && Date.now() > token.expiresAt - 60_000) return null
-    return `Bearer ${token.accessToken}`
+    if (tokenFresh(token)) return `Bearer ${token.accessToken}`
+    if (!token.refreshToken || !token.tokenEndpoint) return null
+    let pending = refreshes.get(storeKey)
+    if (!pending) {
+      pending = refreshToken(storeKey, token).finally(() => {
+        refreshes.delete(storeKey)
+      })
+      refreshes.set(storeKey, pending)
+    }
+    const refreshed = await pending
+    return refreshed?.accessToken ? `Bearer ${refreshed.accessToken}` : null
   }
 
   let callbackContext: { redirectUri: string; clientId: string; verifier: string; tokenEndpoint: string } | null = null
@@ -67,7 +123,11 @@ export function registerMcpOAuth(options: McpOAuthOptions): McpOAuthIpc {
     const id = typeof rawId === 'string' ? rawId : ''
     const url = typeof rawUrl === 'string' ? rawUrl : undefined
     const token = load().tokens[key(id, url)]
-    return { signedIn: Boolean(token && (!token.expiresAt || Date.now() < token.expiresAt - 60_000)), expiresAt: token?.expiresAt ?? null }
+    return {
+      signedIn: Boolean(token && (tokenFresh(token) || Boolean(token.refreshToken))),
+      expiresAt: token?.expiresAt ?? null,
+      canRefresh: Boolean(token?.refreshToken && token?.tokenEndpoint)
+    }
   })
 
   ipcMain.handle('mcp:oauth:begin', async (_event, rawId: unknown, rawUrl: unknown) => {

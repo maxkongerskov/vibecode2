@@ -302,7 +302,7 @@ export function WorkspaceShell() {
         ws.sessions.find((entry) => entry.id === ws.activeSessionId) ??
         ws.sessions[0]
       if (!session) {
-        if (message.chatId) void workspace.remoteReply?.(message.id, 'No chat is open in VibeCode2.')
+        void workspace.remoteReply?.(message.id, 'No chat is open in VibeCode2.')
         return
       }
       const desk = deskFor(session.id)

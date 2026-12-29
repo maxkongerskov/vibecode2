@@ -32,7 +32,8 @@
     "smoke:browser": "electron-vite build && node scripts/smoke-browser.mjs",
     "smoke:ux": "electron-vite build && node scripts/smoke-ux.mjs",
     "package": "node scripts/package.mjs",
-    "smoke:live": "node scripts/smoke-live.mjs"
+    "smoke:live": "node scripts/smoke-live.mjs",
+    "smoke:parity": "node scripts/smoke-parity.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

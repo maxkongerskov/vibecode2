@@ -38,7 +38,7 @@ export interface McpTaskStartResult {
 
 export interface McpTaskIpcOptions {
   getWindow(): BrowserWindow | null
-  authorizationHeader?(serverId: string, url: string | undefined): string | null
+  authorizationHeader?(serverId: string, url: string | undefined): string | null | Promise<string | null>
 }
 
 export interface McpTaskIpc {
@@ -332,7 +332,7 @@ export function registerMcpTaskIpc(options: McpTaskIpcOptions): McpTaskIpc {
       accept: 'application/json, text/event-stream'
     }
     for (const pair of server.env ?? []) headers[pair.name] = pair.value
-    const auth = options.authorizationHeader?.(server.id, server.url)
+    const auth = await options.authorizationHeader?.(server.id, server.url)
     if (auth && !Object.keys(headers).some((key) => key.toLowerCase() === 'authorization')) {
       headers.Authorization = auth
     }

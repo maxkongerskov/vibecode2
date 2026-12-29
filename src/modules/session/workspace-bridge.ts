@@ -221,6 +221,10 @@ export interface RemoteStatus {
   tokenPreview: string | null
   hasTelegramToken: boolean
   telegramChatId: string | null
+  hasDiscordToken: boolean
+  discordChannelId: string | null
+  hasSlackToken: boolean
+  slackChannelId: string | null
   lastError: string | null
 }
 

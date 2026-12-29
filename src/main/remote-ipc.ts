@@ -13,6 +13,10 @@ export interface RemoteConfig {
   token: string
   telegramBotToken?: string
   telegramChatId?: string
+  discordBotToken?: string
+  discordChannelId?: string
+  slackBotToken?: string
+  slackChannelId?: string
 }
 
 export interface RemoteStatus {
@@ -22,6 +26,10 @@ export interface RemoteStatus {
   tokenPreview: string | null
   hasTelegramToken: boolean
   telegramChatId: string | null
+  hasDiscordToken: boolean
+  discordChannelId: string | null
+  hasSlackToken: boolean
+  slackChannelId: string | null
   lastError: string | null
 }
 
@@ -54,7 +62,11 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
         port: Number.isInteger(parsed.port) && parsed.port! > 0 && parsed.port! < 65536 ? parsed.port! : DEFAULT_PORT,
         token: typeof parsed.token === 'string' && parsed.token.length >= 16 ? parsed.token : randomBytes(24).toString('hex'),
         ...(typeof parsed.telegramBotToken === 'string' ? { telegramBotToken: parsed.telegramBotToken } : {}),
-        ...(typeof parsed.telegramChatId === 'string' ? { telegramChatId: parsed.telegramChatId } : {})
+        ...(typeof parsed.telegramChatId === 'string' ? { telegramChatId: parsed.telegramChatId } : {}),
+        ...(typeof parsed.discordBotToken === 'string' ? { discordBotToken: parsed.discordBotToken } : {}),
+        ...(typeof parsed.discordChannelId === 'string' ? { discordChannelId: parsed.discordChannelId } : {}),
+        ...(typeof parsed.slackBotToken === 'string' ? { slackBotToken: parsed.slackBotToken } : {}),
+        ...(typeof parsed.slackChannelId === 'string' ? { slackChannelId: parsed.slackChannelId } : {})
       }
     } catch {
       return defaultConfig()
@@ -63,9 +75,13 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
   const config = load()
   let server: Server | null = null
   let telegramTimer: NodeJS.Timeout | null = null
+  let discordTimer: NodeJS.Timeout | null = null
+  let slackTimer: NodeJS.Timeout | null = null
   let telegramOffset = 0
+  let lastDiscordId = ''
+  let lastSlackTs = ''
   let lastError: string | null = null
-  const pending = new Map<string, { chatId: string | null; resolve?: (text: string) => void }>()
+  const pending = new Map<string, { chatId: string | null; resolve?: (text: string) => void; reply?: (text: string) => Promise<void> }>()
 
   const persist = (): void => {
     try {
@@ -250,6 +266,113 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
     }
   }
 
+  const discordReply = async (channelId: string, text: string): Promise<void> => {
+    if (!config.discordBotToken) return
+    const trimmed = text.trim()
+    if (!trimmed) return
+    try {
+      await fetch(`https://discord.com/api/v10/channels/${encodeURIComponent(channelId)}/messages`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bot ${config.discordBotToken}`,
+          'content-type': 'application/json'
+        },
+        body: JSON.stringify({ content: trimmed.slice(0, 2000) })
+      })
+    } catch {
+      lastError = 'Discord reply failed.'
+    }
+  }
+
+  const pollDiscord = async (): Promise<void> => {
+    if (!config.enabled || !config.discordBotToken || !config.discordChannelId) return
+    try {
+      const url = new URL(`https://discord.com/api/v10/channels/${encodeURIComponent(config.discordChannelId)}/messages`)
+      url.searchParams.set('limit', '20')
+      if (lastDiscordId) url.searchParams.set('after', lastDiscordId)
+      const response = await fetch(url, {
+        headers: { authorization: `Bot ${config.discordBotToken}` }
+      })
+      if (!response.ok) {
+        lastError = `Discord HTTP ${response.status}`
+        return
+      }
+      const payload = (await response.json()) as Array<{ id?: string; content?: string; author?: { bot?: boolean } }>
+      const messages = Array.isArray(payload) ? payload.slice().sort((a, b) => String(a.id ?? '').localeCompare(String(b.id ?? ''))) : []
+      for (const message of messages) {
+        const messageId = typeof message.id === 'string' ? message.id : ''
+        if (!messageId) continue
+        if (!lastDiscordId || messageId.localeCompare(lastDiscordId) > 0) lastDiscordId = messageId
+        if (message.author?.bot) continue
+        const text = message.content?.trim() ?? ''
+        if (!text) continue
+        const channelId = config.discordChannelId
+        const id = randomBytes(8).toString('hex')
+        pending.set(id, { chatId: null, reply: (reply) => discordReply(channelId, reply) })
+        sendToWindow({ id, chatId: null, text, sessionId: null })
+      }
+    } catch {
+      lastError = 'Discord poll failed.'
+    }
+  }
+
+  const slackReply = async (channelId: string, text: string): Promise<void> => {
+    if (!config.slackBotToken) return
+    const trimmed = text.trim()
+    if (!trimmed) return
+    try {
+      const response = await fetch('https://slack.com/api/chat.postMessage', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${config.slackBotToken}`,
+          'content-type': 'application/x-www-form-urlencoded'
+        },
+        body: new URLSearchParams({ channel: channelId, text: trimmed.slice(0, 3000) }).toString()
+      })
+      const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string }
+      if (!response.ok || payload.ok === false) lastError = `Slack reply failed${payload.error ? `: ${payload.error}` : ''}.`
+    } catch {
+      lastError = 'Slack reply failed.'
+    }
+  }
+
+  const pollSlack = async (): Promise<void> => {
+    if (!config.enabled || !config.slackBotToken || !config.slackChannelId) return
+    try {
+      const url = new URL('https://slack.com/api/conversations.history')
+      url.searchParams.set('channel', config.slackChannelId)
+      url.searchParams.set('limit', '20')
+      if (lastSlackTs) url.searchParams.set('oldest', lastSlackTs)
+      const response = await fetch(url, {
+        headers: { authorization: `Bearer ${config.slackBotToken}` }
+      })
+      const payload = (await response.json()) as {
+        ok?: boolean
+        error?: string
+        messages?: Array<{ ts?: string; text?: string; bot_id?: string; subtype?: string }>
+      }
+      if (!response.ok || payload.ok === false) {
+        lastError = `Slack ${payload.error ?? `HTTP ${response.status}`}`
+        return
+      }
+      const messages = (payload.messages ?? []).slice().sort((a, b) => Number(a.ts ?? 0) - Number(b.ts ?? 0))
+      for (const message of messages) {
+        const ts = typeof message.ts === 'string' ? message.ts : ''
+        if (!ts) continue
+        if (!lastSlackTs || Number(ts) > Number(lastSlackTs)) lastSlackTs = ts
+        if (message.bot_id || message.subtype === 'bot_message') continue
+        const text = message.text?.trim() ?? ''
+        if (!text) continue
+        const channelId = config.slackChannelId
+        const id = randomBytes(8).toString('hex')
+        pending.set(id, { chatId: null, reply: (reply) => slackReply(channelId, reply) })
+        sendToWindow({ id, chatId: null, text, sessionId: null })
+      }
+    } catch {
+      lastError = 'Slack poll failed.'
+    }
+  }
+
   const pollTelegram = async (): Promise<void> => {
     if (!config.enabled || !config.telegramBotToken) return
     try {
@@ -271,7 +394,7 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
         if (!chatId || !text) continue
         if (config.telegramChatId && chatId !== config.telegramChatId) continue
         const id = randomBytes(8).toString('hex')
-        pending.set(id, { chatId })
+        pending.set(id, { chatId, reply: (reply) => telegramReply(chatId, reply) })
         sendToWindow({ id, chatId, text, sessionId: null })
       }
     } catch {
@@ -282,13 +405,23 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
   const syncServices = (): void => {
     if (config.enabled) startServer()
     else stopServer()
-    if (telegramTimer) {
-      clearInterval(telegramTimer)
-      telegramTimer = null
+    for (const timer of [telegramTimer, discordTimer, slackTimer]) {
+      if (timer) clearInterval(timer)
     }
+    telegramTimer = null
+    discordTimer = null
+    slackTimer = null
     if (config.enabled && config.telegramBotToken) {
       void pollTelegram()
       telegramTimer = setInterval(() => void pollTelegram(), options.pollIntervalMs ?? 4000)
+    }
+    if (config.enabled && config.discordBotToken && config.discordChannelId) {
+      void pollDiscord()
+      discordTimer = setInterval(() => void pollDiscord(), options.pollIntervalMs ?? 2500)
+    }
+    if (config.enabled && config.slackBotToken && config.slackChannelId) {
+      void pollSlack()
+      slackTimer = setInterval(() => void pollSlack(), options.pollIntervalMs ?? 3000)
     }
   }
 
@@ -299,6 +432,10 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
     tokenPreview: config.token ? `${config.token.slice(0, 6)}…${config.token.slice(-4)}` : null,
     hasTelegramToken: Boolean(config.telegramBotToken),
     telegramChatId: config.telegramChatId ?? null,
+    hasDiscordToken: Boolean(config.discordBotToken),
+    discordChannelId: config.discordChannelId ?? null,
+    hasSlackToken: Boolean(config.slackBotToken),
+    slackChannelId: config.slackChannelId ?? null,
     lastError
   })
 
@@ -324,6 +461,26 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
       if (chat) config.telegramChatId = chat
       else delete config.telegramChatId
     }
+    if (typeof patch.discordBotToken === 'string') {
+      const token = patch.discordBotToken.trim()
+      if (token) config.discordBotToken = token
+      else delete config.discordBotToken
+    }
+    if (typeof patch.discordChannelId === 'string') {
+      const channel = patch.discordChannelId.trim()
+      if (channel) config.discordChannelId = channel
+      else delete config.discordChannelId
+    }
+    if (typeof patch.slackBotToken === 'string') {
+      const token = patch.slackBotToken.trim()
+      if (token) config.slackBotToken = token
+      else delete config.slackBotToken
+    }
+    if (typeof patch.slackChannelId === 'string') {
+      const channel = patch.slackChannelId.trim()
+      if (channel) config.slackChannelId = channel
+      else delete config.slackChannelId
+    }
     persist()
     if (!config.enabled) stopServer()
     syncServices()
@@ -336,14 +493,17 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
     if (!target) return false
     pending.delete(id)
     target.resolve?.(text)
-    if (target.chatId) await telegramReply(target.chatId, text)
+    if (target.reply) await target.reply(text)
+    else if (target.chatId) await telegramReply(target.chatId, text)
     return true
   })
 
   return {
     dispose() {
       stopServer()
-      if (telegramTimer) clearInterval(telegramTimer)
+      for (const timer of [telegramTimer, discordTimer, slackTimer]) {
+        if (timer) clearInterval(timer)
+      }
       ipcMain.removeHandler('remote:status')
       ipcMain.removeHandler('remote:configure')
       ipcMain.removeHandler('remote:reply')

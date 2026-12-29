@@ -15,6 +15,7 @@ import { runSessionsSmoke } from './sessions-smoke'
 import { runBrowserSmoke } from './browser-smoke'
 import { runUxSmoke } from './ux-smoke'
 import { runLiveSmoke } from './live-smoke'
+import { runParitySmoke } from './parity-smoke'
 import type { EngineCommand } from '@modules/engine-bridge'
 
 app.setName('VibeCode2')
@@ -31,7 +32,8 @@ const isSmoke =
   smokeMode === 'settings' ||
   smokeMode === 'browser' ||
   smokeMode === 'ux' ||
-  smokeMode === 'live'
+  smokeMode === 'live' ||
+  smokeMode === 'parity'
 const smokeRoute: string | undefined =
   smokeMode === '1'
     ? 'empty'
@@ -480,7 +482,7 @@ void app.whenReady().then(() => {
     ...(smokeMode === 'modes' ? { onCommand: (command: EngineCommand) => smokeCommands.push(command) } : {}),
     sandboxEnabled: () => workspaceIpc?.sandboxEnabled() ?? true,
     mcpOAuth: {
-      authorizationHeader: (id, url) => mcpOAuthIpc?.authorizationHeader(id, url) ?? null
+      authorizationHeader: (id, url) => mcpOAuthIpc?.authorizationHeader(id, url) ?? Promise.resolve(null)
     },
     // Keys live in the workspace store, created just below; the engine IPC is only asked once a
     // window is up, so this forwarder can stand in for the store (and stay null before then).
@@ -509,7 +511,7 @@ void app.whenReady().then(() => {
   })
   mcpTaskIpc = registerMcpTaskIpc({
     getWindow: () => BrowserWindow.getAllWindows()[0] ?? null,
-    authorizationHeader: (id, url) => mcpOAuthIpc?.authorizationHeader(id, url) ?? null
+    authorizationHeader: (id, url) => mcpOAuthIpc?.authorizationHeader(id, url) ?? Promise.resolve(null)
   })
   const win = createWindow()
   if (isSmoke) {
@@ -535,7 +537,9 @@ void app.whenReady().then(() => {
                           ? runUxSmoke(win)
                           : smokeMode === 'live'
                             ? runLiveSmoke(win)
-                            : runSmoke(win)
+                            : smokeMode === 'parity'
+                              ? runParitySmoke(win)
+                              : runSmoke(win)
       )
     })
   }

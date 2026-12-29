@@ -177,4 +177,94 @@ describe('local remote API', () => {
     ipc.dispose()
   })
 
+  it('polls Discord and Slack channels, filters bots and relays replies to each transport', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibecode2-chat-bots-'))
+    dirs.push(dir)
+    const { registerRemoteIpc } = await import('../src/main/remote-ipc')
+    const messages: Array<{ id: string; text: string; chatId: string | null }> = []
+    const discordSent: unknown[] = []
+    const slackSent: string[] = []
+    let discordGets = 0
+    let slackGets = 0
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      const method = init?.method ?? 'GET'
+      if (url.includes('discord.com/api/v10/channels/C-DISCORD/messages')) {
+        if (method === 'POST') {
+          discordSent.push(JSON.parse(String(init?.body ?? '{}')))
+          return new Response(JSON.stringify({ id: '99' }), { status: 200, headers: { 'content-type': 'application/json' } })
+        }
+        discordGets += 1
+        const result = discordGets === 1
+          ? [
+              { id: '10', content: 'discord hi', author: { bot: false } },
+              { id: '11', content: 'from a bot', author: { bot: true } }
+            ]
+          : []
+        return new Response(JSON.stringify(result), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      if (url.includes('slack.com/api/conversations.history')) {
+        slackGets += 1
+        const result = slackGets === 1
+          ? {
+              ok: true,
+              messages: [
+                { ts: '100.1', text: 'slack hi', user: 'U1' },
+                { ts: '100.0', text: 'bot message', bot_id: 'B1' }
+              ]
+            }
+          : { ok: true, messages: [] }
+        return new Response(JSON.stringify(result), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      if (url.includes('slack.com/api/chat.postMessage')) {
+        slackSent.push(String(init?.body ?? ''))
+        return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      return new Response('not found', { status: 404 })
+    })
+    const win = {
+      isDestroyed: () => false,
+      webContents: {
+        send: (channel: string, payload: { id: string; chatId: string | null; text: string }) => {
+          if (channel === 'workspace:remote:message') messages.push(payload)
+        }
+      }
+    }
+    const ipc = registerRemoteIpc({ storeDir: dir, getWindow: () => win as never, pollIntervalMs: 25 })
+    const port = await freePort()
+    const status = handlers.get('remote:configure')!({} as never, {
+      enabled: true,
+      port,
+      token: 'chat-bots-token-0123456789',
+      telegramBotToken: '',
+      telegramChatId: '',
+      discordBotToken: 'discord-secret',
+      discordChannelId: 'C-DISCORD',
+      slackBotToken: 'xoxb-slack-secret',
+      slackChannelId: 'C-SLACK'
+    }) as { hasDiscordToken: boolean; discordChannelId: string; hasSlackToken: boolean; slackChannelId: string }
+    expect(status).toMatchObject({
+      hasDiscordToken: true,
+      discordChannelId: 'C-DISCORD',
+      hasSlackToken: true,
+      slackChannelId: 'C-SLACK'
+    })
+    const started = Date.now()
+    while (messages.length < 2 && Date.now() - started < 4000) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    expect(messages.map((message) => message.text).sort()).toEqual(['discord hi', 'slack hi'])
+    const discordMessage = messages.find((message) => message.text === 'discord hi')!
+    const slackMessage = messages.find((message) => message.text === 'slack hi')!
+    expect(await handlers.get('remote:reply')!({} as never, discordMessage.id, 'discord reply')).toBe(true)
+    expect(await handlers.get('remote:reply')!({} as never, slackMessage.id, 'slack reply')).toBe(true)
+    expect(discordSent).toEqual([{ content: 'discord reply' }])
+    expect(slackSent.map((body) => Object.fromEntries(new URLSearchParams(body)))).toEqual([
+      { channel: 'C-SLACK', text: 'slack reply' }
+    ])
+    handlers.get('remote:configure')!({} as never, { enabled: false })
+    fetchSpy.mockRestore()
+    ipc.dispose()
+  })
+
 })

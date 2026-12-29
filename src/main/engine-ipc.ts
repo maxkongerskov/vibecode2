@@ -30,7 +30,7 @@ export interface EngineIpcOptions {
   /** Live sandbox switch read from the workspace setting. */
   sandboxEnabled?: () => boolean
   /** Main-stored MCP OAuth tokens injected into outbound MCP server headers. */
-  mcpOAuth?: { authorizationHeader(serverId: string, url: string | undefined): string | null }
+  mcpOAuth?: { authorizationHeader(serverId: string, url: string | undefined): Promise<string | null> }
 }
 
 export interface EngineIpc {
@@ -43,17 +43,17 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
     if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
   }
 
-  const withMcpAuth = (server: MCPServerSpec): MCPServerSpec => {
+  const withMcpAuth = async (server: MCPServerSpec): Promise<MCPServerSpec> => {
     if (!options.mcpOAuth || server.transport === 'stdio') return server
-    const header = options.mcpOAuth.authorizationHeader(server.id, server.url)
+    const header = await options.mcpOAuth.authorizationHeader(server.id, server.url)
     if (!header) return server
     const env = server.env ?? []
     if (env.some((pair) => pair.name.toLowerCase() === 'authorization')) return server
     return { ...server, env: [...env, { name: 'Authorization', value: header }] }
   }
-  const withEngineAuth = (engine: EngineSettings | undefined): EngineSettings | undefined => {
+  const withEngineAuth = async (engine: EngineSettings | undefined): Promise<EngineSettings | undefined> => {
     if (!engine?.mcp) return engine
-    return { ...engine, mcp: engine.mcp.map(withMcpAuth) }
+    return { ...engine, mcp: await Promise.all(engine.mcp.map(withMcpAuth)) }
   }
 
   const trace = process.env.VIBECODE2_ENGINE_TRACE === '1'
@@ -113,12 +113,12 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
     return pool.probe(baseURL, { apiKey: keyFor(record?.kind), ...(kind ? { kind } : {}) })
   })
 
-  ipcMain.handle('engine:start', (_event, raw: unknown) => {
+  ipcMain.handle('engine:start', async (_event, raw: unknown) => {
     const input = sanitizeStartInput(raw)
     if (!input) return { ok: false, code: 'bad_request', message: 'invalid session.start input' }
     const apiKey = keyFor(input.backend.kind)
     const chatKey = input.chatKey ?? DEFAULT_CHAT_KEY
-    const engine = withEngineAuth(input.engine)
+    const engine = await withEngineAuth(input.engine)
     const nextInput = { ...input, ...(engine ? { engine } : {}) }
     return pool.start(chatKey, apiKey ? { ...nextInput, backend: { ...nextInput.backend, apiKey } } : nextInput)
   })
@@ -132,7 +132,7 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
 
   ipcMain.handle('engine:key-kinds', () => options.apiKeys?.kinds() ?? [])
 
-  ipcMain.handle('engine:command', (_event, raw: unknown) => {
+  ipcMain.handle('engine:command', async (_event, raw: unknown) => {
     const command = sanitizeCommand(raw)
     if (!command) return { ok: false, code: 'bad_request', message: 'invalid engine command' }
     const chatKey = command.chatKey ?? DEFAULT_CHAT_KEY
@@ -145,7 +145,7 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
     options.onCommand?.(bare as unknown as EngineCommand)
     let wire = bare as unknown as EngineCommand
     if (wire.type === 'settings.update') {
-      const engine = withEngineAuth(wire.settings)
+      const engine = await withEngineAuth(wire.settings)
       if (engine) wire = { ...wire, settings: engine }
     }
     if (wire.type === 'model.set' && wire.backend) {

@@ -710,6 +710,10 @@ export function RemotePanel() {
   const [token, setToken] = useState('')
   const [telegramToken, setTelegramToken] = useState('')
   const [chatId, setChatId] = useState('')
+  const [discordToken, setDiscordToken] = useState('')
+  const [discordChannel, setDiscordChannel] = useState('')
+  const [slackToken, setSlackToken] = useState('')
+  const [slackChannel, setSlackChannel] = useState('')
   const [busy, setBusy] = useState(false)
 
   const refresh = (): void => {
@@ -718,6 +722,8 @@ export function RemotePanel() {
     void workspace.remoteStatus().then((next) => {
       setStatus(next)
       if (next.telegramChatId) setChatId(next.telegramChatId)
+      if (next.discordChannelId) setDiscordChannel(next.discordChannelId)
+      if (next.slackChannelId) setSlackChannel(next.slackChannelId)
     }).catch(() => undefined)
   }
 
@@ -734,6 +740,8 @@ export function RemotePanel() {
       setStatus(next)
       setToken('')
       setTelegramToken('')
+      setDiscordToken('')
+      setSlackToken('')
     }).catch(() => setBusy(false))
   }
 
@@ -741,12 +749,12 @@ export function RemotePanel() {
     <>
       <p className="vc-engine__note">
         Loopback-only local API (<code>GET /health</code>, <code>POST /api/message</code>, and the ACP JSON-RPC bridge at <code>POST /acp</code> with a bearer token)
-        plus an optional Telegram bot bridge. Inbound messages are sent to the active chat; Telegram replies
-        are relayed after the turn completes. Off by default.
+        plus optional Telegram, Discord and Slack bot bridges. Inbound messages are sent to the active chat;
+        bot replies are relayed after the turn completes. Off by default.
       </p>
       <Switch
         label="Enable local API &amp; bots"
-        hint="Starts an HTTP server on 127.0.0.1 and polls Telegram if a bot token is set."
+        hint="Starts an HTTP server on 127.0.0.1 and polls any configured Telegram, Discord or Slack bot."
         checked={status?.enabled ?? false}
         disabled={busy}
         onChange={(next) => save({ enabled: next })}
@@ -768,6 +776,22 @@ export function RemotePanel() {
           <span>Allowed Telegram chat ID</span>
           <input value={chatId} placeholder="e.g. 123456789" onChange={(event) => setChatId(event.target.value)} />
         </label>
+        <label className="vc-engine__field vc-engine__field--wide">
+          <span>Discord bot token (leave blank to keep)</span>
+          <input type="password" value={discordToken} placeholder={status?.hasDiscordToken ? 'Stored' : 'Optional'} onChange={(event) => setDiscordToken(event.target.value)} />
+        </label>
+        <label className="vc-engine__field">
+          <span>Allowed Discord channel ID</span>
+          <input value={discordChannel} placeholder="e.g. 123456789012345678" onChange={(event) => setDiscordChannel(event.target.value)} />
+        </label>
+        <label className="vc-engine__field vc-engine__field--wide">
+          <span>Slack bot token (leave blank to keep)</span>
+          <input type="password" value={slackToken} placeholder={status?.hasSlackToken ? 'Stored' : 'Optional'} onChange={(event) => setSlackToken(event.target.value)} />
+        </label>
+        <label className="vc-engine__field">
+          <span>Allowed Slack channel ID</span>
+          <input value={slackChannel} placeholder="e.g. C0123456789" onChange={(event) => setSlackChannel(event.target.value)} />
+        </label>
         <div className="vc-engine__form-actions">
           <Button
             size="sm"
@@ -778,7 +802,11 @@ export function RemotePanel() {
               port: Number(port),
               ...(token.trim() ? { token: token.trim() } : {}),
               ...(telegramToken.trim() ? { telegramBotToken: telegramToken.trim() } : {}),
-              telegramChatId: chatId.trim()
+              telegramChatId: chatId.trim(),
+              ...(discordToken.trim() ? { discordBotToken: discordToken.trim() } : {}),
+              discordChannelId: discordChannel.trim(),
+              ...(slackToken.trim() ? { slackBotToken: slackToken.trim() } : {}),
+              slackChannelId: slackChannel.trim()
             })}
           >
             Save remote settings
@@ -788,7 +816,7 @@ export function RemotePanel() {
       <div className="vc-engine__files" data-testid="remote-status">
         <h4 className="vc-engine__subheading">Status</h4>
         <div className="vc-docs__state">{status?.running ? `Running · ${status.url}` : status?.enabled ? 'Starting…' : 'Stopped'}</div>
-        <div className="vc-docs__state">Token: {status?.tokenPreview ?? '—'} · Telegram: {status?.hasTelegramToken ? 'configured' : 'off'}</div>
+        <div className="vc-docs__state">Token: {status?.tokenPreview ?? '—'} · Telegram: {status?.hasTelegramToken ? 'configured' : 'off'} · Discord: {status?.hasDiscordToken ? 'configured' : 'off'} · Slack: {status?.hasSlackToken ? 'configured' : 'off'}</div>
         {status?.lastError ? <div className="vc-engine__notice" role="alert">{status.lastError}</div> : null}
       </div>
     </>
