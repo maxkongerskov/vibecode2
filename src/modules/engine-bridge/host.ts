@@ -262,8 +262,12 @@ export class EngineHost {
     }
   }
 
-  probe(baseURL: string): Promise<ModelsProbe> {
-    return probeModels(baseURL)
+  /**
+   * `GET /v1/models`. Main owns the API key: it resolves one from the backend kind and hands
+   * it here, so no key ever comes back up through the bridge or the renderer.
+   */
+  probe(baseURL: string, options?: { apiKey?: string }): Promise<ModelsProbe> {
+    return probeModels(baseURL, options)
   }
 
   dispose(): void {

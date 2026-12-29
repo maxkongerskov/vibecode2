@@ -89,10 +89,40 @@ export function sanitizeBackend(raw: unknown): BackendConfig | null {
   if (!isRecord(raw)) return null
   if (typeof raw.kind !== 'string' || !(BACKEND_KINDS as readonly string[]).includes(raw.kind)) return null
   const kind = raw.kind as BackendKind
+  // A key may ride the protocol record, but this desk keeps its keys in their own file and injects
+  // them in main, so one appearing here means a hand-edited settings file: keep it out of the store.
+  if (raw.apiKey !== undefined) return null
   if (raw.baseURL === undefined) return { kind }
   const url = trimmedString(raw.baseURL, 400)
   if (!url || !/^https?:\/\//i.test(url)) return null
   return { kind, baseURL: url }
+}
+
+/** A backend we know how to talk to. Anything else has nowhere to send a key. */
+export function isBackendKind(raw: unknown): raw is BackendKind {
+  return typeof raw === 'string' && (BACKEND_KINDS as readonly string[]).includes(raw)
+}
+
+/** How long a stored bearer key may be before we call it a mistake rather than a key. */
+export const API_KEY_MAX = 4096
+
+/**
+ * `api-keys.json` — backend kind → bearer key. A row that is not a known kind or not a usable
+ * string is skipped rather than dropping the file: losing one key on a hand-edit is recoverable,
+ * losing every key is not, and nothing here is a security decision (the file is 0600 and never
+ * leaves this Mac).
+ */
+export function sanitizeApiKeysFile(raw: unknown): Partial<Record<BackendKind, string>> {
+  const record = isRecord(raw) ? raw : {}
+  const out: Partial<Record<BackendKind, string>> = {}
+  for (const [kind, value] of Object.entries(record)) {
+    if (!(BACKEND_KINDS as readonly string[]).includes(kind)) continue
+    if (typeof value !== 'string') continue
+    const trimmed = value.trim()
+    if (!trimmed || trimmed.length > API_KEY_MAX) continue
+    out[kind as BackendKind] = trimmed
+  }
+  return out
 }
 
 export function sanitizeModes(raw: unknown): WorkspaceModes | null {

@@ -434,7 +434,14 @@ void app.whenReady().then(() => {
     appPath: app.getAppPath(),
     clientVersion: app.getVersion(),
     getWindow: () => BrowserWindow.getAllWindows()[0] ?? null,
-    ...(smokeMode === 'modes' ? { onCommand: (command: EngineCommand) => smokeCommands.push(command) } : {})
+    ...(smokeMode === 'modes' ? { onCommand: (command: EngineCommand) => smokeCommands.push(command) } : {}),
+    // Keys live in the workspace store, created just below; the engine IPC is only asked once a
+    // window is up, so this forwarder can stand in for the store (and stay null before then).
+    apiKeys: {
+      read: (kind) => workspaceIpc?.apiKeys.read(kind),
+      kinds: () => workspaceIpc?.apiKeys.kinds() ?? [],
+      set: (kind, key) => workspaceIpc?.apiKeys.set(kind, key) ?? false
+    }
   })
   // VibeCode2's own store: conversations, settings, per-project mode memory. Smokes and
   // tests point VIBECODE2_STORE_DIR at a scratch folder so they never touch the real one;

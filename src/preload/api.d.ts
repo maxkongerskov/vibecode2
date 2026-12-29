@@ -5,6 +5,7 @@
 import type {
   ApprovalDecision,
   BackendConfig,
+  BackendKind,
   EngineReport,
   EngineSettings,
   ExecutionMode,
@@ -80,7 +81,15 @@ export interface EngineExitInfo {
 
 /** The main-process engine, reached only through IPC channels registered in main. */
 export interface EngineBridge {
-  probe(baseURL: string): Promise<ModelsProbeView>
+  /**
+   * `kind` only tells main which stored API key to attach, if any. Keys travel one way:
+   * renderer → main, never the other way back.
+   */
+  probe(baseURL: string, kind?: BackendKind): Promise<ModelsProbeView>
+  /** Store (with null, forget) the key main should send to a backend. Never echoes it back. */
+  setKey(kind: BackendKind, key: string | null): Promise<boolean>
+  /** Which backends currently have a key stored — presence only, never the value. */
+  keyKinds(): Promise<BackendKind[]>
   start(input: EngineStartInputView): Promise<EngineStartResultView>
   command(command: EngineCommandView): Promise<EngineCommandResultView>
   /** Subscribe to protocol events in arrival order; returns an unsubscribe function. */

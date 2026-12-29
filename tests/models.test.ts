@@ -154,4 +154,37 @@ describe('probeModels (connection test)', () => {
     })
     expect(timeout).toMatchObject({ ok: false, error: 'timed out' })
   })
+
+  it('answers a keyed backend only when the key rides along as a Bearer header', async () => {
+    const mock = await startMockModel('qwen3-8b', [], { apiKey: 'studio-key' })
+    try {
+      // Without a key: the 401 is reported with the server's own words, not just a number.
+      const bare = await probeModels(mock.url)
+      expect(bare.ok).toBe(false)
+      expect(bare.error).toBe('HTTP 401 — Not authenticated')
+      expect(mock.refused).toBe(1)
+
+      const wrong = await probeModels(mock.url, { apiKey: 'not-the-key' })
+      expect(wrong.ok).toBe(false)
+      expect(mock.refused).toBe(2)
+
+      const withKey = await probeModels(mock.url, { apiKey: 'studio-key' })
+      expect(withKey.ok).toBe(true)
+      expect(withKey.models.map((m) => m.id)).toEqual(['qwen3-8b'])
+    } finally {
+      await mock.close()
+    }
+  })
+
+  it('sends no Authorization header when there is no key', async () => {
+    const seen: (string | null)[] = []
+    await probeModels('http://127.0.0.1:9/v1', {
+      timeoutMs: 200,
+      fetchImpl: (async (_url: URL, init?: RequestInit) => {
+        seen.push(new Headers(init?.headers).get('authorization'))
+        return new Response(JSON.stringify({ object: 'list', data: [] }), { status: 200 })
+      }) as typeof fetch
+    })
+    expect(seen).toEqual([null])
+  })
 })

@@ -49,6 +49,10 @@ function backend(value: unknown): BackendConfig | null {
   if (!isRecord(value)) return null
   const kind = value.kind
   if (typeof kind !== 'string' || !KINDS.has(kind)) return null
+  // A bearer key is main's to attach, after this sanitizer has run (it comes from the desk's own
+  // key file). The renderer asking for one is refused here so a surface bug can never smuggle a
+  // key into the sidecar.
+  if (value.apiKey !== undefined) return null
   const baseURL = value.baseURL
   if (baseURL !== undefined) {
     const url = nonEmptyString(baseURL, 400)

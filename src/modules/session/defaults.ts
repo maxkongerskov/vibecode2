@@ -80,15 +80,50 @@ export function parseDeskQuery(params: URLSearchParams): DeskRouteConfig | null 
 }
 
 /**
+ * What to tell the user about a backend and its key. Copy only — nothing here decides
+ * whether a request is sent; the endpoint itself does that by answering 401 or not.
+ */
+export const BACKEND_KEY_HINT: Record<BackendKind, string> = {
+  ollama: 'Ollama answers without a key.',
+  unslothStudio: 'Studio asks every /v1 request for a Bearer key.',
+  lmStudio: 'Only needed if you turned on an API key in LM Studio.',
+  exo: 'EXO answers without a key.',
+  omlx: 'Only needed if oMLX is set to require one.',
+  custom: 'Only needed if your server asks for one.'
+}
+
+/** Which backends have a key stored (presence, never the value). Null with no main process. */
+export async function apiKeyKinds(): Promise<BackendKind[] | null> {
+  const bridge = windowBridge()
+  if (!bridge?.keyKinds) return null
+  try {
+    return await bridge.keyKinds()
+  } catch {
+    return null
+  }
+}
+
+/** Store a backend's key with main, or forget it with null. The key does not come back. */
+export async function saveApiKey(kind: BackendKind, key: string | null): Promise<boolean> {
+  const bridge = windowBridge()
+  if (!bridge?.setKey) return false
+  try {
+    return await bridge.setKey(kind, key)
+  } catch {
+    return false
+  }
+}
+
+/**
  * Probe a local backend from anywhere in the renderer (Settings → Connection and Models).
  * The engine bridge owns the probe; this only reaches for the preload bridge and reports
  * null when there is none (plain browser, tests).
  */
-export async function probeBackend(baseURL: string): Promise<DeskProbe | null> {
+export async function probeBackend(baseURL: string, kind?: BackendKind): Promise<DeskProbe | null> {
   const bridge = windowBridge()
   if (!bridge) return null
   try {
-    return await bridge.probe(baseURL)
+    return await bridge.probe(baseURL, kind)
   } catch {
     return null
   }

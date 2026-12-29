@@ -25,13 +25,16 @@ export {
 } from './controller'
 export {
   BACKEND_CHOICES,
+  BACKEND_KEY_HINT,
   CUSTOM_BASE_URL_DEFAULT,
+  apiKeyKinds,
   backendBaseURL,
   backendChoice,
   backendLabel,
   defaultBaseURL,
   parseDeskQuery,
   probeBackend,
+  saveApiKey,
   type BackendChoice,
   type DeskRouteConfig
 } from './defaults'

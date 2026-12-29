@@ -5,6 +5,7 @@
 import type {
   ApprovalDecision,
   BackendConfig,
+  BackendKind,
   EngineReport,
   EngineSettings,
   ExecutionMode,
@@ -82,7 +83,15 @@ export interface DeskExitInfo {
 }
 
 export interface DeskBridge {
-  probe(baseURL: string): Promise<DeskProbe>
+  /**
+   * `kind` is a hint, not a credential: main looks the stored API key up by backend kind and
+   * attaches it itself. The renderer never sees or sends a key.
+   */
+  probe(baseURL: string, kind?: BackendKind): Promise<DeskProbe>
+  /** Optional so a test bridge can omit them; main always answers. Presence of a key, never its value. */
+  keyKinds?(): Promise<BackendKind[]>
+  /** Hand a key down to main, or null to forget it. Nothing returns the stored value. */
+  setKey?(kind: BackendKind, key: string | null): Promise<boolean>
   start(input: DeskStartInput): Promise<DeskStartResult>
   command(command: DeskCommand): Promise<DeskCommandResult>
   onEvent(listener: (message: ServerMessage) => void): () => void

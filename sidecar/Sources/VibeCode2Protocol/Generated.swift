@@ -97,10 +97,12 @@ public enum ProtocolV0 {
     public struct BackendConfig: Codable, Sendable, Equatable {
         public var kind: BackendKind
         public var baseURL: String?
+        public var apiKey: String?
 
-        public init(kind: BackendKind, baseURL: String? = nil) {
+        public init(kind: BackendKind, baseURL: String? = nil, apiKey: String? = nil) {
             self.kind = kind
             self.baseURL = baseURL
+            self.apiKey = apiKey
         }
     }
 

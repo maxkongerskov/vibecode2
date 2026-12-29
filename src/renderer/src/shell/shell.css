@@ -1119,6 +1119,13 @@
   border-top: var(--vc-hairline-width) solid var(--vc-hairline);
 }
 
+/* API key row: same rhythm as the probe block above it. */
+.vc-settings__key {
+  margin-top: var(--vc-space-3);
+  padding-top: var(--vc-space-3);
+  border-top: var(--vc-hairline-width) solid var(--vc-hairline);
+}
+
 .vc-settings__probe-result {
   display: flex;
   align-items: center;

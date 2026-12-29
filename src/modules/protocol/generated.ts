@@ -17,6 +17,7 @@ export type MCPServerTransport = 'stdio' | 'http' | 'sse'
 export interface BackendConfig {
   kind: BackendKind
   baseURL?: string
+  apiKey?: string
 }
 
 export interface ModelSpec {
@@ -607,7 +608,8 @@ export const PROTOCOL_SCHEMA = {
   "records": {
     "BackendConfig": {
       "kind": "BackendKind",
-      "baseURL?": "string"
+      "baseURL?": "string",
+      "apiKey?": "string"
     },
     "ModelSpec": {
       "id": "string",

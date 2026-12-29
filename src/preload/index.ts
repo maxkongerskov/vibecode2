@@ -5,8 +5,10 @@ import type { EngineBridge, EngineExitInfo, VibeBridge, WorkspaceBridge } from '
 // The bridge surface. Nothing in the renderer spawns a process or touches the
 // filesystem: everything goes through these channels, validated again in main.
 const engine: EngineBridge = {
-  probe: (baseURL) => ipcRenderer.invoke('engine:probe', baseURL),
+  probe: (baseURL, kind) => ipcRenderer.invoke('engine:probe', { baseURL, kind }),
   start: (input) => ipcRenderer.invoke('engine:start', input),
+  setKey: (kind, key) => ipcRenderer.invoke('engine:set-key', kind, key),
+  keyKinds: () => ipcRenderer.invoke('engine:key-kinds'),
   command: (command) => ipcRenderer.invoke('engine:command', command),
   onEvent: (listener) => {
     const wrapped = (_event: IpcRendererEvent, message: ServerMessage) => listener(message)

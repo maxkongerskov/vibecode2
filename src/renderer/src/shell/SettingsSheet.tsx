@@ -7,10 +7,14 @@ import type { BackendKind, EngineReport } from '@modules/protocol'
 import { Badge, Button, Sheet, useToast } from '@modules/design-system'
 import {
   BACKEND_CHOICES,
+  BACKEND_KEY_HINT,
   CUSTOM_BASE_URL_DEFAULT,
+  apiKeyKinds,
   backendBaseURL,
+  backendLabel,
   engineSettingsSummary,
   probeBackend,
+  saveApiKey,
   type DeskProbe,
   type ThemeChoice,
   type WorkspaceEngineSettings,
@@ -159,6 +163,11 @@ export function SettingsSheet({
   const backend = settings.backend
   const baseURL = backendBaseURL(backend)
   const [urlDraft, setUrlDraft] = useState(baseURL)
+  // The key itself never comes back from main: this end only knows which kinds have one.
+  const [keyKinds, setKeyKinds] = useState<BackendKind[]>([])
+  const [keyDraft, setKeyDraft] = useState('')
+  const [keyBusy, setKeyBusy] = useState(false)
+  const hasKey = keyKinds.includes(backend.kind)
   const panelProps = {
     settings: engine,
     report,
@@ -172,7 +181,42 @@ export function SettingsSheet({
   useEffect(() => {
     setUrlDraft(baseURL)
     setProbe(null)
+    setKeyDraft('')
   }, [baseURL, open])
+
+  // Which backends hold a key in main — presence only; the value never crosses that line.
+  useEffect(() => {
+    if (!open) return
+    let live = true
+    void apiKeyKinds().then((kinds) => {
+      if (live && kinds) setKeyKinds(kinds)
+    })
+    return () => {
+      live = false
+    }
+  }, [open, backend.kind])
+
+  const storeKey = async (key: string | null): Promise<void> => {
+    setKeyBusy(true)
+    const stored = await saveApiKey(backend.kind, key)
+    setKeyBusy(false)
+    if (!stored) {
+      toast.push('That key was not stored — it must be one line of at most 4096 characters.', 'err')
+      return
+    }
+    const kinds = await apiKeyKinds()
+    setKeyKinds(
+      kinds ?? (key === null ? keyKinds.filter((kind) => kind !== backend.kind) : [...keyKinds, backend.kind])
+    )
+    setKeyDraft('')
+    setProbe(null)
+    toast.push(
+      key === null
+        ? `Key forgotten for ${backendLabel(backend.kind)}.`
+        : `Key stored for ${backendLabel(backend.kind)}. Check the connection to use it now.`,
+      'ok'
+    )
+  }
 
   const runProbe = async (): Promise<void> => {
     if (!isHttpURL(baseURL)) {
@@ -187,7 +231,7 @@ export function SettingsSheet({
       return
     }
     setProbing(true)
-    const result = await probeBackend(baseURL)
+    const result = await probeBackend(baseURL, backend.kind)
     setProbing(false)
     if (result) setProbe(result)
     else
@@ -326,6 +370,56 @@ export function SettingsSheet({
                   )}
                 </div>
               ) : null}
+            </div>
+            {/* The key goes one way: down to main. It never comes back, so this row can only
+                say whether one is stored. */}
+            <div className="vc-settings__key" data-testid="settings-api-key">
+              <label className="vc-engine__field vc-engine__field--wide">
+                <span>API key for {backendLabel(backend.kind)}</span>
+                <input
+                  type="password"
+                  value={keyDraft}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={hasKey ? 'Stored — type to replace' : 'Leave empty if the backend asks for none'}
+                  onChange={(event) => setKeyDraft(event.target.value)}
+                  data-testid="settings-api-key-input"
+                />
+              </label>
+              <div className="vc-engine__form-actions">
+                <Button
+                  size="sm"
+                  disabled={keyBusy || keyDraft.trim() === ''}
+                  onClick={() => void storeKey(keyDraft)}
+                  data-testid="settings-api-key-save"
+                >
+                  Save key
+                </Button>
+                {hasKey ? (
+                  <Button
+                    size="sm"
+                    variant="quiet"
+                    disabled={keyBusy}
+                    onClick={() => void storeKey(null)}
+                    data-testid="settings-api-key-forget"
+                  >
+                    Forget key
+                  </Button>
+                ) : null}
+              </div>
+              <p
+                className="vc-settings__note"
+                data-testid="settings-api-key-state"
+                data-set={String(hasKey)}
+              >
+                {hasKey ? 'A key is stored for this backend.' : 'No key is stored for this backend.'}{' '}
+                {BACKEND_KEY_HINT[backend.kind]}
+              </p>
+              <p className="vc-settings__note">
+                Stored in <code>api-keys.json</code> beside your settings, readable only by
+                your user. Main sends it to this endpoint as a Bearer header; it is never
+                shown again here and never written to a log.
+              </p>
             </div>
             <p className="vc-settings__note">
               Existing chats keep the backend they were started on.

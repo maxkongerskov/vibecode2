@@ -74,7 +74,8 @@
   "records": {
     "BackendConfig": {
       "kind": "BackendKind",
-      "baseURL?": "string"
+      "baseURL?": "string",
+      "apiKey?": "string"
     },
     "ModelSpec": {
       "id": "string",

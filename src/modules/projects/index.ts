@@ -52,7 +52,10 @@ export {
   type WorktreeHandle
 } from './worktree'
 export {
+  API_KEY_MAX,
+  isBackendKind,
   sanitizeAbsolutePath,
+  sanitizeApiKeysFile,
   sanitizeBackend,
   sanitizeBlockedEntry,
   sanitizeBlockedLog,

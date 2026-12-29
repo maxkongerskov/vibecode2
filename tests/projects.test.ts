@@ -1,20 +1,24 @@
 // Phase 6: the main-only projects module — defensive validation, the on-disk store,
 // Markdown export and the git worktree operations (against real scratch repositories).
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  API_KEY_MAX,
   WorkspaceStore,
   createWorktree,
   discardWorktree,
   exportFileName,
   inspectProject,
+  isBackendKind,
   isInside,
   mergeWorktree,
   renderConversationMarkdown,
   reviewWorktree,
+  sanitizeApiKeysFile,
+  sanitizeBackend,
   sanitizeConversation,
   sanitizeExportPath,
   sanitizeModesRaw,
@@ -192,6 +196,54 @@ describe('WorkspaceStore', () => {
     expect(after.sessions).toEqual([])
     expect(after.projects).toEqual([])
     expect(after.settings).toEqual({ backend: { kind: 'ollama' }, theme: 'system', fontScale: 'default', modelContext: {} })
+  })
+})
+
+describe('backend keys (api-keys.json)', () => {
+  it('stores one key per backend in a user-only file, reports presence only, and forgets on null', () => {
+    const dir = scratch('vc2-store-')
+    const store = new WorkspaceStore(dir)
+    expect(store.apiKeyKinds()).toEqual([])
+    expect(store.setApiKey('unslothStudio', '  studio-key  ')).toBe(true)
+    expect(store.setApiKey('lmStudio', 'lm-key')).toBe(true)
+
+    const reopened = new WorkspaceStore(dir)
+    expect(reopened.readApiKeys()).toEqual({ unslothStudio: 'studio-key', lmStudio: 'lm-key' })
+    expect(reopened.apiKeyKinds().sort()).toEqual(['lmStudio', 'unslothStudio'])
+    expect(statSync(reopened.apiKeysFile).mode & 0o777).toBe(0o600)
+    expect(JSON.parse(readFileSync(reopened.apiKeysFile, 'utf8'))).toEqual({ unslothStudio: 'studio-key', lmStudio: 'lm-key' })
+
+    expect(reopened.setApiKey('unslothStudio', null)).toBe(true)
+    expect(new WorkspaceStore(dir).readApiKeys()).toEqual({ lmStudio: 'lm-key' })
+
+    // The snapshot that reaches the renderer never carries a key.
+    expect(JSON.stringify(reopened.load())).not.toContain('lm-key')
+    // Keys are not a kind of setting: a backend record that carries one is rejected outright.
+    expect(sanitizeBackend({ kind: 'unslothStudio', baseURL: 'http://127.0.0.1:8888/v1', apiKey: 'x' })).toBeNull()
+    expect(sanitizeBackend({ kind: 'unslothStudio', baseURL: 'http://127.0.0.1:8888/v1' })).toEqual({
+      kind: 'unslothStudio',
+      baseURL: 'http://127.0.0.1:8888/v1'
+    })
+  })
+
+  it('refuses blank, oversized and unknown-kind keys, and skips junk rows instead of the whole file', () => {
+    const store = new WorkspaceStore(scratch('vc2-store-'))
+    expect(store.setApiKey('custom', '   ')).toBe(false)
+    expect(store.setApiKey('custom', 'x'.repeat(API_KEY_MAX + 1))).toBe(false)
+    expect(store.setApiKey('nope' as never, 'key')).toBe(false)
+    expect(existsSync(store.apiKeysFile)).toBe(false)
+
+    expect(isBackendKind('omlx')).toBe(true)
+    expect(isBackendKind('nope')).toBe(false)
+    expect(
+      sanitizeApiKeysFile({ custom: ' ok ', omlx: '', exo: 42, ollama: 'x'.repeat(API_KEY_MAX + 1), nope: 'key' })
+    ).toEqual({ custom: 'ok' })
+    expect(sanitizeApiKeysFile(null)).toEqual({})
+
+    // A hand-mangled file degrades to "no keys", never to a crash.
+    writeFileSync(store.apiKeysFile, '{ not json')
+    expect(store.readApiKeys()).toEqual({})
+    expect(store.apiKeyKinds()).toEqual([])
   })
 })
 

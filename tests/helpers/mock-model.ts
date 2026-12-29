@@ -35,6 +35,16 @@ export interface MockRequest {
   method: string
   path: string
   body: unknown
+  /** False when the mock wants a key and this request did not carry it. */
+  authorized: boolean
+}
+
+export interface MockOptions {
+  /**
+   * When set, every request must carry `Authorization: Bearer <apiKey>` or get the same 401
+   * Studio sends (`Not authenticated`). This is how a keyed backend behaves on /v1/*.
+   */
+  apiKey?: string
 }
 
 export interface MockModel {
@@ -42,8 +52,10 @@ export interface MockModel {
   url: string
   /** POST /v1/chat/completions requests, in order. */
   requests: MockRequest[]
-  /** How many GET /v1/models probes the server has answered. */
+  /** How many GET /v1/models probes the server has answered (with the key, when one is set). */
   readonly modelProbes: number
+  /** How many requests were turned away with 401 for a missing or wrong key. */
+  readonly refused: number
   close(): Promise<void>
 }
 
@@ -94,11 +106,13 @@ function usageJson(modelId: string, usage: { prompt: number; completion: number 
   }
 }
 
-export async function startMockModel(modelId: string, script: MockReply[]): Promise<MockModel> {
+export async function startMockModel(modelId: string, script: MockReply[], options: MockOptions = {}): Promise<MockModel> {
   const requests: MockRequest[] = []
   const sockets = new Set<Socket>()
   let nextReply = 0
   let modelProbes = 0
+  let refused = 0
+  const expected = options.apiKey === undefined ? undefined : `Bearer ${options.apiKey}`
 
   const writeSse = (res: ServerResponse, payload: unknown): void => {
     res.write(`data: ${JSON.stringify(payload)}\n\n`)
@@ -107,6 +121,13 @@ export async function startMockModel(modelId: string, script: MockReply[]): Prom
   const server: Server = createServer((req, res) => {
     void (async () => {
       const path = req.url ?? ''
+      const authorized = expected === undefined || req.headers.authorization === expected
+      if (!authorized) {
+        refused += 1
+        res.writeHead(401, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: { message: 'Not authenticated', type: 'authentication_error' } }))
+        return
+      }
       if (req.method === 'GET' && path === '/v1/models') {
         modelProbes += 1
         res.writeHead(200, { 'Content-Type': 'application/json' })
@@ -121,7 +142,7 @@ export async function startMockModel(modelId: string, script: MockReply[]): Prom
         } catch {
           // keep raw text for diagnostics
         }
-        requests.push({ method: req.method, path, body })
+        requests.push({ method: req.method, path, body, authorized })
         const reply = script[nextReply]
         nextReply += 1
         if (!reply) {
@@ -169,6 +190,9 @@ export async function startMockModel(modelId: string, script: MockReply[]): Prom
     requests,
     get modelProbes() {
       return modelProbes
+    },
+    get refused() {
+      return refused
     },
     close: () =>
       new Promise<void>((resolve) => {

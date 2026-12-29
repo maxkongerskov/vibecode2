@@ -111,6 +111,13 @@ describe('sanitizeStartInput', () => {
     expect(sanitizeStartInput({ ...valid, permission: 'admin' })).toBeNull()
     expect(sanitizeStartInput({ ...valid, effort: 'turbo' })).toBeNull()
   })
+
+  it('refuses a backend key from the renderer: only main may attach one', () => {
+    // A key arriving on the IPC payload means someone is trying to smuggle one past the
+    // store; the whole start is refused rather than stripping the field and carrying on.
+    expect(sanitizeStartInput({ ...valid, backend: { ...valid.backend, apiKey: 'smuggled' } })).toBeNull()
+    expect(sanitizeStartInput({ ...valid, backend: { kind: 'unslothStudio', apiKey: 'smuggled' } })).toBeNull()
+  })
 })
 
 describe('sanitizeCommand', () => {

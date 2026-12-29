@@ -7,7 +7,7 @@
 // follows it, and back in the request after it is switched on again — plus the desk's own files on
 // disk (hooks file, engine.json) carrying exactly what the panels edited.
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,6 +16,8 @@ import { startMockModel } from '../tests/helpers/mock-model.ts'
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 const keep = process.env.VIBECODE2_SMOKE_KEEP === '1'
+// A synthetic bearer key for this run's own mock — shaped like Studio's, never a real credential.
+const SMOKE_KEY = 'vk-smoke-0f3a9c7e2b-a5d1'
 
 const base = mkdtempSync(join(tmpdir(), 'vibecode2-settings-smoke-'))
 const storeDir = join(base, 'store')
@@ -59,13 +61,20 @@ const script = [
   { chunks: [{ content: 'Read the README.' }, { finish: 'stop' }] }
 ]
 
-const mock = await startMockModel('qwen3-8k', script)
+// The mock is a keyed backend: without `Authorization: Bearer <key>` every /v1/* request is a 401
+// (`Not authenticated`), exactly what Studio answers.
+const mock = await startMockModel('qwen3-8k', script, { apiKey: SMOKE_KEY })
 
 // New chats start on the scripted backend (the same settings.json the Connection panel writes).
 writeFileSync(
   join(storeDir, 'settings.json'),
   `${JSON.stringify({ version: 1, settings: { backend: { kind: 'custom', baseURL: mock.url }, theme: 'system' } }, null, 2)}\n`
 )
+// The desk's own key file, written the way the store writes it: user-only, keyed by backend kind.
+// Main reads it to attach the header; the renderer only ever learns which kinds have one.
+const apiKeysFile = join(storeDir, 'api-keys.json')
+writeFileSync(apiKeysFile, `${JSON.stringify({ custom: SMOKE_KEY }, null, 2)}\n`)
+chmodSync(apiKeysFile, 0o600)
 
 const { code } = await new Promise((resolve) => {
   const child = spawn(electronPath, ['.'], {
@@ -76,6 +85,7 @@ const { code } = await new Promise((resolve) => {
       VIBECODE2_SMOKE: 'settings',
       VIBECODE2_SMOKE_URL: mock.url,
       VIBECODE2_SMOKE_PICK: projectDir,
+      VIBECODE2_SMOKE_KEY: SMOKE_KEY,
       VIBECODE2_STORE_DIR: storeDir,
       // The desk keeps its own hooks file under here; the user's real engine home is untouched.
       VIBECODE2_ENGINE_HOME: engineHome
@@ -120,9 +130,25 @@ const hooksFileText = (() => {
 })()
 const skillText = readFileSync(join(skillDir, 'SKILL.md'), 'utf8')
 const hookMarker = join(projectDir, 'SMOKE_HOOK_RAN')
+const storedKeys = (() => {
+  try {
+    return JSON.parse(readFileSync(apiKeysFile, 'utf8'))
+  } catch {
+    return null
+  }
+})()
+const keyFileMode = (() => {
+  try {
+    return statSync(apiKeysFile).mode & 0o777
+  } catch {
+    return null
+  }
+})()
 
 const wireChecks = [
   ['three or more chat requests reached the backend', chatRequests.length >= 3],
+  ['every chat request carried the stored key', chatRequests.length > 0 && chatRequests.every((request) => request.authorized)],
+  ['the keyed mock refused a request without the key', mock.refused >= 1],
   ['the first request offered grep_code', before.has('grep_code')],
   ['the request after the toggle did not', !during.has('grep_code')],
   ['exactly one tool disappeared', hidden.length === 1],
@@ -131,7 +157,12 @@ const wireChecks = [
   ['the store kept the MCP server the panel wrote', (projectSettings?.mcp ?? []).some((server) => server.id === 'smoke-fs')],
   ['the desk hooks file names the hook handler', hooksFileText.includes('vibecode2:smoke-marker')],
   ['the engine ran the hook', existsSync(hookMarker)],
-  ['the skill file was left as it was found', !skillText.includes('disable-model-invocation')]
+  ['the skill file was left as it was found', !skillText.includes('disable-model-invocation')],
+  ['the key file is user-only (0600)', keyFileMode === 0o600],
+  [
+    "the key was saved back for this backend alone",
+    storedKeys !== null && Object.keys(storedKeys).join(',') === 'custom' && storedKeys.custom === SMOKE_KEY
+  ]
 ]
 const wireFailures = wireChecks.filter(([, passed]) => !passed).map(([label]) => label)
 const wireOk = wireFailures.length === 0
@@ -145,6 +176,12 @@ console.log(
   `VIBECODE2_SMOKE settings wire ${JSON.stringify({
     mock: { requests: mock.requests.length, chat: chatRequests.length, probes: mock.modelProbes },
     tools: { before: before.size, during: during.size, after: after.size, hidden, restored },
+    key: {
+      refused: mock.refused,
+      fileMode: keyFileMode === null ? null : keyFileMode.toString(8),
+      kinds: storedKeys ? Object.keys(storedKeys) : null,
+      restored: storedKeys?.custom === SMOKE_KEY
+    },
     engineFile: projectSettings,
     hooksFile: hooksFileText.slice(0, 300),
     wireFailures

@@ -42,6 +42,12 @@ export interface ModelsProbe {
 export interface ProbeOptions {
   timeoutMs?: number
   fetchImpl?: typeof fetch
+  /**
+   * Sent as `Authorization: Bearer …`. Some local servers demand it even on loopback — Unsloth
+   * Studio answers `/v1/models` with 401 `Not authenticated` without one — so a probe without a key
+   * is not evidence the backend is down, only evidence it wants a key.
+   */
+  apiKey?: string
 }
 
 /**
@@ -161,6 +167,24 @@ function describeError(error: unknown): string {
   return String(error)
 }
 
+/**
+ * A refused `/v1/models` often carries the reason in the body (`{"error":{"message":…}}`, the
+ * OpenAI shape nearly every local server copies). Never throws and never returns a wall of text:
+ * the line goes straight into the connection readout.
+ */
+async function refusalMessage(response: Response): Promise<string> {
+  try {
+    const text = (await response.text()).slice(0, 400)
+    if (!text) return ''
+    const parsed = JSON.parse(text) as { error?: { message?: unknown }; message?: unknown }
+    const message = parsed.error?.message ?? parsed.message
+    if (typeof message === 'string' && message.trim()) return message.trim().slice(0, 160)
+  } catch {
+    // Not JSON, or the body was already consumed — the status code stands on its own.
+  }
+  return ''
+}
+
 /** Connection test: GET {baseURL}/models with a short timeout; never throws. */
 export async function probeModels(rawBaseURL: string, options: ProbeOptions = {}): Promise<ModelsProbe> {
   const probedAt = Date.now()
@@ -172,14 +196,28 @@ export async function probeModels(rawBaseURL: string, options: ProbeOptions = {}
   const timeoutMs = options.timeoutMs ?? 2500
   const started = Date.now()
   try {
+    const headers: Record<string, string> = { Accept: 'application/json' }
+    const apiKey = options.apiKey?.trim() ?? ''
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`
     const response = await fetchImpl(modelsEndpoint(baseURL), {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers,
       signal: AbortSignal.timeout(timeoutMs)
     })
     const latencyMs = Date.now() - started
     if (!response.ok) {
-      return { ok: false, baseURL, models: [], latencyMs, probedAt, error: `HTTP ${response.status}` }
+      // "HTTP 401" alone sends people off to check the server. Say what the server said, because
+      // the difference between "Not authenticated" and "Invalid or expired API key" is the whole
+      // next step.
+      const refusal = await refusalMessage(response)
+      return {
+        ok: false,
+        baseURL,
+        models: [],
+        latencyMs,
+        probedAt,
+        error: refusal ? `HTTP ${response.status} — ${refusal}` : `HTTP ${response.status}`
+      }
     }
     const json = (await response.json()) as unknown
     return { ok: true, baseURL, models: parseModelsResponse(json), latencyMs, probedAt }

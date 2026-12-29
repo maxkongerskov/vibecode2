@@ -47,7 +47,7 @@ fabricated one. `npm run smoke:permissions` proves the Phase 7 gate: ask-first b
 turn until you answer, deny produces the engine's refusal and a blocked-log entry, and
 plan-only refuses a mutating command at dispatch. Phase 8 is the settings desk: one sheet,
 ten grouped panels — Connection (every named backend, an editable custom endpoint, a live
-*Check now* probe, the store path), Models (the probed list, each with the context window the
+*Check now* probe, an optional per-backend API key, the store path), Models (the probed list, each with the context window the
 HUD divides by), Tools (the engine's own catalog in Core and Extra, where only your edits are
 stored and everything else keeps the engine's default), Hooks (a command plus an event; the
 desk keeps its own hooks file and points the engine at it, so only the hooks listed here run),
@@ -60,7 +60,11 @@ refreshed catalog. `npm run smoke:settings` proves the Phase 8 gate against the 
 tool switched off in the panel is missing from the next request and comes back when the edit is
 cleared; a hook added in the panel lands in the desk's hooks file and is executed by the engine;
 a skill switch writes and then cleans the key in its own file; an invalid MCP name is refused
-and nothing half-written is left behind.
+and nothing half-written is left behind. A backend that wants a Bearer key (Unsloth Studio does
+on every `/v1/*` request) gets one from Connection: the key is stored in `api-keys.json` beside
+your settings, readable only by your user, attached by the main process to the probe and to
+`session.start`, and never sent to the window again or written to a log. Without it the check
+says what the server said — `HTTP 401 — Not authenticated`.
 
 ## Documents
 

@@ -3,8 +3,9 @@
 // ~/Library/Application Support/VibeCode2 (Electron's userData; smokes pass a temp
 // dir). Every file is written atomically (temp + rename) and read defensively: a
 // corrupt or hand-edited file degrades to its empty default instead of breaking launch.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import type { BackendKind } from '@modules/protocol'
 import {
   DEFAULT_SETTINGS,
   isDefaultEngineSettings,
@@ -18,6 +19,9 @@ import {
   type WorkspaceSnapshot
 } from './types'
 import {
+  API_KEY_MAX,
+  isBackendKind,
+  sanitizeApiKeysFile,
   sanitizeBlockedEntry,
   sanitizeBlockedLog,
   sanitizeConversation,
@@ -92,6 +96,46 @@ export class WorkspaceStore {
 
   get engineFile(): string {
     return join(this.dir, 'engine.json')
+  }
+
+  /**
+   * Bearer keys for local backends that demand one on loopback (Unsloth Studio, a keyed LM Studio).
+   * Its own file, mode 0600, and deliberately *not* part of `load()` — nothing that builds a
+   * snapshot for the renderer can carry a key by accident. The renderer sets and clears keys; it
+   * never reads one back.
+   */
+  get apiKeysFile(): string {
+    return join(this.dir, 'api-keys.json')
+  }
+
+  readApiKeys(): Partial<Record<BackendKind, string>> {
+    return sanitizeApiKeysFile(readJson(this.apiKeysFile))
+  }
+
+  /** Which kinds have a key stored — the only fact about keys the surface is allowed to know. */
+  apiKeyKinds(): BackendKind[] {
+    return Object.keys(this.readApiKeys()) as BackendKind[]
+  }
+
+  /** Store (`key`) or forget (`null`) one backend's key. Returns false when the key was unusable. */
+  setApiKey(kind: BackendKind, key: string | null): boolean {
+    // The kind arrives from IPC, so it is checked again here: an unknown one has no endpoint.
+    if (!isBackendKind(kind)) return false
+    const keys = this.readApiKeys()
+    if (key === null) {
+      delete keys[kind]
+    } else {
+      const trimmed = key.trim()
+      if (!trimmed || trimmed.length > API_KEY_MAX) return false
+      keys[kind] = trimmed
+    }
+    try {
+      writeJson(this.apiKeysFile, keys)
+      chmodSync(this.apiKeysFile, 0o600)
+    } catch {
+      return false
+    }
+    return true
   }
 
   conversationFile(id: string): string | null {

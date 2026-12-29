@@ -658,26 +658,33 @@ actor Sidecar {
 
     /// Build the AgentCore client for a validated backend config. VibeCode2 is local-only,
     /// so every kind names a loopback/LAN server; nothing here is a hosted endpoint.
+    ///
+    /// A bearer key arrives on `session.start` (main injects it from its own 0600 file) and goes
+    /// into the one client that asked for it — never into `AppSettings`, never into a log line.
+    /// Ollama and EXO have no key in AgentCore's clients, so a stray key for those kinds is
+    /// simply not carried anywhere.
     private static func makeBackend(_ config: ProtocolV0.BackendConfig, modelID: String) -> InferenceBackend {
+        let key = config.apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let apiKey = (key?.isEmpty == false) ? key : nil
         switch config.kind {
         case .custom:
             let baseURL = URL(string: config.baseURL ?? "") ?? URL(string: "http://127.0.0.1:1234/v1")!
-            return OpenAICompatibleBackend(baseURL: baseURL)
+            return OpenAICompatibleBackend(baseURL: baseURL, apiKey: apiKey)
         case .ollama:
             let target = endpoint(config.baseURL)
             return OllamaBackend(host: target.host, port: target.port ?? 11434)
         case .unslothStudio:
             let target = endpoint(config.baseURL)
-            return UnslothStudioBackend(host: target.host, port: target.port ?? 8888)
+            return UnslothStudioBackend(host: target.host, port: target.port ?? 8888, apiKey: apiKey)
         case .lmStudio:
             let target = endpoint(config.baseURL)
-            return LMStudioBackend(host: target.host, port: target.port ?? 1234)
+            return LMStudioBackend(host: target.host, port: target.port ?? 1234, apiKey: apiKey)
         case .exo:
             let target = endpoint(config.baseURL)
             return EXOBackend(host: target.host, port: target.port ?? 52415, pinnedModelID: modelID)
         case .omlx:
             let target = endpoint(config.baseURL)
-            return OMLXBackend(host: target.host, port: target.port ?? 8080)
+            return OMLXBackend(host: target.host, port: target.port ?? 8080, apiKey: apiKey)
         }
     }
 

@@ -450,7 +450,7 @@ export class DeskController {
     })
     if (input.resetModes) saveModes(this.storage, modesKey, stored)
 
-    const probe = await bridge.probe(rawURL)
+    const probe = await bridge.probe(rawURL, input.backend.kind)
     const models = enrichModels(probe.models)
     const resolvedBackend: BackendConfig = probe.ok && probe.baseURL ? { ...input.backend, baseURL: probe.baseURL } : input.backend
     this.set({ models, connection: connectionFrom(probe), backend: resolvedBackend })
@@ -519,7 +519,7 @@ export class DeskController {
     if (!bridge || !backend) return
     const rawURL = backend.baseURL ?? defaultBaseURL(backend.kind) ?? backendBaseURL(backend)
     this.set({ connection: { state: 'probing' } })
-    const probe = await bridge.probe(rawURL)
+    const probe = await bridge.probe(rawURL, backend.kind)
     const models = enrichModels(probe.models)
     const previousActive = this.state.activeModelId
     this.set({

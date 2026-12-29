@@ -35,6 +35,9 @@ interface SettingsSnapshot {
   probeResult: string | null
   probeOk: string | null
   endpoint: string | null
+  /** `data-set` of the API key row: whether main holds a key for this backend (never the key). */
+  keySet: string | null
+  keyState: string | null
   notice: boolean
   empty: string | null
   error: string | null
@@ -50,10 +53,11 @@ interface DeskSnapshot {
 
 const PROBE_SETTINGS = `(() => {
   const sheet = document.querySelector('[data-testid="settings-sheet"]')
-  if (!sheet) return { open: false, group: null, rail: [], rows: [], toolNames: [], subheadings: [], hookRows: [], mcpRows: [], modelRows: [], paths: [], probeResult: null, probeOk: null, endpoint: null, notice: false, empty: null, error: null, shortcuts: 0, permissionButton: false }
+  if (!sheet) return { open: false, group: null, rail: [], rows: [], toolNames: [], subheadings: [], hookRows: [], mcpRows: [], modelRows: [], paths: [], probeResult: null, probeOk: null, endpoint: null, keySet: null, keyState: null, notice: false, empty: null, error: null, shortcuts: 0, permissionButton: false }
   const norm = (value) => (value ?? '').replace(/\\s+/g, ' ').trim()
   const text = (selector) => { const node = sheet.querySelector(selector); return node ? norm(node.textContent) : null }
   const probe = sheet.querySelector('[data-testid="probe-result"]')
+  const keyState = sheet.querySelector('[data-testid="settings-api-key-state"]')
   return {
     open: true,
     group: sheet.getAttribute('data-group'),
@@ -77,6 +81,8 @@ const PROBE_SETTINGS = `(() => {
     probeResult: probe ? norm(probe.textContent) : null,
     probeOk: probe ? probe.getAttribute('data-ok') : null,
     endpoint: sheet.querySelector('.vc-settings__probe input')?.value ?? null,
+    keySet: keyState ? keyState.getAttribute('data-set') : null,
+    keyState: keyState ? norm(keyState.textContent) : null,
     notice: !!sheet.querySelector('[data-testid="engine-no-report"]'),
     empty: text('.vc-engine__empty'),
     error: text('.vc-engine__error'),
@@ -99,9 +105,11 @@ export async function runSettingsSmoke(win: BrowserWindow): Promise<void> {
   const projectDir = process.env.VIBECODE2_SMOKE_PICK ?? ''
   const storeDir = process.env.VIBECODE2_STORE_DIR ?? ''
   const engineHome = process.env.VIBECODE2_ENGINE_HOME ?? ''
+  // A synthetic key the smoke's own mock demands (never a real credential, never printed).
+  const accessKey = process.env.VIBECODE2_SMOKE_KEY ?? ''
   try {
-    if (!mockURL || !projectDir || !storeDir || !engineHome) {
-      throw new Error('smoke:settings needs VIBECODE2_SMOKE_URL, VIBECODE2_SMOKE_PICK, VIBECODE2_STORE_DIR and VIBECODE2_ENGINE_HOME')
+    if (!mockURL || !projectDir || !storeDir || !engineHome || !accessKey) {
+      throw new Error('smoke:settings needs VIBECODE2_SMOKE_URL, VIBECODE2_SMOKE_PICK, VIBECODE2_STORE_DIR, VIBECODE2_ENGINE_HOME and VIBECODE2_SMOKE_KEY')
     }
     const outDir = process.env.VIBECODE2_SMOKE_OUT ?? join(process.cwd(), 'docs/evidence')
     await mkdir(outDir, { recursive: true })
@@ -223,14 +231,33 @@ export async function runSettingsSmoke(win: BrowserWindow): Promise<void> {
     const sentFirst = await typeAndSend('Say hello')
     const turnOne = await waitFor(`document.querySelectorAll('[data-block="footer"]').length === 1`)
 
-    // ── Settings opens on Connection: the stored endpoint answers the check ──────────
+    // ── Settings opens on Connection: the keyed mock answers only with its key ────────
     await click('[data-testid="open-settings"]')
     const sheetOpen = await waitFor(`!!document.querySelector('[data-testid="settings-sheet"]')`)
     const connection = await probeSettings()
     const endpointShown = connection.endpoint === mockURL
+    // The mock wants a Bearer key, the way Studio does. The key was stored before launch (main
+    // injected it for the session). Forgetting it turns the check into a 401 in the server's own
+    // words; typing it back in turns the same check green again.
+    await click('[data-testid="settings-api-key-forget"]')
+    const keyForgotten = await waitFor(`document.querySelector('[data-testid="settings-api-key-state"]')?.getAttribute('data-set') === 'false'`)
+    await click('[data-testid="connection-probe-run"]')
+    const probeRefused = await waitFor(`document.querySelector('[data-testid="probe-result"]')?.getAttribute('data-ok') === 'false'`, 15_000)
+    const refusedState = await probeSettings()
+    await fillField('[data-testid="settings-api-key-input"]', accessKey)
+    await click('[data-testid="settings-api-key-save"]')
+    const keySaved = await waitFor(`document.querySelector('[data-testid="settings-api-key-state"]')?.getAttribute('data-set') === 'true'`)
+    // One line only: the draft is cleared on save, and the key appears nowhere in the page.
+    const keyStillShown = await run<boolean>(`Boolean(document.querySelector('[data-testid="settings-api-key-input"]')?.value)`)
+    const keyLeaked = await run<boolean>(
+      `document.body.innerText.includes(${JSON.stringify(accessKey)}) || Array.from(document.querySelectorAll('input')).some((node) => node.value.includes(${JSON.stringify(accessKey)}))`
+    )
     await click('[data-testid="connection-probe-run"]')
     const probed = await waitFor(`document.querySelector('[data-testid="probe-result"]')?.getAttribute('data-ok') === 'true'`, 15_000)
     const afterProbe = await probeSettings()
+    // Evidence: the key row in view with its state line, read after the toasts have faded.
+    await run(`document.querySelector('[data-testid="settings-api-key"]')?.scrollIntoView({ block: 'center' })`)
+    await waitFor(`document.querySelectorAll('.vc-toast').length === 0`, 8_000)
     await capture('phase-8-connection-light.png')
 
     // ── Appearance: text size and theme apply immediately, to every chat ──────────────
@@ -386,6 +413,13 @@ export async function runSettingsSmoke(win: BrowserWindow): Promise<void> {
       ['settings sheet open', sheetOpen],
       ['ten groups in the rail', connection.rail.length === 10],
       ['endpoint shown', endpointShown],
+      ['a key was already stored for the backend', connection.keySet === 'true'],
+      ['forgetting the key cleared it', keyForgotten],
+      ['the keyed backend refused the probe without the key', probeRefused && refusedState.probeOk === 'false'],
+      ['the refusal carries the server reason', (refusedState.probeResult ?? '').includes('401') && (refusedState.probeResult ?? '').includes('Not authenticated')],
+      ['saving the key stored it', keySaved],
+      ['the key field cleared after saving', !keyStillShown],
+      ['the key is nowhere in the page', !keyLeaked],
       ['probe answered', probed && afterProbe.probeOk === 'true'],
       ['probe names the models', (afterProbe.probeResult ?? '').includes('model')],
       ['large text applied', fontLarge],
@@ -439,7 +473,17 @@ export async function runSettingsSmoke(win: BrowserWindow): Promise<void> {
     console.log(
       `VIBECODE2_SMOKE settings ${JSON.stringify({
         rail: connection.rail,
-        connection: { endpoint: connection.endpoint, probe: afterProbe.probeResult },
+        connection: {
+          endpoint: connection.endpoint,
+          probe: afterProbe.probeResult,
+          key: {
+            stored: connection.keySet,
+            forgotten: keyForgotten,
+            refused: refusedState.probeResult,
+            saved: keySaved,
+            state: afterProbe.keyState
+          }
+        },
         prose: { large: proseLarge, default: proseDefault },
         modelRows: modelPanel.modelRows,
         tools: { count: toolsPanel.toolNames.length, target: targetTool ?? null, groups: toolsPanel.subheadings },

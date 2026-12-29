@@ -35,6 +35,7 @@ import {
   type SessionRecord,
   type WorktreeHandle
 } from '@modules/projects'
+import { apiKeyStore, type ApiKeyStore } from './api-keys'
 
 export interface WorkspaceIpcOptions {
   /** Store directory: Electron userData (…/Application Support/VibeCode2) or a smoke temp dir. */
@@ -47,6 +48,8 @@ export interface WorkspaceIpcOptions {
 }
 
 export interface WorkspaceIpc {
+  /** The same store's key file, for the engine IPC. Presence and set/clear only; never a read-back. */
+  apiKeys: ApiKeyStore
   dispose(): void
 }
 
@@ -319,6 +322,7 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
   ipcMain.handle('workspace:blocked:clear', () => store.clearBlocked())
 
   return {
+    apiKeys: apiKeyStore(store),
     dispose() {
       for (const channel of CHANNELS) ipcMain.removeHandler(channel)
     }

@@ -43,6 +43,8 @@ interface ScenarioOptions {
    * so hook writes never touch the real ~/Library/Application Support/VibeCode2.
    */
   engineHome?: string
+  /** Makes the mock a keyed backend (401 without it) and hands `session.start` the same key. */
+  apiKey?: string
 }
 
 async function startScenario(
@@ -53,7 +55,7 @@ async function startScenario(
 ): Promise<Scenario> {
   const project = makeProject()
   options.prepare?.(project.root)
-  const mock = await startMockModel('mock-model', script)
+  const mock = await startMockModel('mock-model', script, options.apiKey ? { apiKey: options.apiKey } : {})
   const client = new SidecarClient(
     sidecarBinary(),
     options.engineHome ? { VIBECODE2_ENGINE_HOME: options.engineHome } : undefined
@@ -81,7 +83,7 @@ async function startScenario(
         id: 2,
         sessionId: SESSION,
         projectRoot: project.root,
-        backend: { kind: 'custom', baseURL: mock.url },
+        backend: { kind: 'custom', baseURL: mock.url, ...(options.apiKey ? { apiKey: options.apiKey } : {}) },
         model: { id: 'mock-model' },
         permission,
         ...(rules ? { rules } : {}),
@@ -188,6 +190,23 @@ describe('sidecar protocol conformance', () => {
       expect(ready.type).toBe('ready')
     } finally {
       await client.close()
+    }
+  })
+
+  it('sends a backend key as a Bearer header on every request and never echoes it back', async () => {
+    const scenario = await startScenario([{ chunks: [{ content: 'Keyed.' }, { finish: 'stop' }] }], 'build', undefined, {
+      apiKey: 'studio-key-roundtrip'
+    })
+    try {
+      await runTurn(scenario.client, 3, 'Hello keyed backend')
+      expect(scenario.mock.requests).toHaveLength(1)
+      expect(scenario.mock.requests[0]?.authorized).toBe(true)
+      expect(scenario.mock.refused).toBe(0)
+      // The key went in on session.start and stayed in the client: no event, ack or reply carries it.
+      expect(JSON.stringify(scenario.client.transcript)).not.toContain('studio-key-roundtrip')
+      await closeSession(scenario.client, 4)
+    } finally {
+      await scenario.finish()
     }
   })
 
