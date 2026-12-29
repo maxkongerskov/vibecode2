@@ -9,7 +9,7 @@ import type { BackendConfig, EngineReport, EngineSettings, PermissionRule,
   EventMessage
 } from '@modules/protocol'
 import { Badge, Icon } from '@modules/design-system'
-import { Composer, expandContextRefs, type SlashCommand } from '@modules/composer'
+import { Composer, expandContextRefs, type BackgroundJobView, type SlashCommand } from '@modules/composer'
 import { HudPill, StateLine, contextView, isInstrumentActive } from '@modules/instrument'
 import {
   THINK_EFFORTS,
@@ -133,6 +133,7 @@ export function DeskView({
   const [customCommands, setCustomCommands] = useState<SlashCommand[]>([])
   const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([])
   const [attachments, setAttachments] = useState<WorkspaceAttachment[]>([])
+  const [jobs, setJobs] = useState<BackgroundJobView[]>([])
   const rootRef = useRef<string | null>(null)
   const restoreRef = useRef<DeskRestore | undefined>(restore)
   const blockedBrowseRef = useRef(onBrowseVisit)
@@ -273,6 +274,29 @@ export function DeskView({
   useEffect(() => {
     onCapabilitiesReady?.(() => ctrl.inspectCapabilities())
   }, [ctrl, onCapabilitiesReady])
+
+  // Activity: poll running background jobs while the desk is live.
+  useEffect(() => {
+    if (state.status !== 'ready') {
+      setJobs([])
+      return
+    }
+    let live = true
+    const refresh = (): void => {
+      void ctrl
+        .listJobs()
+        .then((list) => {
+          if (live) setJobs(list)
+        })
+        .catch(() => undefined)
+    }
+    refresh()
+    const timer = window.setInterval(refresh, 3000)
+    return () => {
+      live = false
+      window.clearInterval(timer)
+    }
+  }, [ctrl, state.status])
 
   const addRule = (rule: PermissionRule): void => {
     const next = upsertRule(state.rules.length > 0 ? state.rules : (rules ?? []), rule)
@@ -471,6 +495,13 @@ export function DeskView({
             files={workspaceFiles}
             attachments={attachments}
             onRemoveAttachment={(path) => setAttachments((current) => current.filter((entry) => entry.path !== path))}
+            jobs={jobs}
+            onKillJob={(taskId) => {
+              void ctrl.killJob(taskId).then((ok) => {
+                if (!ok) return
+                void ctrl.listJobs().then(setJobs)
+              })
+            }}
             onAttach={() => {
               const workspace = windowWorkspace()
               const root = mainCheckout ?? projectRoot

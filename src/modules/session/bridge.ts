@@ -72,6 +72,8 @@ export type DeskCommand = (
   | { type: 'settings.update'; settings: EngineSettings }
   | { type: 'context.compact' }
   | { type: 'checkpoint.restore' }
+  | { type: 'jobs.list' }
+  | { type: 'jobs.kill'; taskId: string }
   | { type: 'cancel' }
   | { type: 'close' }
 ) & { chatKey?: string }
@@ -83,6 +85,7 @@ export interface DeskCommandResult {
   turnId?: string
   /** Answered by capabilities.inspect and settings.update. */
   report?: EngineReport
+  jobs?: Array<{ id: string; kind: string; status: string; command: string; outputPreview: string; exitCode?: number; startedAt: string; finishedAt?: string }>
 }
 
 export interface DeskExitInfo {

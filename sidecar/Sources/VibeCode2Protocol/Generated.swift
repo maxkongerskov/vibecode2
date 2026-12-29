@@ -342,6 +342,28 @@ public enum ProtocolV0 {
         }
     }
 
+    public struct BackgroundJobInfo: Codable, Sendable, Equatable {
+        public var id: String
+        public var kind: String
+        public var status: String
+        public var command: String
+        public var outputPreview: String
+        public var exitCode: Int?
+        public var startedAt: String
+        public var finishedAt: String?
+
+        public init(id: String, kind: String, status: String, command: String, outputPreview: String, exitCode: Int? = nil, startedAt: String, finishedAt: String? = nil) {
+            self.id = id
+            self.kind = kind
+            self.status = status
+            self.command = command
+            self.outputPreview = outputPreview
+            self.exitCode = exitCode
+            self.startedAt = startedAt
+            self.finishedAt = finishedAt
+        }
+    }
+
     public struct HelloRequest: Codable, Sendable, Equatable {
         public var type: String = "hello"
         public var id: Int?
@@ -557,6 +579,30 @@ public enum ProtocolV0 {
         }
     }
 
+    public struct JobsListRequest: Codable, Sendable, Equatable {
+        public var type: String = "jobs.list"
+        public var id: Int?
+        public var sessionId: String
+
+        public init(id: Int? = nil, sessionId: String) {
+            self.id = id
+            self.sessionId = sessionId
+        }
+    }
+
+    public struct JobsKillRequest: Codable, Sendable, Equatable {
+        public var type: String = "jobs.kill"
+        public var id: Int?
+        public var sessionId: String
+        public var taskId: String
+
+        public init(id: Int? = nil, sessionId: String, taskId: String) {
+            self.id = id
+            self.sessionId = sessionId
+            self.taskId = taskId
+        }
+    }
+
     public struct ReadyReply: Codable, Sendable, Equatable {
         public var type: String = "ready"
         public var replyTo: Int
@@ -628,6 +674,17 @@ public enum ProtocolV0 {
         public init(replyTo: Int, report: EngineReport) {
             self.replyTo = replyTo
             self.report = report
+        }
+    }
+
+    public struct JobsReply: Codable, Sendable, Equatable {
+        public var type: String = "jobs"
+        public var replyTo: Int
+        public var jobs: [BackgroundJobInfo]
+
+        public init(replyTo: Int, jobs: [BackgroundJobInfo]) {
+            self.replyTo = replyTo
+            self.jobs = jobs
         }
     }
 
@@ -1022,6 +1079,8 @@ public enum ProtocolV0 {
         case settingsUpdate(SettingsUpdateRequest)
         case checkpointRestore(CheckpointRestoreRequest)
         case contextCompact(ContextCompactRequest)
+        case jobsList(JobsListRequest)
+        case jobsKill(JobsKillRequest)
 
         public static func decode(from data: Data) throws -> ClientMessage {
             struct TypeProbe: Decodable { let type: String }
@@ -1047,6 +1106,8 @@ public enum ProtocolV0 {
             case "settings.update": return .settingsUpdate(try JSONDecoder().decode(SettingsUpdateRequest.self, from: data))
             case "checkpoint.restore": return .checkpointRestore(try JSONDecoder().decode(CheckpointRestoreRequest.self, from: data))
             case "context.compact": return .contextCompact(try JSONDecoder().decode(ContextCompactRequest.self, from: data))
+            case "jobs.list": return .jobsList(try JSONDecoder().decode(JobsListRequest.self, from: data))
+            case "jobs.kill": return .jobsKill(try JSONDecoder().decode(JobsKillRequest.self, from: data))
             default: throw WireError.unknownMessageType(probe.type)
             }
         }

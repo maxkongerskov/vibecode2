@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Chip, Icon, IconButton, type ChipItem, type IconName } from '@modules/design-system'
 import type { ContextView } from '@modules/instrument'
 import { ContextButton } from './ContextButton'
+import { JobsButton, type BackgroundJobView } from './JobsButton'
 import {
   BUILTIN_COMMANDS,
   expandCommandTemplate,
@@ -99,6 +100,9 @@ export interface ComposerProps {
   /** Image attachments queued for the next turn. */
   attachments?: ComposerAttachment[]
   onRemoveAttachment?(path: string): void
+  /** Running background jobs for the Activity popover. */
+  jobs?: BackgroundJobView[]
+  onKillJob?(id: string): void
   /** Run a built-in slash command; the composer clears the draft. */
   onCommand?(name: string, args: string): void
   onAttach?(): void
@@ -158,6 +162,8 @@ export function Composer({
   files = [],
   attachments = [],
   onRemoveAttachment,
+  jobs = [],
+  onKillJob,
   onCommand,
   onAttach,
   onMention,
@@ -513,6 +519,7 @@ export function Composer({
               ariaLabel="Rules"
             />
           ) : null}
+          <JobsButton jobs={jobs} {...(onKillJob ? { onKill: onKillJob } : {})} />
         </div>
         <div className="vc-composer__meta-permission">
           {context ? (

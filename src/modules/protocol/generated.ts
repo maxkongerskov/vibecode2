@@ -138,6 +138,17 @@ export interface EngineReport {
   files: EngineFile[]
 }
 
+export interface BackgroundJobInfo {
+  id: string
+  kind: string
+  status: string
+  command: string
+  outputPreview: string
+  exitCode?: number
+  startedAt: string
+  finishedAt?: string
+}
+
 export interface HelloRequest {
   type: 'hello'
   /** Request correlation id; the reply carries the same value as replyTo. */
@@ -268,6 +279,21 @@ export interface ContextCompactRequest {
   sessionId: string
 }
 
+export interface JobsListRequest {
+  type: 'jobs.list'
+  /** Request correlation id; the reply carries the same value as replyTo. */
+  id?: number
+  sessionId: string
+}
+
+export interface JobsKillRequest {
+  type: 'jobs.kill'
+  /** Request correlation id; the reply carries the same value as replyTo. */
+  id?: number
+  sessionId: string
+  taskId: string
+}
+
 export interface ReadyReply {
   type: 'ready'
   replyTo: number
@@ -306,6 +332,12 @@ export interface CapabilitiesReply {
   type: 'capabilities'
   replyTo: number
   report: EngineReport
+}
+
+export interface JobsReply {
+  type: 'jobs'
+  replyTo: number
+  jobs: BackgroundJobInfo[]
 }
 
 export interface TurnStartedEvent {
@@ -528,6 +560,8 @@ export type ClientMessage =
   | SettingsUpdateRequest
   | CheckpointRestoreRequest
   | ContextCompactRequest
+  | JobsListRequest
+  | JobsKillRequest
 
 export type ReplyMessage =
   | ReadyReply
@@ -536,6 +570,7 @@ export type ReplyMessage =
   | AckReply
   | ErrorReply
   | CapabilitiesReply
+  | JobsReply
 
 export type EventMessage =
   | TurnStartedEvent
@@ -755,6 +790,16 @@ export const PROTOCOL_SCHEMA = {
       "memory": "MemorySettings",
       "browser": "BrowserSettings",
       "files": "[EngineFile]"
+    },
+    "BackgroundJobInfo": {
+      "id": "string",
+      "kind": "string",
+      "status": "string",
+      "command": "string",
+      "outputPreview": "string",
+      "exitCode?": "int",
+      "startedAt": "string",
+      "finishedAt?": "string"
     }
   },
   "client": {
@@ -868,6 +913,19 @@ export const PROTOCOL_SCHEMA = {
       "fields": {
         "sessionId": "string"
       }
+    },
+    "jobs.list": {
+      "note": "Lists in-app background shell/subagent jobs for this sidecar session.",
+      "fields": {
+        "sessionId": "string"
+      }
+    },
+    "jobs.kill": {
+      "note": "Stops one background job by taskId. Answers ack or error.",
+      "fields": {
+        "sessionId": "string",
+        "taskId": "string"
+      }
     }
   },
   "replies": {
@@ -909,6 +967,12 @@ export const PROTOCOL_SCHEMA = {
       "fields": {
         "replyTo": "int",
         "report": "EngineReport"
+      }
+    },
+    "jobs": {
+      "fields": {
+        "replyTo": "int",
+        "jobs": "[BackgroundJobInfo]"
       }
     }
   },

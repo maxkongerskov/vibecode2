@@ -126,6 +126,10 @@ actor Sidecar {
             await handleContextCompact(request, replyTo: replyTo)
         case .checkpointRestore(let request):
             await handleCheckpointRestore(request, replyTo: replyTo)
+        case .jobsList(let request):
+            await handleJobsList(request, replyTo: replyTo)
+        case .jobsKill(let request):
+            await handleJobsKill(request, replyTo: replyTo)
         case .patchDecision(let request):
             await handlePatchDecision(request, replyTo: replyTo)
         case .cancel(let request):
@@ -463,6 +467,40 @@ actor Sidecar {
         outbox.send(ProtocolV0.CapabilitiesReply(
             replyTo: replyTo ?? 0,
             report: engine.report(projectRoot: live.projectRoot)))
+    }
+
+    /// In-app background shell/subagent jobs for the Activity surface.
+    private func handleJobsList(_ request: ProtocolV0.JobsListRequest, replyTo: Int?) async {
+        guard requireSession(request.sessionId, replyTo: replyTo) != nil else { return }
+        let snapshots = await BackgroundJobManager.shared.listRunning()
+        let iso = ISO8601DateFormatter()
+        let jobs = snapshots.map { snapshot in
+            ProtocolV0.BackgroundJobInfo(
+                id: snapshot.id.uuidString,
+                kind: snapshot.kind.rawValue,
+                status: snapshot.status.rawValue,
+                command: snapshot.command,
+                outputPreview: String(snapshot.output.suffix(500)),
+                exitCode: snapshot.exitCode.map { Int($0) },
+                startedAt: iso.string(from: snapshot.startedAt),
+                finishedAt: snapshot.finishedAt.map { iso.string(from: $0) }
+            )
+        }
+        outbox.send(ProtocolV0.JobsReply(replyTo: replyTo ?? 0, jobs: jobs))
+    }
+
+    private func handleJobsKill(_ request: ProtocolV0.JobsKillRequest, replyTo: Int?) async {
+        guard requireSession(request.sessionId, replyTo: replyTo) != nil else { return }
+        guard let id = UUID(uuidString: request.taskId) else {
+            sendError(replyTo, .bad_request, "taskId is not a UUID: \(request.taskId)")
+            return
+        }
+        let killed = await BackgroundJobManager.shared.kill(id)
+        guard killed else {
+            sendError(replyTo, .invalid_state, "no running background job with id \(request.taskId)")
+            return
+        }
+        ack(replyTo)
     }
 
     /// Restore files from the latest unrestored turn checkpoint (code-aware undo).

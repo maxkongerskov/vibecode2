@@ -59,6 +59,8 @@ export type EngineCommand = (
   | { type: 'settings.update'; settings: EngineSettings }
   | { type: 'context.compact' }
   | { type: 'checkpoint.restore' }
+  | { type: 'jobs.list' }
+  | { type: 'jobs.kill'; taskId: string }
   | { type: 'cancel' }
   | { type: 'close' }
 ) & { chatKey?: string }
@@ -70,6 +72,8 @@ export interface EngineCommandResult {
   turnId?: string
   /** What the session can see now — answered by capabilities.inspect and settings.update. */
   report?: EngineReport
+  /** Running background jobs — answered by jobs.list. */
+  jobs?: Array<{ id: string; kind: string; status: string; command: string; outputPreview: string; exitCode?: number; startedAt: string; finishedAt?: string }>
 }
 
 export interface EngineHostOptions {
@@ -316,6 +320,20 @@ export class EngineHost {
       }
       case 'checkpoint.restore': {
         const result = await channel.request((id) => ({ type: 'checkpoint.restore', id, sessionId }))
+        return ackResult(result)
+      }
+      case 'jobs.list': {
+        const result = await channel.request<{ type: 'jobs'; replyTo: number; jobs: Array<{ id: string; kind: string; status: string; command: string; outputPreview: string; exitCode?: number; startedAt: string; finishedAt?: string }> }>((id) => ({
+          type: 'jobs.list',
+          id,
+          sessionId
+        }))
+        if (!result.ok) return { ok: false, code: result.code, message: result.message }
+        if (result.reply.type !== 'jobs') return { ok: false, code: 'protocol', message: `jobs.list answered with ${result.reply.type}` }
+        return { ok: true, jobs: result.reply.jobs }
+      }
+      case 'jobs.kill': {
+        const result = await channel.request((id) => ({ type: 'jobs.kill', id, sessionId, taskId: command.taskId }))
         return ackResult(result)
       }
       case 'cancel': {

@@ -127,6 +127,20 @@ describe('composer slash menu', () => {
     expect(markup).toContain('Deploy the preview')
   })
 
+  it('renders the jobs trigger when background jobs are running', () => {
+    const withJobs = renderToStaticMarkup(
+      createElement(Composer, {
+        ...base,
+        value: '',
+        jobs: [{ id: 'j1', kind: 'shell', status: 'running', command: 'npm run dev', outputPreview: 'ready', startedAt: '2026-12-29T00:00:00Z' }]
+      })
+    )
+    expect(withJobs).toContain('data-testid="jobs-button"')
+    expect(withJobs).toContain('aria-label="Background jobs: 1 running of 1"')
+    const without = renderToStaticMarkup(createElement(Composer, { ...base, value: '' }))
+    expect(without).not.toContain('data-testid="jobs-button"')
+  })
+
   it('renders image attachment chips inside the card', () => {
     const markup = renderToStaticMarkup(
       createElement(Composer, {

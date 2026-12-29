@@ -784,6 +784,20 @@ export class DeskController {
     return true
   }
 
+  /** Running in-app background jobs for the Activity surface. */
+  async listJobs(): Promise<Array<{ id: string; kind: string; status: string; command: string; outputPreview: string; exitCode?: number; startedAt: string; finishedAt?: string }>> {
+    if (!this.bridge || this.state.status !== 'ready') return []
+    const result = await this.command({ type: 'jobs.list' })
+    return result.ok && result.jobs ? result.jobs : []
+  }
+
+  async killJob(taskId: string): Promise<boolean> {
+    if (!this.bridge || this.state.status !== 'ready') return false
+    const result = await this.command({ type: 'jobs.kill', taskId })
+    if (!result.ok) this.set({ lastError: result.message ?? result.code ?? 'Could not stop the job' })
+    return result.ok
+  }
+
   /** Restore files from the latest per-turn checkpoint (code-aware undo). */
   async restoreCheckpoint(): Promise<boolean> {
     if (!this.bridge || this.state.status !== 'ready') return false

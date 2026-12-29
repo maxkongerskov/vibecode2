@@ -178,6 +178,16 @@
       "memory": "MemorySettings",
       "browser": "BrowserSettings",
       "files": "[EngineFile]"
+    },
+    "BackgroundJobInfo": {
+      "id": "string",
+      "kind": "string",
+      "status": "string",
+      "command": "string",
+      "outputPreview": "string",
+      "exitCode?": "int",
+      "startedAt": "string",
+      "finishedAt?": "string"
     }
   },
   "client": {
@@ -291,6 +301,19 @@
       "fields": {
         "sessionId": "string"
       }
+    },
+    "jobs.list": {
+      "note": "Lists in-app background shell/subagent jobs for this sidecar session.",
+      "fields": {
+        "sessionId": "string"
+      }
+    },
+    "jobs.kill": {
+      "note": "Stops one background job by taskId. Answers ack or error.",
+      "fields": {
+        "sessionId": "string",
+        "taskId": "string"
+      }
     }
   },
   "replies": {
@@ -332,6 +355,12 @@
       "fields": {
         "replyTo": "int",
         "report": "EngineReport"
+      }
+    },
+    "jobs": {
+      "fields": {
+        "replyTo": "int",
+        "jobs": "[BackgroundJobInfo]"
       }
     }
   },

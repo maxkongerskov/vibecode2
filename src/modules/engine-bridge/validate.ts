@@ -449,6 +449,12 @@ function parseCommand(value: Record<string, unknown>): EngineCommand | null {
       return { type: 'context.compact' }
     case 'checkpoint.restore':
       return { type: 'checkpoint.restore' }
+    case 'jobs.list':
+      return { type: 'jobs.list' }
+    case 'jobs.kill': {
+      const taskId = nonEmptyString(value.taskId, 200)
+      return taskId ? { type: 'jobs.kill', taskId } : null
+    }
     case 'cancel':
       return { type: 'cancel' }
     case 'close':
