@@ -44,6 +44,8 @@ actor Sidecar {
     // MARK: - stdio loop
 
     func runStdio() async {
+        await ToolRegistry.shared.registerBuiltins()
+        await ExecuteCodeRunner.register()
         for await line in Self.stdinLines() {
             if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
             await handle(line: line)

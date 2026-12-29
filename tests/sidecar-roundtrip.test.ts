@@ -46,6 +46,8 @@ interface ScenarioOptions {
   engineHome?: string
   /** Folder used for persisted file checkpoints in history tests. */
   checkpointRoot?: string
+  /** Extra environment for sidecar tests (e.g. enabling shell Seatbelt). */
+  extraEnv?: Record<string, string>
   /** Makes the mock a keyed backend (401 without it) and hands `session.start` the same key. */
   apiKey?: string
   /** Exact AgentCore ChatMessage JSON restored from a previous launch. */
@@ -64,6 +66,7 @@ async function startScenario(
   const env: Record<string, string> = {}
   if (options.engineHome) env.VIBECODE2_ENGINE_HOME = options.engineHome
   if (options.checkpointRoot) env.VIBECODE2_CHECKPOINT_ROOT = options.checkpointRoot
+  if (options.extraEnv) Object.assign(env, options.extraEnv)
   const client = new SidecarClient(
     sidecarBinary(),
     Object.keys(env).length > 0 ? env : undefined
@@ -1316,5 +1319,60 @@ describe('sidecar security layers', () => {
       rmSync(checkpointRoot, { recursive: true, force: true })
     }
   })
+
+describe('sidecar execute_code runner', () => {
+  it('offers execute_code, runs JS with call_tool RPC inside Seatbelt and blocks outside writes', async () => {
+    const outside = join(tmpdir(), `vibecode2-escape-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`)
+    const code = [
+      "const fs = require('node:fs');",
+      "const data = call_tool('read_file', { path: 'hello.txt' });",
+      "console.log('TOOL:' + data.trim());",
+      `try { fs.writeFileSync(${JSON.stringify(outside)}, 'escaped'); console.log('ESCAPED'); } catch (error) { console.log('BLOCKED:' + error.code); }`
+    ].join('\n')
+    const script: MockReply[] = [
+      { chunks: [{ toolCall: { id: 'call_exec', name: 'execute_code', arguments: JSON.stringify({ language: 'javascript', code }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Script finished.' }, { finish: 'stop' }] },
+      { chunks: [{ toolCall: { id: 'call_py', name: 'execute_code', arguments: JSON.stringify({ language: 'python', code: 'print("PY:" + str(6 * 7))' }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Python finished.' }, { finish: 'stop' }] }
+    ]
+    const scenario = await startScenario(script, 'build', undefined, {
+      extraEnv: { VIBECODER_SHELL_SEATBELT: '1', VIBECODER_SHELL_SEATBELT_FAIL: 'closed' }
+    })
+    try {
+      const { client, mock } = scenario
+      const report = await capabilities(client, 3)
+      expect(report.tools.find((tool) => tool.name === 'execute_code')).toMatchObject({ enabled: true, recommended: false })
+      const runApproved = async (messageId: number, approvalId: number, text: string): Promise<void> => {
+        client.send({ type: 'user.message', id: messageId, sessionId: SESSION, text })
+        await client.next((m) => m.type === 'turn.accepted' && m.replyTo === messageId)
+        const gate = await client.next((m) => m.type === 'approval.requested' || m.type === 'turn.finished')
+        if (gate.type === 'approval.requested') {
+          client.send({ type: 'approval.decision', id: approvalId, sessionId: SESSION, requestId: gate.id, decision: 'once' })
+          await client.next((m) => m.type === 'approval.settled' && m.id === gate.id)
+          await client.next((m) => m.type === 'turn.finished')
+        }
+      }
+      await runApproved(4, 40, 'Run the script')
+      expect(offeredTools(mock, 0)).toContain('execute_code')
+      const results = client.transcript.filter((m) => m.type === 'tool.result') as Array<{
+        invocation?: { name?: string }
+        result?: { content?: string; isError?: boolean }
+      }>
+      const exec = results.find((m) => m.invocation?.name === 'execute_code')
+      expect(exec?.result?.isError).toBe(false)
+      expect(exec?.result?.content).toContain('TOOL:1 | hello from the fixture project')
+      expect(exec?.result?.content).toContain('seatbelt: on')
+      expect(exec?.result?.content).toContain('BLOCKED:EPERM')
+      expect(exec?.result?.content).not.toContain('ESCAPED')
+      expect(existsSync(outside)).toBe(false)
+      await runApproved(5, 50, 'Run python')
+      const pyResults = client.transcript.filter((m) => m.type === 'tool.result') as Array<{ result?: { content?: string } }>
+      expect(pyResults[pyResults.length - 1]?.result?.content).toContain('PY:42')
+      await closeSession(client, 6)
+    } finally {
+      await scenario.finish()
+    }
+  })
+})
 
 })

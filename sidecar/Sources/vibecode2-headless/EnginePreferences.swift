@@ -47,7 +47,7 @@ struct EnginePreferences: Sendable {
 
     /// AgentCore's "Recommended" offer leaves `ask_user` off; protocol/v0 exposes
     /// question.asked / question.answer, so every session turns it on.
-    static let alwaysOnTools: Set<String> = ["ask_user", "task", "load_skill", "web_search", "fetch_url", "apple_docs", "fetch_rss", "list_background_jobs", "monitor_jobs", "get_task_output", "wait_tasks", "kill_task", "create_pull_request"]
+    static let alwaysOnTools: Set<String> = ["ask_user", "task", "load_skill", "web_search", "fetch_url", "apple_docs", "fetch_rss", "list_background_jobs", "monitor_jobs", "get_task_output", "wait_tasks", "kill_task", "create_pull_request", "execute_code"]
 
     /* ── Wire → state ──────────────────────────────────────────────────────────── */
 
@@ -241,7 +241,9 @@ struct EnginePreferences: Sendable {
         }
 
         var states: [ProtocolV0.ToolState] = []
-        for name in ToolOffer.catalogNames.sorted() {
+        var catalog = ToolOffer.catalogNames
+        catalog.insert("execute_code")
+        for name in catalog.sorted() {
             if EnginePreferences.withheldTools.contains(name) { continue }
             let isBrowserTool = EnginePreferences.browserTools.contains(name)
             // The browser verbs are offered only in a project whose browsing switch is on.
