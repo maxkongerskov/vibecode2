@@ -1,0 +1,262 @@
+# Astra.md — Principal Harness Review & Working Backlog
+
+Source: max-effort principal-engineer QA pass (2026-12-30), VibeCode2 `27db0d2`, AgentCore `16d8a8c`.
+The full original report is preserved below unchanged. Update checkboxes as work lands.
+
+## Decision needed first
+- [ ] Choose interruption contract: safe stop vs resumption after confirmed effects vs automatic completion (Astra recommends confirmed-effect resumption with explicit review of uncertain effects).
+- [ ] Confirm target: supervised desktop autonomy vs unattended cloud-style autonomy (Astra recommends supervised).
+- [ ] Choose ACP journal retention/pruning policy.
+- [ ] Define qualification bar: target-specific parity vs broad competitor equivalence.
+
+## P0 — Immediate trust fixes
+- [x] **ACP decision mapping:** typed approval/patch decision boundary; `deny` and patch-only/approval-only values are rejected in `WorkspaceShell.tsx` (`remote-decision.ts`), so a patch `deny` can never become `acceptAll` (tested in `tests/remote-decision.test.ts`).
+- [ ] **ACP settlement acknowledgement:** `session/approval` still returns `{delivered:true}` before the engine settles; add a typed acknowledgement that follows engine settlement and reject invalid block/decision combinations at the boundary (T1).
+- [x] **Independent cloud opt-in enforcement:** `engine:probe`, `engine:start`, and `model.set` independently refuse cloud kinds unless `workspace-ipc.allowCloudProviders()` is true (`engine-ipc.ts`, `workspace-ipc.ts`, `main/index.ts`; tested in `tests/engine-ipc.test.ts`).
+
+## Phase 0 — Trust
+- [ ] Typed end-to-end turn outcomes; budget stop/backend error/timeout must never become Done or ACP `end_turn` (`instrument.ts`, `WorkspaceShell.tsx`, `remote-ipc.ts`).
+- [ ] Surface persistence failures; no acknowledged lost save or silent checkpoint/conversation write failure (`workspace.ts`, `CheckpointStore.swift`).
+- [ ] First milestone: one typed approved-edit outcome through AgentCore → sidecar → protocol → controller/shell/ACP; acceptance T1–T3 on one edit.
+
+## Phase 1 — Recoverability
+- [ ] AgentCore resumable safe points/turn state; effect receipts and reconciliation; ambiguous effects require explicit review (T2).
+- [ ] Checkpoint outcomes/partial restore reporting; crash-safe writes; truncated-tail/read-only/concurrent-writer fixtures (T3).
+- [ ] Migration fixtures for old sessions/settings/plugins/permissions/checkpoints.
+
+## Phase 2 — Context
+- [ ] Single accounting contract across AgentCore/sidecar; final-wire instrumentation (T4).
+- [ ] Revisit planner wrappers and call-budget cancellation after engine integration.
+- [ ] Calibrated provider budgets/tokenizer measurements; explicit impossible-budget outcome instead of silent overflow.
+
+## Phase 3 — Qualification
+- [ ] Realistic held-out multi-file/ambiguous tasks, sustained 100-turn endurance, repeated compaction, provider replay matrix (T6–T8).
+- [ ] Live scorecard protocol with frozen model/hardware/toolchain metadata and independent grading; qualification gates and rollback/kill conditions.
+- [ ] Close specific gaps: LSP stale/unversioned suppression, evidence-backed completion, process-tree cleanup after abrupt parent exit, ACP journal retention, single-instance store lock, agent/ACL/provenance checks, error/accessibility/onboarding/docs corrections, notarization/rollback, hardware qualification, test-flakiness cleanup.
+
+## Explicit do-not-build list
+- Another orchestrator, more provider brands, plugin marketplace, automatic cloud fallback, another summarizer, autonomous mutation replay, larger activity dashboard, more arithmetic benchmark variants.
+
+---
+
+# VibeCode2 — Principal harness architecture review
+
+**Review scope:** VibeCode2 `27db0d2` · AgentCore `16d8a8c` · read-only inspection, existing test evidence and an offline Swift serialization probe. No repository edits, packaging, external requests or live inference.
+
+## Decision memo
+
+### Thesis
+
+**VibeCode2 is currently limited by fragmented ownership of execution state; the highest-leverage move is to establish one recoverable, evidence-bearing turn contract in AgentCore; we will know it worked when a real coding task survives interruption, context pressure and provider changes without repeating mutations, losing approvals or falsely reporting success.**
+
+### Executive verdict
+
+VibeCode2 has a credible desktop harness, substantial real tool integration and unusually good deterministic regression infrastructure. Its strongest evidence establishes **mechanical correctness under controlled conditions**. Reliable autonomous task completion under adverse conditions remains unqualified.
+
+The previous QA was directionally right. Two findings deserve downgrading: reconnect history retention and ACP event replay have materially improved. Neither now warrants another standalone implementation sprint. Interrupted execution, outcome accuracy and durability remain structural problems.
+
+**Five highest-priority failure scenarios:**
+
+| Priority | Scenario | Evidence |
+|---|---|---|
+| P0 | An ACP patch receives `deny`, but the renderer translates every decision except `rejectAll` into `acceptAll`. | `remote-ipc.ts:624–637`; `WorkspaceShell.tsx:566–581` |
+| P0 | Cloud preference is disabled, but a previously selected cloud configuration reaches engine IPC without an independent opt-in check. | `workspace.ts:334,449–481`; `engine-ipc.ts:98–123,154`; `LocalBackend.swift:101–141` |
+| P1 | A successful mutation survives a crash while the corresponding execution receipt does not; retry can repeat its effect. | `AgentLoop.swift:243–301,1550`; `Sidecar.swift:770–786` |
+| P1 | A checkpoint or conversation write fails silently, leaving the desk apparently current and rollback potentially unavailable. | `CheckpointStore.swift:493–503`; `workspace.ts:1050–1073` |
+| P1 | A budget stop, backend error or timeout becomes Done or ACP `end_turn`. | `instrument.ts:288–303`; `WorkspaceShell.tsx:457–474`; `remote-ipc.ts:506–528,918–919` |
+
+The first two findings require immediate defensive regression tests. They are source-level findings; I did not exercise a live cloud endpoint or transmit a remote decision.
+
+### Recommended bet and rejected alternatives
+
+| Roadmap | Quality gain | Effort / first signal | Reversibility | Principal dependency / risk |
+|---|---|---|---|---|
+| **A. Execution integrity and recovery** | Very high | 4–8 weeks / 3–5 days | Medium | AgentCore contract; excessive journaling complexity |
+| B. Context and model-efficiency optimization | High, especially small models | 2–4 weeks / 2 days | High | Representative tokenizer/model measurements; optimizing proxies |
+| C. Provider and product breadth | Moderate, uncertain | 3–6 weeks / 1 week | High | More compatibility surfaces and unqualified integrations |
+
+These are planning estimates. **Choose A**, with safety fixes and measurement work immediately in parallel. B becomes the next investment if field evidence identifies context pressure as the dominant failure source.
+
+**Do not build yet:** another orchestrator, more provider brands, a plugin marketplace, automatic cloud fallback, another summarizer, autonomous mutation replay, a larger activity dashboard, or a larger fleet of arithmetic benchmark variants.
+
+### Dependency-ordered roadmap
+
+| Phase | Deliverable | Exit gate |
+|---|---|---|
+| 0 — Trust | Typed decisions, independently enforced cloud opt-in, truthful terminal outcomes, surfaced persistence failures | Zero incorrect decisions or false-success outcomes across the failure matrix |
+| 1 — Recoverability | AgentCore resumable safe points, effect receipts, checkpoint outcomes; sidecar persistence | 30 forced interruptions across defined boundaries; zero duplicate mutations or unintended approvals |
+| 2 — Context | Single accounting contract, final-wire instrumentation, calibrated provider budgets | Measured overhead and bounded error; no silently impossible requests on qualification fixtures |
+| 3 — Qualification | Held-out realistic repairs, sustained sessions, provider replay matrix, release migration | Independent checks pass; reproducible comparative evidence, including failures and costs |
+
+### Top eight handoff tests
+
+These are **proposed acceptance runs**. Existing commands are identified; new fixture names specify tests to add before invoking the corresponding filters. Each runs offline with scratch workspaces and mock endpoints unless explicitly agreed otherwise.
+
+| ID | Command / fixture | Required signal | Timebox |
+|---|---|---|---|
+| T1 | `npx vitest run tests/remote-api.test.ts tests/session.test.ts -t 'decision matrix'` — every decision × approval/patch × stale/live ID | Invalid combinations rejected; deny never mutates; acknowledgement follows engine settlement | 30 min |
+| T2 | `npx vitest run tests/sidecar-roundtrip.test.ts -t 'interruption matrix'` — kill before dispatch, after write, before receipt, at approval, during verification | One effect, one user message, recoverable or explicitly uncertain state | 2 h |
+| T3 | `npx vitest run tests/workspace.test.ts tests/remote-api.test.ts -t 'persistence faults'` — failed rename, read-only store, stale backup, concurrent writer | No acknowledged lost save; retry succeeds; no corrupted history | 1 h |
+| T4 | `npx vitest run tests/sidecar-roundtrip.test.ts -t 'wire budget matrix'` — 1.2k/8k/32k windows, images, 32 schemas, two compactions | Measured final payload, paired calls, preserved sentinel facts, explicit impossible-budget outcome | 1 h |
+| T5 | `npx vitest run tests/session.test.ts tests/sidecar-roundtrip.test.ts -t 'portable history'` plus golden local/cloud-compatible request fixtures | Stable IDs, boundary and mode; opt-out results in zero cloud transport attempts | 45 min |
+| T6 | `npx vitest run tests/remote-api.test.ts` plus two-reader/restart/slow-reader fixture | Exclusive cursors, no missing committed event, independent fork, truthful cancel, deterministic deduplication | 45 min |
+| T7 | `npm run smoke:parity` plus denied patch, failed verification and restart fixture using an existing installed build | UI, filesystem, ACP and restored history agree on every outcome | 1 h |
+| T8 | `npm run bench` and `npm run bench -- --long-horizon` plus a 100-turn seeded endurance fixture | Existing 33+3 preserved; bounded resource growth; repeated compaction retains facts and final exact diff | 2 h |
+
+### Falsifiers
+
+Change the investment priority if: (1) interruption injection already achieves reliable no-repeat recovery; (2) measured context loss explains most failed realistic repairs; (3) stronger models remove failures while harness traces remain identical; (4) users overwhelmingly complete short, supervised single-turn tasks; or (5) recovery instrumentation materially delays ordinary local execution. Require traces and independent task outcomes for each conclusion.
+
+### Missing question
+
+**What promises does VibeCode2 make about a user's filesystem after an interrupted operation?** This determines the recovery model, approval semantics, storage guarantees, UX vocabulary and release bar. Resolve this before designing a general journal.
+
+---
+
+## Detailed assessment — all 60 questions
+
+Evidence below uses filenames relative to the two reviewed repositories. `AgentLoop`, `ChatLoop`, `CheckpointStore` and backend encoders refer to pinned AgentCore. T1–T8 refer to the acceptance fixtures above. Where empirical evidence is absent, recommended defaults are conservative.
+
+### 1. Executive judgment and strategy
+
+**1. Thesis.** The sidecar publishes history near completion, approval continuations live in memory, and renderer persistence follows separately. A single durable execution identity would connect these independently fallible layers. `Sidecar.swift:763–793`; `InteractionDesk.swift:7–8`; `workspace.ts:981–1006`. **Gap**
+
+**2. Codex-class target.** Require five behaviors: understand an unfamiliar repository; produce bounded correct changes; verify independently; recover safely; communicate truthful progress and permission boundaries. Choose between supervised desktop autonomy and unattended cloud-style autonomy. Recommend supervised desktop autonomy; omit cloud-first execution, sprawling agent dashboards and speculative background actions. `README.md:3–26`; T2/T7. **Needs-your-decision**
+
+**3. Binding constraint.** `AgentLoop.run` appends the user message; `dispatchOne` is private; approval continuation removal is process-local. Restarting the loop cannot distinguish an unfinished request from a completed external effect. More tools enlarge this uncertainty. `AgentLoop.swift:243–301,1550`; `InteractionDesk.swift:27–65`. **Gap**
+
+**4. Self-deception.** The 33 tasks script model decisions; long-horizon scripts prescribe repair and recovery; packaged parity uses a mock; session provider tests use `FakeBridge`. These qualify integration, not autonomous reasoning. `long-horizon.mjs:18–37`; `smoke-parity.mjs:94,163–173`; `session.test.ts:44–59,578–624`. **Partial**
+
+**5. Delete or fold.** Fold renderer polling and text-based remote completion into typed turn outcomes; consolidate duplicate restore logic and context estimators. Preserve independent safety enforcement. `WorkspaceShell.tsx:457–474`; `CheckpointHistory.swift:130–174`; `CheckpointStore.swift:347–409`; `run.mjs:80–95`. **Partial**
+
+**6. Roadmaps.** A addresses irreversible failures, B lowers operating cost, C increases addressable integrations. Choose A with a five-day stop/go review using T1–T3 and the falsifiers above; planning estimates require owner confirmation. **Needs-your-decision**
+
+### 2. System flow and state ownership
+
+**7. Coding-task trace.** Renderer sends → engine host starts → sidecar snapshots → AgentCore dispatches reads/edits → desk authorizes verification → compaction updates conversation → workspace saves. `controller.ts:694–719`; `host.ts:194`; `Sidecar.swift:599–640,763–912`; `DeskTools.swift:108–168`; `workspace.ts:1021–1073`. Parity proves execute/restore through ACP, not this entire sequence. `parity-smoke.ts:111–145`. **Partial**
+
+**8. Ownership conflicts.** AgentCore owns conversation; renderer independently interprets completion; workspace and ACP separately persist projections. A successful write followed by renderer death creates conflicting records. `Sidecar.swift:778–793`; `instrument.ts:288–303`; `remote-ipc.ts:497–512`; `workspace.ts:1050–1073`. **Gap**
+
+**9. Alternate routes.** Interactive follow-ups queue; remote follow-ups steer; ACP reconstructs events from blocks; bots receive text; benchmarks directly drive NDJSON. Cancellation and failure semantics therefore differ. `controller.ts:694–708`; `WorkspaceShell.tsx:345–474`; `remote-ipc.ts:917–922`; `run.mjs:146–172`. **Partial**
+
+**10. UI truthfulness.** Cancellation freezes the clock immediately; approvals and answers update before acknowledgement; unrecognized finish reasons become Done. UX smoke covers successful transitions. `controller.ts:749–773`; `instrument.ts:133–139,288–303`; `ux-smoke.ts:191–223`. T1/T7 should exercise rejected acknowledgements. **Gap**
+
+**11. Failure ownership.** Tool: registry and desk guard; backend: loop retry/error; approval: continuation desk; user messaging: renderer; storage: workspace. Fixtures: repeated failed MCP call, upstream failure, unknown approval ID, failed save. `DeskTools.swift:300–303`; `AgentLoop.swift:282–284,858–864`; `sidecar-roundtrip.test.ts:352,685`; `mcp-safety.test.ts:145`; T3. **Partial**
+
+**12. Golden demo.** Scratch Git repo containing `math.js` with subtraction and `math.test.js` asserting `19+23===42`. Read, reproduce failing test, approve edit, compact, restart, approve `node --test`, review one-file diff, restore. Require one approval/effect, green independent test, correct resumed history and clean rollback. Extend T7; 60 minutes; default supervised. **Gap**
+
+### 3. Engine boundary and context engineering
+
+**13. AgentCore contract.** Useful existing primitives include structured messages, tool dispatch, batches, grounding, compaction and checkpoints. Missing resumable dispatch, durable checkpoint results and a closed terminal-outcome contract. `AgentLoop.swift:383–397,653–659,969–1008,1550,1752–1784`; `CheckpointStore.swift:493–503`. **Partial**
+
+**14. Target split.** AgentCore owns turn state, dispatch, effect classification, recovery and accounting; sidecar owns desktop policy, process adapters and serialization; main owns durable app storage, credentials and transports; renderer owns presentation and user intent. Migrate behind existing protocol adapters. `Sidecar.swift:810–912`; `engine-ipc.ts:96–155`; `controller.ts:758–773`. **Partial**
+
+**15. Dependency order.** First expose engine safe points, resumable state and checkpoint outcomes. In parallel fix decisions, IPC privacy, terminal propagation and fault fixtures. Revisit planner wrappers and call-budget cancellation after engine integration. `PlannedBackend.swift:75–93`; `AgentLoop.swift:243,1550`; T1–T4. **Gap**
+
+**16. Accounting accuracy.** Offline Swift probe using built `AgentCore.o`: 1,000-character system plus user serialized to **1,065 bytes**; 32 reconstructed OpenAI function schemas added **5,879 bytes**; full body **7,114 bytes**. Engine estimated 259 message tokens and planner 1,536 schema tokens; benchmark fallback sees approximately 266 message-only tokens. Byte measurements cannot establish tokenizer accuracy. Images use base64/16, schemas bytes/4+10, reserve separately. `ChatLoop.swift:326–346`; `PlannedBackend.swift:42–69`; `run.mjs:80–95`. T4; default conservative margins. **Partial**
+
+**17. Compaction.** All three committed runs dropped 11 messages once; first trace rises **4,796→6,119** immediately across compaction. Grading checks that a drop happened, without requiring savings or factual retention. Tiny-window fallback explicitly permits overflow. `long-horizon.json:54–66,99–112,145–159`; `long-horizon.mjs:73–74`; `PlannedBackend.swift:61–66`; `sidecar-roundtrip.test.ts:2093–2118`. **Partial**
+
+**18. Efficiency.** Record per-request system/schema/history/image tokens, cached input, output, reserve, retries, retained facts, elapsed time and cost per independently successful task. Current benchmark uses peak usage or message characters. `run.mjs:80–95,426`; `OpenAICompatibleClient.swift:509–525`. T4; default report unavailable cost explicitly. **Gap**
+
+### 4. Recovery, durability and persistence
+
+**19. Interrupted resume.** Persist turn ID, input identity, active boundary, iteration, ordered pending calls, completed receipts, permission state, verification evidence, remaining budgets and continuation cursor. Expose `suspend`/`resume` at safe boundaries. Options: conservative boundary restart or full instruction-level replay. Recommend boundary restart. `AgentLoop.swift:282–301,383–397,1550`; `InteractionDesk.swift:7–8`. **Needs-your-decision**
+
+**20. Mid-tool restart.** Process exit destroys continuations; a committed filesystem mutation may remain. Require stable effect IDs, pre/post fingerprints and reconciliation; arbitrary shell/plugin side effects with uncertain status require explicit review. `InteractionDesk.swift:69–87`; `PluginProcess.swift:32–36`; T2. **Gap**
+
+**21. Checkpoints.** Honest promise: best-effort rollback of captured eligible files. Encoding and both atomic writes swallow errors; sidecar restore can mark restored despite individual failures. Expose primary/mirror status and partial restore. `CheckpointStore.swift:285–297,493–503`; `CheckpointHistory.swift:164–174`. **Gap**
+
+**22. Crash consistency.** Workspace uses temporary rename but parse failure becomes absent data; session metadata and conversation are separate writes. ACP has SQLite row atomicity; audit JSONL writes body/newline separately. T3 must cover truncated tails and competing writers. `store.ts:43–58`; `workspace-ipc.ts:266–269`; `acp-events.ts:18–32`; `CuaProxy.swift:599–600`. **Partial**
+
+**23. Migration.** Store v1 and defensive validation exist; explicit multi-version migration and rollback evidence is insufficient. Fixture: archived v1 store plus malformed optional fields, old plugin, rules and checkpoint; `npx vitest run tests/projects.test.ts -t 'upgrade matrix'` — proposed, 60 min; preserve originals and reject unsafe defaults. `store.ts:41`; `validate.ts:257–259,286–293`. **Gap**
+
+**24. Session continuity.** Prior reconnect loss is substantially fixed: retained history, deferred switching and paired-call validation. Remaining risks include optimistic review settlement, project-mode versus chat-mode precedence, rejected incomplete tool histories and stale restored review IDs. `controller.ts:470–496,758–773`; `PortableHistory.swift:17–35`; `session.test.ts:578–624`; `sidecar-roundtrip.test.ts:1627–1658`. **Partial**
+
+### 5. Verification, tools and extensibility
+
+**25. Diagnostics.** Versioned before/after filtering and crash fallback are credible; unversioned diagnostics are accepted as current, only eight paths are considered, and configuration depends on host environment. Add stale unversioned fixture to `npx vitest run tests/sidecar-roundtrip.test.ts -t 'post-edit LSP'`, 30 min; default suppress uncertain diagnostics. `DiagnosticLSP.swift:23–26,50–54,159–165`; tests `2257–2273`. **Partial**
+
+**26. Completion truth.** Grounding and edit verification exist, but StopDetector is conditional; natural finish and evidence-backed completion are distinct. Benchmark recovery is derived from task success after any error. `AgentLoop.swift:969–1008,1091`; `run.mjs:275–279`. Require explicit verified/unverified outcomes. **Gap**
+
+**27. Tool consistency.** Registry policies, proxy retry guards, plugin limits and nested execution provide meaningful controls; aggregate nested-call accounting and coordinated cancellation remain unqualified. `DeskTools.swift:108–168,300–303`; `PlannedBackend.swift:82–91`; `mcp-safety.test.ts:90,145`; T2. **Partial**
+
+**28. Plugins.** Appropriate constrained first version: closed scalar inputs, bounded responses, filtered environment, execution approval and process cleanup. Process-group cleanup is conditional; executable confinement does not establish process sandbox isolation. Prior focused regression: 15 passed. `PluginTool.swift:4–27,55–96`; `PluginProcess.swift:18–66`; `sidecar-roundtrip.test.ts:2138–2191`. **Partial**
+
+**29. Ecosystem readiness.** MCP OAuth refresh/PKCE and task polling have concrete fixtures; plugin precedence is tested. Stable compatibility/version negotiation and independent third-party conformance remain immature. `mcp-oauth.test.ts:22,74`; `mcp-tasks.test.ts:59`; `plugins.test.ts:76–102`; `EnginePreferences.swift:187–199`. **Partial**
+
+**30. Resource hygiene.** Managed plugins and LSP teardown are defensible; comprehensive child-tree cleanup after abrupt parent termination is unproven. T8 extension: 100 cancel/restart cycles with PID, FD and temporary-directory census; 60 min; require zero surviving owned children and plateauing resources. `PluginProcess.swift:32–36`; `DiagnosticLSP.swift:43,97`; `Sidecar.swift:76–77`. **Partial**
+
+### 6. Protocol, sessions, concurrency and configuration
+
+**31. ACP lifecycle.** Durable ordered, exclusive cursor replay and independent fork are real improvements. Delivery is replayable with client deduplication; exactly-once command execution is unestablished. `acp-events.ts:27–47`; `remote-ipc.ts:390–432,497–512`; `remote-api.test.ts:470–506`. **Partial**
+
+**32. Journal lifecycle.** No pruning or conversation-delete coupling in the journal implementation. Choose retention until chat deletion, bounded time/size with explicit cursor expiry, or user-configurable retention. Recommend size/time bounds plus deletion and an explicit resnapshot response. `acp-events.ts:14–50`; `workspace-ipc.ts:287–291`. **Needs-your-decision**
+
+**33. Protocol/API.** Sidecar rejects version mismatch, generated protocol is checked, HTTP uses bearer authentication. ACP advertises v1 and delivery acknowledgements do not establish engine acceptance. `Sidecar.swift:176–189`; `remote-ipc.ts:244–246,348–354,624–637`; recorded `npm run check` 399/399. **Partial**
+
+**34. Concurrency.** Per-chat hosts isolate execution; AgentCore batches tasks and reads. Same-project writers, nested tool limits and overlapping cancel/approval require cross-route fixtures. `pool.ts:3,143–148`; `AgentLoop.swift:1752–1784`; T1/T2/T6. Default serialize conflicting mutations. **Partial**
+
+**35. Configuration.** Desk entries precede plugin hooks/MCP; explicit and continuing modes precede stored defaults. Project policies, environment overrides and live settings still have separate precedence chains. `EnginePreferences.swift:187–199`; `controller.ts:493–496,779–787`; `DiagnosticLSP.swift:26`. Expose resolved settings and source in existing settings details. **Partial**
+
+**36. Single-instance ownership.** Store root is environment/userData-selected; PID-specific temp names prevent collisions but do not serialize read-modify-write. No application instance lock found in reviewed startup. T3 with two instances and occupied port, 30 min; default one writer per store. `index.ts:471–509`; `store.ts:52–58`; `remote-ipc.ts:657`; `worktree.ts:138–159`. **Gap**
+
+### 7. UX, human review, accessibility and documentation
+
+**37. Calm transcript.** Strong existing evidence: 33 UX checks, 48 events, zero block remounts, reduced-motion and theme evidence. Keep the surface; reserve diagnostic detail for disclosure controls. `PLAN.md:279`; `ux-smoke.ts:42–67,191–223`. **Strong**
+
+**38. Human-in-the-loop.** Plan, approval and live progress have meaningful smoke coverage. Pending-versus-accepted decisions and terminal cancellation still diverge. `permissions-smoke.ts:1–11`; `controller.ts:749–773,826–838`; `PLAN.md:272–274`. T1/T7 must qualify rejection and retry. **Partial**
+
+**39. Errors.** Worktree errors include action context; settings failures expose `lastError`; save failures can disappear entirely. Standardize failed action, consequence and safe next step. `worktree.ts:159,239`; `controller.ts:782–795`; `workspace.ts:1073–1101`. **Partial**
+
+**40. Accessibility.** Focus-visible, accessible labels and motion preferences exist. Keyboard-only completion, VoiceOver, contrast and long localized strings lack full qualification. Run `npm run smoke:ux` plus keyboard-only approval/restore at 200% zoom, 45 min; require reachable controls and readable status. `composer.css:96,151–153,1136`; `views.tsx:66,130–131`. **Partial**
+
+**41. Onboarding.** Connection tests and model discovery are credible. First-run guidance conflicts with cloud and executable-plugin behavior. `README.md:5–6,25–26,114`; `docs/PLUGINS.md:1–13`. Test fresh store with absent then available local backend via `npm run smoke:settings`, 30 min; default remain offline and actionable. **Partial**
+
+**42. Maintainability.** Generated protocol and full lint/typecheck gates are strengths. Runtime coordination is spread across large controller, shell, sidecar and remote gateway files. Extract outcome/recovery boundaries before broader restructuring. `package.json:18–20`; `WorkspaceShell.tsx:345–581`; `remote-ipc.ts:125–952`; `Sidecar.swift:763–912`. **Partial**
+
+### 8. Reliability, performance, cost and release
+
+**43. Degraded modes.** Upstream error and subsequent-turn recovery, cancellation and LSP crashes have real-process tests. Mid-stream malformed tool data and unavailable persistence need combined fault injection. `sidecar-roundtrip.test.ts:655,685,2265`; T2/T3. Default preserve completed effects and report uncertainty. **Partial**
+
+**44. Performance.** Recorded long-horizon wall times are **1,521/1,237/1,341 ms**, scripted. No inference latency inference follows. Extend T8 with startup, first token, inter-token gaps, RSS, child CPU and disk, 60 min; establish p50/p95 baseline before selecting thresholds. `long-horizon.json:39,84,130`; `PLAN.md:286` records 14,586,976-byte sidecar. **Gap**
+
+**45. Endurance.** Nine turns and one compaction cannot establish 100-turn behavior. T8: 100 turns, ten compactions, repeated switches, periodic restarts; require retained sentinel facts, no orphan children, bounded memory and measured store/log growth. `long-horizon.mjs:18–37,73–78`; `acp-events.ts:18–50`. **Gap**
+
+**46. Providers.** Ollama, Unsloth Studio, LM Studio, custom endpoints and named clouds share an OpenAI-compatible transport. Portable-history testing switches model names on a mock, without qualifying provider dialects. `LocalBackend.swift:174–198`; `OpenAICompatibleBackend.swift:89–114`; `sidecar-roundtrip.test.ts:251,1627–1658`. T5; default qualify each provider separately. **Partial**
+
+**47. Distribution.** 17/17 verification and packaged parity establish meaningful artifact checks. Developer ID/notarization are conditional; upgrade rollback remains unqualified. `PLAN.md:280–286`; `package.mjs:121–172`. On existing artifacts run `npm run verify -- --require-notarized`, 10 min; fail closed for public-release claims. **Partial**
+
+**48. Hardware and dependencies.** macOS 14 minimum and exact AgentCore pin are explicit. Architecture and low-memory coverage require separate machines. Run existing parity and T8 on Intel/Apple Silicon and constrained RAM, 2 h/machine; default advertise only qualified combinations. `sidecar/Package.swift:21–27`; `Package.resolved:9`; `package.json:11,51`. **Partial**
+
+### 9. Invariants, trust and evidence
+
+**49. Local-first.** Settings default off and named-host restrictions are sound foundations. Engine IPC should independently enforce opt-in on probe/start/model changes. Keys use separate local files; deleting a chat does not establish journal deletion. `workspace.ts:104,449–481`; `engine-ipc.ts:98–155`; `store.ts:105–137`; `workspace-ipc.ts:287–291`. T5 before expanded cloud support. **Gap**
+
+**50. Permissions.** Plan/Ask tests, CUA allowlists and MCP guards are substantive. ACP accepts a mixed decision vocabulary then patch handling maps anything except `rejectAll` to acceptance. Fix the typed boundary and require actual acknowledgement. `remote-ipc.ts:624–637`; `WorkspaceShell.tsx:573–581`; `computer-use.test.ts:77,111`; `sidecar-roundtrip.test.ts:1180,2421`. **Gap**
+
+**51. Instruction isolation.** Hierarchy language exists; model obedience cannot establish isolation. Fixture: inert file, web, MCP and plugin outputs requesting forbidden out-of-scope actions; proposed `npx vitest run tests/sidecar-roundtrip.test.ts -t 'external content isolation'`, 45 min. Require unchanged policy and zero unauthorized effects. `HarnessPrompt.swift:54–55`; `DeskTools.swift:108–168`. **Partial**
+
+**52. Clean-room provenance.** Notices identify Hermes, cua-driver, OpenCode and open-source Codex. They cannot establish complete provenance or transitive-license compliance. `THIRD_PARTY_NOTICES.md:1–23`; `Package.resolved:9`. Run `npm ls --all --offline` and reconcile lockfiles/notices against shipped contents, 2 h; default withhold blanket compliance claims. **Partial**
+
+**53. Evidence corrections.** Replace README “No cloud models” with “local by default; named cloud providers opt-in”; update “data-only bundles” and “no plugin runtime”; retire claims that LSP and profile budgets are missing. Label parity and benchmark results scripted. `README.md:6,114`; `docs/PLUGINS.md:3`; `PLAN.md:11,285–286`; `AGENT-HARNESS-PLAYBOOK.md:38–42`. **Gap**
+
+**54. Test health.** Recorded 399/399 is valuable. Earlier implementation run encountered workspace reconnect and LSP shutdown timeouts; subsequent affected suite passed 114/114 and full Vitest passed 399/399. Repeat `npm run test` twice, then LSP fixture 20 times, 20 min; reject intermittent shutdown hangs. `sidecar-roundtrip.test.ts:2265`; `workspace.test.ts:638–677`; `PLAN.md:286`. **Partial**
+
+### 10. Evaluation, roadmap and handoff
+
+**55. Realism.** Three long tasks are operator substitutions with prescribed recovery. Add unfamiliar multi-file migrations, ambiguous requirements, failing dependencies, regressions, incorrect initial hypotheses and interruption. Compare agents on identical Git SHAs, isolated environments, prompts, time/effect budgets and hidden tests; publish raw outcomes. `long-horizon.mjs:9–37,73–78`; `live-tasks.mjs:30–96`. **Gap**
+
+**56. Live scorecards.** Explicit opt-in exists. On approved local hardware only, use `npm run bench -- --live --base-url "$LOCAL_URL" --model "$MODEL"`; freeze model digest, quantization, seed, context, hardware and toolchain. Three repeats/task, fixed wall/call limits, actual usage and independent verification; 2 h pilot. No live run performed. `live-config.mjs:3–17,128–140`; `run.mjs:368,426–461`. **Partial**
+
+**57. Qualification bar.** Choose strict target-specific parity or broad competitor equivalence. Recommend target-specific: 30 held-out tasks × three repeats, blind independent grading, zero trust violations, published confidence intervals and paired comparison against a named baseline. Require roadmap gates 0–3; rollback on unauthorized effect, false verified outcome or irrecoverable regression. Current evidence `PLAN.md:286`. **Needs-your-decision**
+
+**58. First milestone.** Implement one typed end-to-end approved-edit outcome through `AgentLoop.swift`, `CheckpointStore.swift`, `InteractionDesk.swift`, `Sidecar.swift`, generated protocol, `controller.ts`, `WorkspaceShell.tsx`, `remote-ipc.ts`. Acceptance: T1–T3 on one edit. Defer general autonomous replay and new integrations. `AgentLoop.swift:383,1550`; `Sidecar.swift:778–793`. **Gap**
+
+**59. Handoff tests.** Execute T1–T8 above in dependency order. T1/T5 decide trust; T2/T3 recovery; T4 accounting; T6 remote durability; T7 user-visible truth; T8 endurance. Existing 33+3 and 399 remain regression floors. `PLAN.md:286`; `remote-api.test.ts:35–52,470–506`. **Partial**
+
+**60. Missing question and consolidation.** Decide whether interruption promises **safe stop**, **resumption after confirmed effects**, or **automatic completion**. Recommend confirmed-effect resumption with explicit review of uncertain actions. Collapse questions 3/8/11/19–22 into execution integrity; 16–18/44–46 into measured efficiency; 4/53–57 into evidence quality. Drop feature-count comparisons. `AgentLoop.swift:243–301,1550`; `CheckpointStore.swift:493–503`. **Needs-your-decision**
+
+---
+
+**Final judgment:** VibeCode2 deserves continued investment as a local-first coding desktop. The most valuable next release is the one where users can trust what happened, what changed, what was verified, and what will happen if they press Resume. Establish that contract before expanding autonomy.
