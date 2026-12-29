@@ -320,6 +320,7 @@ export interface WorkspaceBridge {
   search(query: string): Promise<WorkspaceSearchResultView[]>
   listAgents(root: string): Promise<ProjectAgentView[]>
   writeAgent(root: string, name: string, content: string): Promise<{ ok: boolean; agent?: ProjectAgentView; error?: string }>
+  saveAttachment(root: string, dataUrl: string, name?: string): Promise<{ ok: boolean; path?: string; name?: string; error?: string }>
 }
 
 export type ProjectDocKindView = 'instructions' | 'agents' | 'claude' | 'memory' | 'decisions'

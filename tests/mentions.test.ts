@@ -1,7 +1,7 @@
 // @context mentions: pure composer helpers, bounded workspace expansion, and the picker.
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -13,7 +13,7 @@ import {
   matchingFiles,
   mentionQuery
 } from '@modules/composer'
-import { expandContextRef, listProjectFiles } from '@modules/projects'
+import { expandContextRef, listProjectFiles, saveImageAttachment } from '@modules/projects'
 import { DEFAULT_MODES } from '@modules/modes'
 
 const tempDirs: string[] = []
@@ -87,6 +87,16 @@ describe('workspace file index and context expansion', () => {
     expect(await expandContextRef(root, 'src/a.ts')).toEqual({ ok: true, label: '@src/a.ts', content: 'line1\nline2\nline3\nline4\n' })
     expect(await expandContextRef(root, 'folder:src')).toEqual({ ok: true, label: '@folder:src', content: 'src/a.ts\nsrc/b.ts' })
     expect(await expandContextRef(root, 'binary.dat')).toMatchObject({ ok: false })
+  })
+
+  it('saves pasted image data URLs into the store attachments folder', async () => {
+    const store = tempDir()
+    const saved = await saveImageAttachment(store, 'data:image/png;base64,iVBORw0KGgo=', 'Screenshot 1.png')
+    expect(saved.ok).toBe(true)
+    expect(saved.name).toBe('Screenshot-1.png')
+    expect(saved.path && existsSync(saved.path)).toBe(true)
+    expect(await saveImageAttachment(store, 'data:text/plain;base64,aGk=')).toMatchObject({ ok: false })
+    expect(await saveImageAttachment(store, 'not-a-data-url')).toMatchObject({ ok: false })
   })
 
   it('refuses traversal outside the workspace and missing files', async () => {

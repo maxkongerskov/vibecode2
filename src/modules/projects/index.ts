@@ -61,6 +61,7 @@ export {
   MAX_INDEX_FILES,
   expandContextRef,
   listProjectFiles,
+  saveImageAttachment,
   type ContextExpansion
 } from './files'
 export { exportFileName, renderConversationMarkdown } from './export'

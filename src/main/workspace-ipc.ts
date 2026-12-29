@@ -35,6 +35,7 @@ import {
   writeProjectAgent,
   isProjectDocKind,
   readProjectDoc,
+  saveImageAttachment,
   searchConversations,
   writeProjectDoc,
   listProjectCommands,
@@ -96,7 +97,8 @@ const CHANNELS = [
   'workspace:doc:write',
   'workspace:search',
   'workspace:agents:list',
-  'workspace:agent:write'
+  'workspace:agent:write',
+  'workspace:save-attachment'
 ] as const
 
 const SYNC_CHANNELS = ['workspace:session:put-sync'] as const
@@ -397,6 +399,14 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     ]
     return canonicalCommandRoot(root, allowed)
   }
+
+  ipcMain.handle('workspace:save-attachment', async (_event, rawRoot: unknown, rawDataUrl: unknown, rawName: unknown) => {
+    const root = commandRoot(rawRoot)
+    if (!root) return { ok: false, error: 'No project is bound.' }
+    const dataUrl = typeof rawDataUrl === 'string' ? rawDataUrl : ''
+    const name = typeof rawName === 'string' ? rawName : undefined
+    return saveImageAttachment(store.storePath, dataUrl, name)
+  })
 
   ipcMain.handle('workspace:agents:list', async (_event, rawRoot: unknown) => {
     const root = commandRoot(rawRoot)

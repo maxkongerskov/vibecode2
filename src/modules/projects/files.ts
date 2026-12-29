@@ -4,6 +4,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { basename, join, relative, resolve, sep } from 'node:path'
 
 const run = promisify(execFile)
@@ -180,4 +181,47 @@ export async function expandContextRef(projectRoot: string, raw: string): Promis
 export function workspaceRelative(root: string, absolute: string): string {
   const rel = relative(resolve(root), absolute).split(sep).join('/')
   return rel || basename(absolute)
+}
+
+const ATTACHMENT_MIME: Record<string, string> = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/gif': '.gif',
+  'image/webp': '.webp',
+  'image/heic': '.heic',
+  'image/bmp': '.bmp',
+  'image/tiff': '.tiff'
+}
+const MAX_ATTACHMENT_BYTES = 12 * 1024 * 1024
+
+/** Save a pasted/dropped image data URL into VibeCode2's store attachments folder. */
+export async function saveImageAttachment(
+  storeDir: string,
+  dataUrl: string,
+  rawName?: string
+): Promise<{ ok: boolean; path?: string; name?: string; error?: string }> {
+  const match = /^data:([^;,]+);base64,([\s\S]+)$/.exec(dataUrl)
+  if (!match) return { ok: false, error: 'Unsupported image data.' }
+  const mime = match[1]!.toLowerCase()
+  const ext = ATTACHMENT_MIME[mime]
+  if (!ext) return { ok: false, error: 'Only PNG, JPEG, GIF, WebP, HEIC, BMP and TIFF images are supported.' }
+  let buffer: Buffer
+  try {
+    buffer = Buffer.from(match[2]!, 'base64')
+  } catch {
+    return { ok: false, error: 'Invalid image data.' }
+  }
+  if (buffer.length === 0) return { ok: false, error: 'Empty image.' }
+  if (buffer.length > MAX_ATTACHMENT_BYTES) return { ok: false, error: 'Image is larger than 12 MB.' }
+  const stem = (rawName ?? 'pasted-image').replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'pasted-image'
+  const name = `${stem}${ext}`
+  const dir = join(storeDir, 'attachments')
+  const path = join(dir, `${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${name}`)
+  try {
+    await mkdir(dir, { recursive: true })
+    await writeFile(path, buffer)
+    return { ok: true, path, name }
+  } catch {
+    return { ok: false, error: 'Could not save the image attachment.' }
+  }
 }

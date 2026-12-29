@@ -100,6 +100,8 @@ export interface ComposerProps {
   /** Image attachments queued for the next turn. */
   attachments?: ComposerAttachment[]
   onRemoveAttachment?(path: string): void
+  /** A pasted/dropped image data URL. */
+  onAttachImage?(dataUrl: string, name: string): void
   /** Running background jobs for the Activity popover. */
   jobs?: BackgroundJobView[]
   onKillJob?(id: string): void
@@ -162,6 +164,7 @@ export function Composer({
   files = [],
   attachments = [],
   onRemoveAttachment,
+  onAttachImage,
   jobs = [],
   onKillJob,
   onCommand,
@@ -342,6 +345,31 @@ export function Composer({
 
   const attachAffordance: IconName = 'paperclip'
 
+  const readImageFile = (file: File): void => {
+    if (!onAttachImage || !file.type.startsWith('image/')) return
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') onAttachImage(reader.result, file.name || 'pasted-image')
+    }
+    reader.readAsDataURL(file)
+  }
+
+  const onPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>): void => {
+    if (!onAttachImage) return
+    const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith('image/'))
+    if (files.length === 0) return
+    event.preventDefault()
+    for (const file of files.slice(0, 4)) readImageFile(file)
+  }
+
+  const onDrop = (event: React.DragEvent<HTMLDivElement>): void => {
+    if (!onAttachImage) return
+    const files = Array.from(event.dataTransfer.files).filter((file) => file.type.startsWith('image/'))
+    if (files.length === 0) return
+    event.preventDefault()
+    for (const file of files.slice(0, 4)) readImageFile(file)
+  }
+
   return (
     <div className={className ? `vc-composer-wrap ${className}` : 'vc-composer-wrap'}>
       {queued !== null ? (
@@ -353,7 +381,7 @@ export function Composer({
           {onClearQueue ? <IconButton icon="close" label="Remove queued message" size="sm" onClick={onClearQueue} /> : null}
         </div>
       ) : null}
-      <div className="vc-composer" data-testid="composer" data-busy={busy ? 'true' : 'false'}>
+      <div className="vc-composer" data-testid="composer" data-busy={busy ? 'true' : 'false'} onDragOver={(event) => event.preventDefault()} onDrop={onDrop}>
         {attachments.length > 0 ? (
           <div className="vc-attachments" data-testid="composer-attachments">
             {attachments.map((attachment) => (
@@ -434,6 +462,7 @@ export function Composer({
               setMentionIndex(0)
               onChange(event.target.value)
             }}
+            onPaste={onPaste}
             onKeyDown={onKeyDown}
           />
           <div className="vc-composer__actions">

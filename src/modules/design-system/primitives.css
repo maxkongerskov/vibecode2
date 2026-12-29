@@ -458,6 +458,7 @@
 }
 .vc-sheet__body {
   flex: 1;
+  min-height: 0;
   overflow: auto;
   padding: var(--vc-space-4);
 }

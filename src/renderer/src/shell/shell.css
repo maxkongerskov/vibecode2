@@ -1233,8 +1233,6 @@
 
 .vc-settings__panel {
   min-width: 0;
-  max-height: 62vh;
-  overflow-y: auto;
 }
 
 .vc-settings__scope {

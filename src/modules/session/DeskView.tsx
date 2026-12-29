@@ -513,6 +513,18 @@ export function DeskView({
                 })
               })
             }}
+            onAttachImage={(dataUrl, name) => {
+              const workspace = windowWorkspace()
+              const root = mainCheckout ?? projectRoot
+              if (!workspace?.saveAttachment) return
+              void workspace.saveAttachment(root, dataUrl, name).then((saved) => {
+                if (!saved.ok || !saved.path) return
+                const entry: WorkspaceAttachment = { path: saved.path, name: saved.name ?? name }
+                setAttachments((current) =>
+                  current.some((existing) => existing.path === entry.path) ? current : [...current, entry].slice(0, 4)
+                )
+              })
+            }}
             onCommand={runCommand}
             onMention={() => {
               setDraft((current) => `${current}${current && !/\s$/.test(current) ? ' ' : ''}@`)
