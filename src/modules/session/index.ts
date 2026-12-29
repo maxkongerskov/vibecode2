@@ -51,6 +51,7 @@ export {
   type DeskStartResult
 } from './bridge'
 export { DeskView, type DeskRestore, type DeskViewProps, type DeskWorktreeView } from './DeskView'
+export { approvalDecisionFromRemote, patchDecisionFromRemote } from './remote-decision'
 export {
   EMPTY_HOOK_DRAFT,
   EMPTY_MCP_DRAFT,

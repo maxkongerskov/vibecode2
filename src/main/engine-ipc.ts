@@ -3,7 +3,7 @@
 // it reaches the sidecar, and every protocol event is forwarded back in order, tagged
 // with the chat key whose sidecar produced it.
 import { ipcMain, type BrowserWindow } from 'electron'
-import type { BackendKind, EngineSettings, MCPServerSpec } from '@modules/protocol'
+import { isCloudBackendKind, type BackendKind, type EngineSettings, type MCPServerSpec } from '@modules/protocol'
 import {
   DEFAULT_CHAT_KEY,
   EngineSessionPool,
@@ -29,6 +29,8 @@ export interface EngineIpcOptions {
   maxSessions?: number
   /** Live sandbox switch read from the workspace setting. */
   sandboxEnabled?: () => boolean
+  /** Live cloud-provider opt-in, enforced here independently of the renderer picker. */
+  allowCloudProviders?: () => boolean
   /** Main-stored MCP OAuth tokens injected into outbound MCP server headers. */
   mcpOAuth?: { authorizationHeader(serverId: string, url: string | undefined): Promise<string | null> }
 }
@@ -95,6 +97,16 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
   const keyFor = (kind: unknown): string | undefined =>
     options.apiKeys && typeof kind === 'string' ? options.apiKeys.read(kind as BackendKind) : undefined
 
+  const cloudDenied = (kind: unknown): boolean =>
+    typeof kind === 'string' && isCloudBackendKind(kind as BackendKind) && !(options.allowCloudProviders?.() ?? false)
+  const cloudDisabledMessage = 'Cloud providers are disabled in Settings'
+
+  const refuseCloud = (): { ok: false; code: 'unsupported_backend'; message: string } => ({
+    ok: false,
+    code: 'unsupported_backend',
+    message: cloudDisabledMessage
+  })
+
   ipcMain.handle('engine:probe', (_event, raw: unknown) => {
     // A bare URL still works for older callers; `{ baseURL, kind }` lets main add the key.
     const record = typeof raw === 'object' && raw !== null ? (raw as { baseURL?: unknown; kind?: unknown }) : null
@@ -110,12 +122,23 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
       }
     }
     const kind = typeof record?.kind === 'string' ? (record.kind as BackendKind) : undefined
+    if (cloudDenied(kind)) {
+      return {
+        ok: false,
+        baseURL,
+        models: [],
+        latencyMs: 0,
+        probedAt: Date.now(),
+        error: cloudDisabledMessage
+      }
+    }
     return pool.probe(baseURL, { apiKey: keyFor(record?.kind), ...(kind ? { kind } : {}) })
   })
 
   ipcMain.handle('engine:start', async (_event, raw: unknown) => {
     const input = sanitizeStartInput(raw)
     if (!input) return { ok: false, code: 'bad_request', message: 'invalid session.start input' }
+    if (cloudDenied(input.backend.kind)) return refuseCloud()
     const apiKey = keyFor(input.backend.kind)
     const chatKey = input.chatKey ?? DEFAULT_CHAT_KEY
     const engine = await withEngineAuth(input.engine)
@@ -135,6 +158,7 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
   ipcMain.handle('engine:command', async (_event, raw: unknown) => {
     const command = sanitizeCommand(raw)
     if (!command) return { ok: false, code: 'bad_request', message: 'invalid engine command' }
+    if (command.type === 'model.set' && command.backend && cloudDenied(command.backend.kind)) return refuseCloud()
     const chatKey = command.chatKey ?? DEFAULT_CHAT_KEY
     // The diagnostics hook records the validated protocol command itself, not the routing key.
     const bare = { ...command } as Record<string, unknown>

@@ -481,6 +481,7 @@ void app.whenReady().then(() => {
     getWindow: () => BrowserWindow.getAllWindows()[0] ?? null,
     ...(smokeMode === 'modes' ? { onCommand: (command: EngineCommand) => smokeCommands.push(command) } : {}),
     sandboxEnabled: () => workspaceIpc?.sandboxEnabled() ?? true,
+    allowCloudProviders: () => workspaceIpc?.allowCloudProviders() ?? false,
     mcpOAuth: {
       authorizationHeader: (id, url) => mcpOAuthIpc?.authorizationHeader(id, url) ?? Promise.resolve(null)
     },

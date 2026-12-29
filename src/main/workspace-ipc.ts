@@ -74,6 +74,8 @@ export interface WorkspaceIpc {
   apiKeys: ApiKeyStore
   /** Whether new engine sessions should be sandboxed (default true). */
   sandboxEnabled(): boolean
+  /** Whether cloud providers are opted in (default false). */
+  allowCloudProviders(): boolean
   dispose(): void
 }
 
@@ -655,6 +657,9 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     apiKeys: apiKeyStore(store),
     sandboxEnabled() {
       return store.readSettings().sandbox !== false
+    },
+    allowCloudProviders() {
+      return store.readSettings().allowCloudProviders === true
     },
     dispose() {
       for (const child of terminals.values()) child.kill()

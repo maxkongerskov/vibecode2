@@ -5,13 +5,15 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Button, useToast } from '@modules/design-system'
 import { shortWorktreeBranch } from '@modules/composer'
-import type { ApprovalDecision, BackendKind, EngineReport, EngineSettings, PermissionRule } from '@modules/protocol'
+import type { BackendKind, EngineReport, EngineSettings, PermissionRule } from '@modules/protocol'
 import type { BlockedEntry } from '@modules/permissions'
 import {
   DeskController,
   DeskView,
   WorkspaceController,
+  approvalDecisionFromRemote,
   defaultEngineSettings,
+  patchDecisionFromRemote,
   engineSettingsFrom,
   pruneSkillSwitches,
   automationDue,
@@ -571,11 +573,13 @@ export function WorkspaceShell() {
       for (const desk of desksRef.current.values()) {
         for (const block of desk.getSnapshot().transcript.blocks) {
           if (block.kind === 'approval' && block.requestId === payload.requestId && block.decision === undefined) {
-            void desk.approve(payload.requestId, payload.decision as ApprovalDecision)
+            const decision = approvalDecisionFromRemote(payload.decision)
+            if (decision) void desk.approve(payload.requestId, decision)
             return
           }
           if (block.kind === 'patch' && block.requestId === payload.requestId && block.decision === undefined) {
-            void desk.approvePatch(payload.requestId, payload.decision === 'rejectAll' ? 'rejectAll' : 'acceptAll')
+            const decision = patchDecisionFromRemote(payload.decision)
+            if (decision) void desk.approvePatch(payload.requestId, decision)
             return
           }
         }
