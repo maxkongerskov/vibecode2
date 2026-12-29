@@ -299,10 +299,13 @@ export function DeskView({
     }
   }, [ctrl, state.status])
 
-  const addRule = (rule: PermissionRule): void => {
-    const next = upsertRule(state.rules.length > 0 ? state.rules : (rules ?? []), rule)
+  const changeRules = (next: PermissionRule[]): void => {
     void ctrl.setRules(next)
     onRulesChange?.(next)
+  }
+
+  const addRule = (rule: PermissionRule): void => {
+    changeRules(upsertRule(state.rules.length > 0 ? state.rules : (rules ?? []), rule))
   }
 
   const busy = isInstrumentActive(state.instrument)
@@ -497,7 +500,9 @@ export function DeskView({
               void ctrl.refreshModels()
             }}
             worktree={worktree}
+            rules={rules ?? state.rules}
             ruleCount={(rules ?? state.rules).length}
+            onRulesChange={changeRules}
             onOpenPermissions={onOpenPermissions}
             context={context}
             contextCompacting={state.contextCompacting}

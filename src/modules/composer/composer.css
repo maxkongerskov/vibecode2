@@ -195,6 +195,132 @@
   margin-left: auto;
 }
 
+/* ── Rules chip: small basic-permissions popover ──────────────────────────── */
+
+.vc-composer__rules {
+  position: relative;
+  display: inline-flex;
+}
+
+.vc-rules-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 10px);
+  z-index: 70;
+  width: 320px;
+  padding: 12px;
+  border: var(--vc-hairline-width) solid var(--vc-hairline);
+  border-radius: var(--vc-radius-card);
+  background: var(--vc-surface);
+  box-shadow: var(--vc-shadow-sheet);
+  color: var(--vc-ink);
+  font-family: var(--vc-font-ui);
+  animation: vc-fade-in var(--vc-t-fast) var(--vc-ease);
+}
+
+.vc-rules-popover__head {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-bottom: 10px;
+}
+
+.vc-rules-popover__title {
+  color: var(--vc-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.vc-rules-popover__sub {
+  color: var(--vc-muted);
+  font-size: 11px;
+}
+
+.vc-rules-popover__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vc-rules-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vc-rules-row__label {
+  color: var(--vc-ink-soft);
+  font-size: 12.5px;
+}
+
+.vc-rules-seg {
+  display: inline-flex;
+  flex: none;
+  padding: 2px;
+  border: var(--vc-hairline-width) solid var(--vc-hairline);
+  border-radius: 7px;
+  background: var(--vc-code-bg);
+}
+
+.vc-rules-seg__btn {
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--vc-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    background-color var(--vc-t-fast) var(--vc-ease),
+    color var(--vc-t-fast) var(--vc-ease);
+}
+
+.vc-rules-seg__btn:hover {
+  color: var(--vc-ink);
+}
+
+.vc-rules-seg__btn[aria-pressed='true'] {
+  background: var(--vc-surface);
+  color: var(--vc-ink);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--vc-hairline);
+}
+
+.vc-rules-seg__btn--allow[aria-pressed='true'] {
+  color: var(--vc-ok);
+}
+
+.vc-rules-seg__btn--ask[aria-pressed='true'] {
+  color: var(--vc-warn);
+}
+
+.vc-rules-seg__btn--deny[aria-pressed='true'] {
+  color: var(--vc-err);
+}
+
+.vc-rules-popover__foot {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: var(--vc-hairline-width) solid var(--vc-hairline);
+}
+
+.vc-rules-popover__link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--vc-muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.vc-rules-popover__link:hover {
+  color: var(--vc-ink);
+}
+
 /* ── Context button: circular meter below the card + popover inspector ────── */
 
 .vc-composer__context {

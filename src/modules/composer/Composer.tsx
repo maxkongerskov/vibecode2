@@ -4,8 +4,10 @@
 // Verbose and Focus are presentation-only; Think and Permission reach the engine.
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Chip, Icon, IconButton, type ChipItem, type IconName } from '@modules/design-system'
+import type { PermissionRule } from '@modules/protocol'
 import type { ContextView } from '@modules/instrument'
 import { ContextButton } from './ContextButton'
+import { PermissionsMenu } from './PermissionsMenu'
 import { JobsButton, type BackgroundJobView } from './JobsButton'
 import {
   BUILTIN_COMMANDS,
@@ -85,8 +87,10 @@ export interface ComposerProps {
   onTestConnection?(): void
   /** Session worktree chip (Phase 6): clicking it opens the review sheet. */
   worktree?: ComposerWorktree | null
-  /** Permission-rules chip (Phase 7): opens the permissions sheet; count from the store. */
+  /** Permission-rules chip (Phase 7): basic popover; count from the store. */
   ruleCount?: number
+  rules?: PermissionRule[]
+  onRulesChange?(rules: PermissionRule[]): void
   onOpenPermissions?(): void
   /** Context usage inspector below the card; omit to hide the circular button. */
   context?: ContextView | null
@@ -156,6 +160,8 @@ export function Composer({
   onTestConnection,
   worktree = null,
   ruleCount = 0,
+  rules = [],
+  onRulesChange,
   onOpenPermissions,
   context = null,
   contextCompacting = false,
@@ -539,7 +545,14 @@ export function Composer({
             up
           />
           <Chip icon="focus" label="Focus" active={modes.focus} onClick={() => onModesChange(toggleFocus(modes))} ariaLabel="Focus" />
-          {onOpenPermissions ? (
+          {onRulesChange ? (
+            <PermissionsMenu
+              rules={rules}
+              ruleCount={ruleCount}
+              onChange={onRulesChange}
+              {...(onOpenPermissions ? { onOpenPermissions } : {})}
+            />
+          ) : onOpenPermissions ? (
             <Chip
               icon="shield"
               label="Rules"

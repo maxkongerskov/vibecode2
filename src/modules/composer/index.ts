@@ -46,5 +46,6 @@ export {
   type ContextPopoverProps,
   type ContextRingProps
 } from './ContextButton'
+export { PermissionsMenu, basicGroupState, setBasicGroup, type PermissionsMenuProps } from './PermissionsMenu'
 export { JobsButton, type BackgroundJobView, type JobsButtonProps } from './JobsButton'
 export { TerminalPanel, type TerminalPanelProps } from './TerminalPanel'

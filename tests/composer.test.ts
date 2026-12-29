@@ -6,8 +6,11 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import {
   Composer,
+  PermissionsMenu,
+  basicGroupState,
   contextLabel,
   modelDescription,
+  setBasicGroup,
   type ComposerModel,
   type ComposerProps
 } from '@modules/composer'
@@ -75,6 +78,39 @@ describe('Composer chips', () => {
   it('does not render the Model chip when the stage hides it', () => {
     expect(html()).toContain('aria-label="Model"')
     expect(html({ showModel: false })).not.toContain('aria-label="Model"')
+  })
+})
+
+describe('basic permissions popover', () => {
+  const shell = { id: 'shell', label: 'Run shell', tools: ['run_shell'] }
+
+  it('sets and reads whole-tool permission groups while preserving custom rules', () => {
+    const custom = { kind: 'allow' as const, tool: 'run_shell', ruleContent: 'git status' }
+    const allowed = setBasicGroup([custom], shell, 'allow')
+    expect(allowed).toEqual([custom, { kind: 'allow', tool: 'run_shell' }])
+    expect(basicGroupState(allowed, shell)).toBe('allow')
+
+    const denied = setBasicGroup(allowed, shell, 'deny')
+    expect(denied).toEqual([custom, { kind: 'deny', tool: 'run_shell' }])
+    expect(basicGroupState(denied, shell)).toBe('deny')
+
+    const asked = setBasicGroup(denied, shell, 'ask')
+    expect(asked).toEqual([custom, { kind: 'ask', tool: 'run_shell' }])
+    expect(basicGroupState(asked, shell)).toBe('ask')
+  })
+
+  it('renders a Rules chip that opens a small popover instead of the full sheet', () => {
+    const markup = renderToStaticMarkup(
+      createElement(PermissionsMenu, {
+        rules: [],
+        onChange: () => undefined,
+        onOpenPermissions: () => undefined
+      })
+    )
+    expect(markup).toContain('aria-label="Rules"')
+    expect(markup).toContain('aria-haspopup="dialog"')
+    expect(markup).toContain('aria-expanded="false"')
+    expect(markup).not.toContain('permissions-sheet')
   })
 })
 

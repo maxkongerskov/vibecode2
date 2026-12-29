@@ -274,6 +274,8 @@ export async function runPermissionsSmoke(win: BrowserWindow): Promise<void> {
 
     // ── Permissions sheet: the rule, the blocked log, and clearing it ──────────────
     const chipOpened = await click('.vc-chip[aria-label="Rules"]')
+    const popoverOpen = await waitFor(`document.querySelector('[data-testid="permissions-popover"]') !== null`)
+    const openedFromPopover = await click('[data-testid="permissions-open-sheet"]')
     const sheetOpen = await waitFor(`document.querySelector('[data-testid="permissions-sheet"]') !== null`)
     const rulesTab = await probeSheet()
     await capture('phase-7-permissions-rules-light.png')
@@ -353,6 +355,8 @@ export async function runPermissionsSmoke(win: BrowserWindow): Promise<void> {
       ['plan refusal is red', afterPlanRefusal.toolErrors.some((line) => line.includes('Plan mode'))],
       ['plan refusal asked nothing', afterPlanRefusal.pendingApprovals === 0],
       ['chipOpened', chipOpened],
+      ['basic permissions popover', popoverOpen],
+      ['advanced sheet opened from popover', openedFromPopover],
       ['sheetOpen', sheetOpen],
       ['sheet mounted', rulesTab.open],
       ['one rule row', rulesTab.rules.length === 1],
