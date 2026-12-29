@@ -34,6 +34,19 @@ const isSmoke =
   smokeMode === 'ux' ||
   smokeMode === 'live' ||
   smokeMode === 'parity'
+const hasSingleInstanceLock = isSmoke || app.requestSingleInstanceLock()
+if (!hasSingleInstanceLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    const win = BrowserWindow.getAllWindows()[0]
+    if (!win) return
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+  })
+}
+
 const smokeRoute: string | undefined =
   smokeMode === '1'
     ? 'empty'
@@ -464,7 +477,7 @@ const smokeCommands: EngineCommand[] = []
 /** Scratch store created for a smoke that did not bring its own VIBECODE2_STORE_DIR. */
 let smokeScratchStore: string | null = null
 
-void app.whenReady().then(() => {
+if (hasSingleInstanceLock) void app.whenReady().then(() => {
   // VibeCode2's own store: conversations, settings, per-project mode memory. Smokes and
   // tests point VIBECODE2_STORE_DIR at a scratch folder so they never touch the real one;
   // a smoke that brings none gets a throwaway store under the temp dir.

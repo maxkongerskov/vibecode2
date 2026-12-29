@@ -58,6 +58,7 @@ import {
   type WorktreeHandle
 } from '@modules/projects'
 import { apiKeyStore, type ApiKeyStore } from './api-keys'
+import { AcpEvents } from './acp-events'
 
 export interface WorkspaceIpcOptions {
   /** Store directory: Electron userData (…/Application Support/VibeCode2) or a smoke temp dir. */
@@ -311,6 +312,12 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     return attempt(() => {
       store.writeSessions(store.readSessions().filter((session) => session.id !== id))
       store.deleteConversation(id)
+      const journal = new AcpEvents(options.storeDir)
+      try {
+        journal.deleteSession(id)
+      } finally {
+        journal.close()
+      }
     })
   })
 
