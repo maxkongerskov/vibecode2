@@ -356,7 +356,7 @@ export function SettingsSheet({
               <h3 className="vc-settings__heading">Cloud providers</h3>
               <Switch
                 label="Allow cloud providers"
-                hint="Off by default: VibeCode2 stays local-only. Enabling reveals remote provider endpoints; keys are stored locally."
+                hint="Off by default: VibeCode2 uses local models until you enable cloud providers. Enabling reveals remote provider endpoints; keys are stored locally."
                 checked={allowCloud}
                 onChange={onAllowCloudProviders}
               />

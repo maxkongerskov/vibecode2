@@ -1,9 +1,10 @@
 # VibeCode2 — asset manifest (from VibeCoder)
 
 Decision (2026-12-28): **VibeCode2** is a new Electron + TypeScript desktop client with
-VibeCoder's `AgentCore` (Swift) as the engine sidecar. Local models only — no cloud
-models, ever. VibeCoder itself is not modified; it stays the engine source and
-reference. Name is working until a collision check (GitHub / npm / bundle ID).
+VibeCoder's `AgentCore` (Swift) as the engine sidecar. Local-first: local inference
+remains the default; named cloud providers are explicit opt-in. VibeCoder stays the engine
+source and reference, pinned as a package dependency (not edited in a live checkout).
+Name is working until a collision check (GitHub / npm / bundle ID).
 
 **Direction, design system, modes:** [DIRECTION.md](./DIRECTION.md) · **Build plan:**
 [PLAN.md](./PLAN.md). This manifest is the inventory; those two files say what it means
@@ -74,10 +75,12 @@ well-lit instrument panel (live state, duration, tokens). Full system in DIRECTI
 
 - `App/` SwiftUI layer: all `Views/`, `ViewModels/` (`ChatViewModel` 2,911 lines),
   `Theme/` (Unsloth emulation), Xcode project shell, `ZCode*` named views.
-- Computer-use (`ComputerUse/`, AppKit/vision-bound): decide separately; default = out.
-- CloudBots stub — out (no cloud models).
-- `LocalAPIServer` / Xcode Intelligence proxy (`Server/`, port 11435) — out unless wanted.
-- `RemoteControlServer` — stays off.
+- Computer-use (`ComputerUse/`, AppKit/vision-bound): implemented separately in VibeCode2
+  via a policy-gated MCP/CUA adapter; do not link the SwiftUI implementation.
+- CloudBots stub — superseded by VibeCode2's opt-in remote gateways (local-first, separately configured).
+- `LocalAPIServer` / Xcode Intelligence proxy (`Server/`, port 11435) — VibeCode2 provides
+  its own authenticated loopback local API/ACP surface instead of linking this server.
+- `RemoteControlServer` — optional, separately enabled/authenticated loopback integration.
 
 ## 5. Risks & gates before trusting
 

@@ -105,7 +105,7 @@ Treat these as first-class harness capabilities, not hacks:
 - evaluation: every harness change must be measured by a repeatable local benchmark
 
 NON-NEGOTIABLES
-1. Preserve existing safety, sandbox, local-only, and permission invariants.
+1. Preserve existing safety, sandbox, local-first, and permission invariants.
 2. Keep the UI calm and simple: no clutter at rest, metadata/actions on hover or in drawers;
    never trade clarity for feature count.
 3. Add tests and update smokes/benchmarks for every behavior; keep generated protocol

@@ -1028,7 +1028,7 @@ export function WorkspaceShell() {
               <p className="vc-shell__lede">
                 {ws.projects.length === 0
                   ? 'No folder is required. Start a scratch chat now, or bind a project folder when you want file-aware work and worktrees.'
-                  : 'Your chats, modes and transcripts are saved in VibeCode2’s own store. Nothing leaves this machine.'}
+                  : 'Your chats, modes and transcripts are saved in VibeCode2’s own store. Local by default; cloud providers are explicit opt-in.'}
               </p>
               <div className="vc-shell__hero-actions">
                 <Button variant="primary" icon="plus" data-testid="empty-new-chat" onClick={() => void startChat()}>

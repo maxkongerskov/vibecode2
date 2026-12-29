@@ -3,6 +3,14 @@
 Source: max-effort principal-engineer QA pass (2026-12-30), VibeCode2 `27db0d2`, AgentCore `16d8a8c`.
 The full original report is preserved below unchanged. Update checkboxes as work lands. Current AgentCore pin: `29686cd` (safe-point resume + checkpoint persistence outcomes).
 
+## Architecture audit follow-up (2026-12-30)
+- [x] `ARCHITECTURE.md` created as authoritative technical architecture (local-first, provider-independent topology, ownership, provider/model/harness/policy separation, privacy boundaries, permanent constraints, status model, decision log, engine pin/upgrade contract).
+- [x] `DIRECTION.md`, `PLAN.md`, `ASSETS.md`, `docs/GOLDEN-NUGGETS-PLAN.md`, `docs/AGENT-HARNESS-PLAYBOOK.md` and `README.md` aligned to local-first + explicit cloud opt-in; historical build phases separated from active roadmap.
+- [x] UI/source copy corrected: Workspace store copy no longer claims "Nothing leaves this machine"; settings cloud hint and Sidecar comments now describe local-first with explicit opt-in.
+- [x] Cloud revocation applies to already-open chats: engine IPC refuses `user.message`/`user.steer`/model-only `model.set` on a cloud chat after access is disabled, while close stays allowed (`tests/engine-ipc.test.ts`).
+- [ ] First local→cloud conversation transition disclosure/confirmation.
+- [ ] OS-backed credential storage and mandatory HTTPS for cloud endpoints target hardening.
+
 ## Decision needed first (Astra defaults adopted pending user override)
 - [x] Interruption contract: **confirmed-effect resumption with explicit review of uncertain effects** (boundary journal records effect hashes and reconciles unfinished turns; automatic replay stays out of scope).
 - [x] Target: **supervised desktop autonomy**.

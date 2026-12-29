@@ -86,7 +86,7 @@ Also landed in the same pass (see `docs/ARCHITECTURE-REVIEW.md`): Plan-mode muta
 blocking through `ask` rules, Seatbelt-fenced sidecars with hidden repo MCP/Claude
 config and `CFFIXED_USER_HOME` engine isolation, a per-chat `EngineSessionPool` with
 keyed event routing, exact engine-history resume (`session.start.history` /
-`session.history`), a default-deny local-only backend URL policy, synchronous final
+`session.history`), a default-deny local-first backend URL policy, synchronous final
 checkpoints, non-mutating worktree review, hashed browse logs and enforced ESLint module
 sides.
 

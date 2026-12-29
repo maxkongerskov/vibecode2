@@ -2,7 +2,7 @@
 
 > Working name. Lead Agent developer: Claude. Owner: Max. Established 2026-12-28.
 > Engine: VibeCoder's `AgentCore` (Swift sidecar) — see [ASSETS.md](./ASSETS.md).
-> Build plan: [PLAN.md](./PLAN.md).
+> Technical architecture: [ARCHITECTURE.md](./ARCHITECTURE.md). Build plan: [PLAN.md](./PLAN.md).
 
 ---
 
@@ -10,17 +10,19 @@
 
 **VibeCode2 is the desk for your own models.**
 
-Local weights only — no cloud models, ever. VibeCoder proved the engine works (loop, tools,
-worktrees, permissions, hooks, compaction). VibeCode2 is the surface that makes a local
-agent feel like a *finished instrument* rather than a developer demo: calm, legible, and
-honest about what the model is doing and what it costs.
+Local-first and provider-independent: your workspaces, conversations, permissions and
+execution environment stay local, and inference defaults to local models. Cloud providers
+are explicit opt-in with separately governed outbound-data boundaries. VibeCoder proved
+the engine works (loop, tools, worktrees, permissions, hooks, compaction). VibeCode2 is
+the surface that makes a local-first agent feel like a *finished instrument* rather than a
+developer demo: calm, legible, and honest about what the model is doing and what it costs.
 
 What we are not:
 
 - Not another theme. The Unsloth restyle copied a look; VibeCode2 authors its own system.
 - Not a new harness. `AgentCore` is the harness. We do not rewrite the loop.
-- Not a cloud client. The model picker is your machine: Ollama, Unsloth Studio, LM Studio,
-  EXO, oMLX, custom `/v1`.
+- Not cloud-first. The default model picker is your machine: Ollama, Unsloth Studio, LM
+  Studio, EXO, oMLX, custom `/v1`; named cloud providers are explicit opt-in.
 - Not a Claude Desktop clone. We take its *values* — cleanliness, order, warmth, lovely
   motion and type — and build our own identity around a capability Claude Desktop does not
   centre: **live instrumentation**.

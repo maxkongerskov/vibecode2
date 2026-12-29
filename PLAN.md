@@ -1,15 +1,18 @@
 # VibeCode2 — Build plan
 
-Direction and design authority: [DIRECTION.md](./DIRECTION.md). Engine assets:
-[ASSETS.md](./ASSETS.md). Owner: Max. Lead Agent developer: Claude.
+Direction and design authority: [DIRECTION.md](./DIRECTION.md). Technical architecture:
+[ARCHITECTURE.md](./ARCHITECTURE.md). Engine assets: [ASSETS.md](./ASSETS.md). Owner: Max.
+Lead Agent developer: Claude.
 
 **One line:** Electron + TypeScript client, React for the surface, `AgentCore` as a
-versioned Swift sidecar, local models only.
+versioned Swift sidecar; local-first with explicit cloud-provider opt-in.
 
-**Architecture (decided 2026-12-28): modular monolith.**
+**Architecture (decided 2026-12-28; current topology in [ARCHITECTURE.md](./ARCHITECTURE.md)): modular monolith.**
 
-- One repo, one Electron app, one Swift sidecar binary. No services, no plugin runtime.
-  Electron already gives three hard boundaries — renderer, main, sidecar — and the
+- One repo, one Electron app, one Swift sidecar binary per chat (isolated runtime instances
+  in a bounded pool). Optional embedded loopback services (local API/ACP, remote gateways)
+  are separately governed; extensions include hooks, skills, MCP and managed executable
+  plugin tools. Electron gives the hard boundaries — renderer, main, sidecar — and the
   modularity is inside them.
 - TS code lives in `src/modules/<name>/` with a single public `index.ts`; a module never
   imports another module's internals. Enforced by lint (`eslint` `no-restricted-paths` or
@@ -31,9 +34,9 @@ versioned Swift sidecar, local models only.
 - Electron (main process) + TypeScript; renderer React 19 + Vite; state in one small store
   (Zustand or reducer); no UI kit — Radix primitives only where a11y needs them (menus,
   dialogs), everything else our own components on our tokens.
-- Motion via the Motion library (framer-motion successor) with the tokens in DIRECTION §4.
-- Transcript rendered in DOM from structured blocks; `marked`-class incremental parser or
-  our own tokenizer feeding a stable node tree (no full re-parse flicker).
+- Motion uses CSS tokens and custom React state transitions (no Motion/framer-motion
+  dependency); transcript is rendered in DOM from structured blocks with our own markdown
+  tokenizer feeding a stable node tree (no full re-parse flicker).
 - Sidecar: new executable `vibecode2-headless` added beside `VibeCoderCLILib`, linking a
   **pinned** `AgentCore` package. NDJSON on stdio; approvals/questions travel back as
   NDJSON lines. Electron main spawns it; renderer talks only to main over IPC.
@@ -42,10 +45,15 @@ versioned Swift sidecar, local models only.
 
 **Working rules (inherited from VibeCoder's discipline, kept):**
 
+- Phases 0–11 below are the historical build plan and evidence log; active reliability and
+  architecture work is tracked in `Astra.md`, and architectural constraints live in
+  `ARCHITECTURE.md`.
+
 - Evidence discipline: every landed phase gets a dated proof row — command + result.
 - The design authority is DIRECTION.md; tokens change only by logged amendment.
 - Never loosen a permission gate without an evidence row.
-- No cloud models. No cloud telemetry in the app (no Sentry, no analytics SDK).
+- Local-first by default; named cloud providers require explicit opt-in. No telemetry or
+  analytics SDK in the app.
 - The sidecar never edits VibeCoder's tree; it is a pinned build.
 
 ---

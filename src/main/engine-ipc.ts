@@ -100,6 +100,7 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
   const cloudDenied = (kind: unknown): boolean =>
     typeof kind === 'string' && isCloudBackendKind(kind as BackendKind) && !(options.allowCloudProviders?.() ?? false)
   const cloudDisabledMessage = 'Cloud providers are disabled in Settings'
+  const chatBackendKinds = new Map<string, BackendKind>()
 
   const refuseCloud = (): { ok: false; code: 'unsupported_backend'; message: string } => ({
     ok: false,
@@ -143,7 +144,9 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
     const chatKey = input.chatKey ?? DEFAULT_CHAT_KEY
     const engine = await withEngineAuth(input.engine)
     const nextInput = { ...input, ...(engine ? { engine } : {}) }
-    return pool.start(chatKey, apiKey ? { ...nextInput, backend: { ...nextInput.backend, apiKey } } : nextInput)
+    const result = await pool.start(chatKey, apiKey ? { ...nextInput, backend: { ...nextInput.backend, apiKey } } : nextInput)
+    if (result.ok) chatBackendKinds.set(chatKey, input.backend.kind)
+    return result
   })
 
   // Keys: set and clear only. The renderer's half of the bargain is the kinds that have one.
@@ -160,6 +163,14 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
     if (!command) return { ok: false, code: 'bad_request', message: 'invalid engine command' }
     if (command.type === 'model.set' && command.backend && cloudDenied(command.backend.kind)) return refuseCloud()
     const chatKey = command.chatKey ?? DEFAULT_CHAT_KEY
+    const activeKind = chatBackendKinds.get(chatKey)
+    // Revoking cloud access applies to already-open chats as well: inference commands fail
+    // closed until the chat switches to a local backend or cloud access is re-enabled.
+    if (activeKind && cloudDenied(activeKind) &&
+        (command.type === 'user.message' || command.type === 'user.steer' ||
+          (command.type === 'model.set' && !command.backend))) {
+      return refuseCloud()
+    }
     // The diagnostics hook records the validated protocol command itself, not the routing key.
     const bare = { ...command } as Record<string, unknown>
     delete bare.chatKey
@@ -178,6 +189,7 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
       const apiKey = keyFor(wire.backend.kind)
       if (apiKey) wire = { ...wire, backend: { ...wire.backend, apiKey } }
     }
+    if (command.type === 'model.set' && command.backend) chatBackendKinds.set(chatKey, command.backend.kind)
     return pool.command(chatKey, wire).then((reply) => {
       if (trace) console.log('[engine reply]', JSON.stringify(reply).slice(0, 200))
       return reply

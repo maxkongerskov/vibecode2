@@ -2,7 +2,7 @@
 
 Status: **DRAFT — no implementation started.**
 Date: 2026-12-29
-Scope: pull the highest-leverage capabilities from the latest OpenCode, Hermes Agent, Codex, and Claude Code into VibeCode2, without weakening VibeCode2's local-only, auditable, sandboxed design.
+Scope: pull the highest-leverage capabilities from the latest OpenCode, Hermes Agent, Codex, and Claude Code into VibeCode2, without weakening VibeCode2's local-first, auditable, sandboxed design.
 
 ## Why this program
 
@@ -17,7 +17,7 @@ The latest upstream projects converged on the same capability stack:
 - **An ecosystem** — skills hubs, declarative plugins, custom tools, MCP OAuth/health/tasks.
 - **Automation and remote control** — cron/loop/goals, Telegram/Discord/Slack gateways, local API/ACP surfaces.
 
-VibeCode2 already has the hard runtime foundations: generated protocol, per-chat sidecar pool, exact history resume, Seatbelt sandbox + write fence, local-only backend policy, worktree isolation, permission/approval/patch gates, persistence, browser gate, instrumentation, and solid tests/smokes.
+VibeCode2 already has the hard runtime foundations: generated protocol, per-chat sidecar pool, exact history resume, Seatbelt sandbox + write fence, local-first backend policy, worktree isolation, permission/approval/patch gates, persistence, browser gate, instrumentation, and solid tests/smokes.
 
 The pinned AgentCore checkout also already contains many of the needed primitives: `SlashCommandDispatcher`, `ContextAttachment`, `ProjectFileIndex`, `CheckpointStore`, `RestoreCheckpointTool`, LSP/SourceKit hosts, `ConversationSearch`, `SubagentCatalog`, `TaskTool`, `BackgroundJobManager`, `WebSearchTool`, `FetchURLTool`, and memory tools. The main gap is **product wiring, defaults, UI, persistence, and safety policy**, not a new agent loop.
 
@@ -30,9 +30,9 @@ Goal: make VibeCode2 the best local-first coding agent — frontier workflow cap
 - **Codex**: Apache-2.0 — code can be ported with NOTICE/attribution and modification notes.
 - **Claude Code**: `LICENSE.md` is proprietary ("all rights reserved"). **Do not copy code.** Use its public changelog/docs as behavioural references and implement clean-room ideas.
 - VibeCode2 stays MIT; add `THIRD_PARTY_NOTICES.md` entries for any directly ported code.
-- Keep VibeCode2 invariants: local models only, no cloud telemetry, tokens-only CSS outside tokens.css, no raw colors, generated protocol types stay in sync, existing selectors/test IDs preserved unless explicitly versioned.
+- Keep VibeCode2 invariants: local-first default, explicit cloud opt-in, no cloud telemetry, tokens-only CSS outside tokens.css, no raw colors, generated protocol types stay in sync, existing selectors/test IDs preserved unless explicitly versioned.
 - Each phase lands independently with tests, smokes/evidence, a clean commit, and a rollback point.
-- No silent permission relaxation: new tools respect Plan/Ask/Edit/Yolo, path confinement, local-only endpoints, and browser/network policies.
+- No silent permission relaxation: new tools respect Plan/Ask/Edit/Yolo, path confinement, local-first endpoints, and browser/network policies.
 
 ## Golden nuggets to take
 
@@ -102,7 +102,7 @@ Goal: make VibeCode2 the best local-first coding agent — frontier workflow cap
 
 ### L. Bots / remote gateway + local API/ACP — *Hermes + OpenCode + Codex + Claude*
 - Optional local gateway in Electron main: pair once with a code, allowlisted chats/users, route prompts to a selected VibeCode2 session, stream status/notifications, reply to approvals/questions with buttons/commands, `/new`, `/status`, `/stop`, `/model`; start with Telegram + Discord, then Slack; tokens in keychain/safeStorage, off by default, kill switch, no telemetry.
-- Local API/ACP bridge on loopback: JSON/WebSocket protocol v0 and/or ACP adapter so editors/CLI/bots can drive VibeCode2; bearer token + pairing; same permission gates and local-only backend policy.
+- Local API/ACP bridge on loopback: JSON/WebSocket protocol v0 and/or ACP adapter so editors/CLI/bots can drive VibeCode2; bearer token + pairing; same permission gates and local-first backend policy.
 - **Source nuggets:** Hermes messaging gateway + ACP/API server; OpenCode ACP/SDK/server; Codex app-server/remote-control; Claude Remote Control/SDK (behaviour only).
 
 ### M. Multimodal and stretch

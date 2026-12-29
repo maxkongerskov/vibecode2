@@ -1051,8 +1051,9 @@ actor Sidecar {
         return (host, url.port)
     }
 
-    /// Build the local OpenAI-compatible client for a validated backend config. VibeCode2 is
-    /// local-only: every kind names a loopback/LAN server, the exact configured base URL is
+    /// Build the OpenAI-compatible client for a validated backend config. VibeCode2 is
+    /// local-first: local kinds name loopback/LAN servers; named cloud kinds are explicit
+    /// opt-in and host-validated by LocalBackendPolicy. The exact configured base URL is
     /// preserved (scheme, host, port, subpath), and no client reads a credential file outside
     /// VibeCode2's own store. All kinds share AgentCore's OpenAI-compatible wire encoding.
     private static func makeBackend(_ config: ProtocolV0.BackendConfig, modelID: String) -> InferenceBackend {
@@ -1063,8 +1064,9 @@ actor Sidecar {
         return LocalOpenAIBackend(identifier: agentBackend(config.kind), baseURL: baseURL, apiKey: apiKey)
     }
 
-    /// Validate a backend config through VibeCode2's local-only endpoint policy (mirrored in
-    /// protocol's `validateLocalBackendURL`). Cloud model hosts and public addresses are refused.
+    /// Validate a backend config through VibeCode2's local-first endpoint policy (mirrored in
+    /// protocol's `validateLocalBackendURL`). Cloud kinds are restricted to their allowed host;
+    /// unconfigured public model hosts are refused.
     private static func backendProblem(_ config: ProtocolV0.BackendConfig) -> (code: ProtocolV0.ErrorCode, message: String)? {
         LocalBackendPolicy.problem(for: config)
     }

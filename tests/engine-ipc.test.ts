@@ -61,4 +61,44 @@ describe('engine IPC cloud opt-in', () => {
       ipc.dispose()
     }
   })
+
+  it('revokes cloud inference on an already-open cloud chat after access is disabled', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibecode2-engine-ipc-revoke-'))
+    dirs.push(dir)
+    let allowed = true
+    const { registerEngineIpc } = await import('../src/main/engine-ipc')
+    const ipc = registerEngineIpc({
+      appPath: process.cwd(),
+      clientVersion: '0.0.1',
+      storeDir: dir,
+      getWindow: () => null,
+      allowCloudProviders: () => allowed
+    })
+    try {
+      const start = await handlers.get('engine:start')!({}, {
+        sessionId: 'cloud-chat',
+        chatKey: 'cloud-chat',
+        projectRoot: dir,
+        backend: { kind: 'openrouter' },
+        model: { id: 'openai/gpt-6.3-astra' },
+        permission: 'yolo'
+      })
+      expect(start).toMatchObject({ ok: true })
+      allowed = false
+      const message = await handlers.get('engine:command')!({}, {
+        type: 'user.message',
+        chatKey: 'cloud-chat',
+        text: 'hello'
+      })
+      expect(message).toMatchObject({
+        ok: false,
+        code: 'unsupported_backend',
+        message: 'Cloud providers are disabled in Settings'
+      })
+      const close = await handlers.get('engine:command')!({}, { type: 'close', chatKey: 'cloud-chat' })
+      expect(close).toMatchObject({ ok: true })
+    } finally {
+      ipc.dispose()
+    }
+  })
 })
