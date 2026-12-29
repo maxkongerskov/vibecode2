@@ -279,7 +279,7 @@ struct EnginePreferences: Sendable {
                     scope: ProtocolV0.SkillScope(rawValue: skill.source.rawValue) ?? .project,
                     modelInvocable: skill.isModelInvocable,
                     path: skill.fileURL?.path ?? "",
-                    managed: skill.fileURL != nil)
+                    managed: EngineSkills.isManaged(skill.fileURL, projectRoot: projectRoot))
             },
             mcp: mcp,
             memory: memory,
@@ -356,7 +356,9 @@ struct EnginePreferences: Sendable {
     /// Skill files this desk may edit, keyed by lowercased skill name.
     static func editableSkillFiles(projectRoot: URL) -> [String: URL] {
         EngineSkills.discover(projectRoot: projectRoot).reduce(into: [String: URL]()) { map, skill in
-            if let url = skill.fileURL { map[skill.name.lowercased()] = url }
+            if let url = skill.fileURL, EngineSkills.isManaged(url, projectRoot: projectRoot) {
+                map[skill.name.lowercased()] = url
+            }
         }
     }
 
@@ -591,6 +593,44 @@ enum EngineHooks {
 /// key, honoured because discovery re-runs at every turn. VibeCode2 writes that one key and
 /// leaves the rest of the file alone.
 enum EngineSkills {
+    /// VibeCode2's own packed-MCP computer-use skill. Named `cua-driver` so it also
+    /// pre-empts a legacy full-registry skill of the same name from the user's home;
+    /// a project skill with the same name still wins. Derived from the cua-driver
+    /// skill pack (MIT) and tuned for VibeCode2's packed `apps`/`computer` MCP tools.
+    static let cuaDriverSkill = DiscoveredSkill(
+        name: "cua-driver",
+        description: "Drive a native GUI app through the cua_driver MCP tools (apps, computer) using fresh views, row/name actions, menus, and returned-frame coordinates.",
+        body: """
+# cua-driver (packed MCP)
+
+Use this when the user asks you to operate or automate a real Mac app through cua_driver.
+
+1. Select the app with `apps` (`{"select":PID}` or `{"launch":"Name"}`), then observe with
+   `computer({})`. The result is a single-use `view` number, numbered controls, and a screenshot.
+2. Include `"view": N` on every action call. Batch up to 12 known actions in `actions`.
+   Prefer `{"click":{"row":N}}` or `{"click":{"name":"Exact label"}}` over pixel points.
+3. Keyboard: `key` only supports enter, tab, escape, space, backspace, delete, home, end,
+   pageup, pagedown, up, down, left, right. For shortcuts like New Note use an exact menu path:
+   `{"menu":["File","New Note"]}`. `shortcut` only supports find, select_all, save, undo.
+4. Pixel points: use `[x,y]` from the screenshot returned by that same view. Never multiply by
+   Retina/screen scale, add window offsets, or reuse coordinates from an older view. For a
+   smaller image request `max_width`/`format`, and trust the returned frame.
+5. Never click an element whose row says `enabled=false`. Pick an enabled button/name or menu.
+6. On failure, change strategy instead of repeating:
+   - `element_disabled` -> use `click: {name}` or `menu`; if background delivery is refused,
+     retry only when foreground input is allowed.
+   - `point outside the latest action frame` -> take a fresh `computer({})` and use its returned
+     coordinates, or switch to row/name/menu.
+   - unsupported key -> use `menu` with the exact app menu path.
+7. Verify at checkpoints with a fresh read (set `image_only` when you only need the tree or
+   `query` to filter rows). Keep context small; do not dump full AX trees repeatedly.
+8. Stay in the GUI for GUI-only tasks; do not try AppleScript in a sandboxed shell unless the
+   user explicitly permits non-GUI automation. Stop when the requested postcondition is verified.
+""",
+        fileURL: nil,
+        source: .bundled,
+        metadataOnly: false)
+
     static func discover(projectRoot: URL) -> [DiscoveredSkill] {
         var found = SkillDiscovery.discover(
             projectRoot: projectRoot,
@@ -599,8 +639,33 @@ enum EngineSkills {
             home: nil,
             metadataOnly: true)
         var seen = Set(found.map { $0.name.lowercased() })
-        // Plugin bundles may ship skills in `.vibecoder/plugins/<id>/skills/<name>/SKILL.md`.
+        // Built-in cua-driver skill first so a user's legacy full-registry copy does not
+        // shadow the packed-MCP instructions; project/engine-home skills still win above.
+        if seen.insert(cuaDriverSkill.name).inserted {
+            found.append(cuaDriverSkill)
+        }
+        // User-level skills from the real home (the sidecar's CFFIXED home points at the
+        // per-store engine home, so Foundation's default home walk cannot see these).
         let fm = FileManager.default
+        if let home = ProcessInfo.processInfo.environment["HOME"], !home.isEmpty {
+            let homeURL = URL(fileURLWithPath: home, isDirectory: true)
+            for segments in [[".vibecoder", "skills"], [".claude", "skills"], [".opencode", "skills"], [".agents", "skills"]] {
+                let dir = segments.reduce(homeURL) { $0.appendingPathComponent($1, isDirectory: true) }
+                guard let entries = try? fm.contentsOfDirectory(
+                    at: dir,
+                    includingPropertiesForKeys: [.isDirectoryKey],
+                    options: [.skipsHiddenFiles]) else { continue }
+                for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                    let file = entry.appendingPathComponent("SKILL.md", isDirectory: false)
+                    guard fm.fileExists(atPath: file.path),
+                          let skill = SkillDiscovery.parseMetadata(file: file, source: .user) else { continue }
+                    let key = skill.name.lowercased()
+                    guard seen.insert(key).inserted else { continue }
+                    found.append(skill)
+                }
+            }
+        }
+        // Plugin bundles may ship skills in `.vibecoder/plugins/<id>/skills/<name>/SKILL.md`.
         let pluginsRoot = projectRoot.appendingPathComponent(".vibecoder/plugins", isDirectory: true)
         if let plugins = try? fm.contentsOfDirectory(at: pluginsRoot, includingPropertiesForKeys: nil) {
             for plugin in plugins.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
@@ -617,6 +682,94 @@ enum EngineSkills {
             }
         }
         return found.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// Skills VibeCode2 knows about that AgentCore's own prompt index will not discover
+    /// (plugins, real-home user skills, built-in cua-driver). Injected into the prompt.
+    static func extraIndex(projectRoot: URL, worktreeRoot: URL? = nil) -> String? {
+        let visible = Set(SkillDiscovery.discover(
+            projectRoot: projectRoot,
+            worktreeRoot: worktreeRoot,
+            includeBundled: true,
+            home: nil,
+            metadataOnly: true).map { $0.name.lowercased() })
+        let extras = discover(projectRoot: projectRoot)
+            .filter { $0.isModelInvocable && !visible.contains($0.name.lowercased()) }
+        guard !extras.isEmpty else { return nil }
+        var lines = [
+            "# Available VibeCode2 skills",
+            "These skills are installed in VibeCode2. Call `load_skill` with the exact name to load full instructions before using them. Do not invent names that are not listed.",
+            ""
+        ]
+        for skill in extras.prefix(40) {
+            let description = skill.description
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let clipped = description.count > 160 ? String(description.prefix(159)) + "…" : description
+            lines.append(clipped.isEmpty ? "- `\(skill.name)`" : "- `\(skill.name)`: \(clipped)")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func byName(_ name: String, projectRoot: URL?) -> DiscoveredSkill? {
+        let needle = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty, let projectRoot else { return nil }
+        return discover(projectRoot: projectRoot).first { $0.name.lowercased() == needle }
+            .map { SkillDiscovery.ensureBody($0) }
+    }
+
+    static func modelInvocableNames(projectRoot: URL?) -> [String] {
+        guard let projectRoot else { return [] }
+        return discover(projectRoot: projectRoot).filter(\.isModelInvocable).map(\.name).sorted()
+    }
+
+    /// Expanded `load_skill` implementation used by DeskTools' guarded wrapper. Resolves
+    /// project, plugin, engine-home, real-home and built-in cua-driver skills uniformly.
+    static func loadTool(arguments: ToolArguments, context: ToolContext) async -> ToolResult {
+        let name: String = {
+            if let value = arguments.stringOptional("skill") { return value.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if let value = arguments.raw["skill"] as? Int { return String(value) }
+            if let value = arguments.raw["skill"] as? Double { return String(Int(value)) }
+            if let value = arguments.raw["skill"] as? NSNumber { return value.stringValue }
+            return ""
+        }()
+        guard !name.isEmpty else {
+            return ToolResult(content: "load_skill: skill name is required.", isError: true)
+        }
+        let args = arguments.stringOptional("args")
+        guard let skill = byName(name, projectRoot: context.projectRoot) else {
+            let available = modelInvocableNames(projectRoot: context.projectRoot)
+            let list = available.isEmpty ? "(none discovered — add .vibecoder/skills/<name>/SKILL.md)" : available.joined(separator: ", ")
+            return ToolResult(content: "load_skill: unknown skill '\(name)'. Available: \(list)", isError: true)
+        }
+        if skill.disableModelInvocation {
+            return ToolResult(
+                content: "load_skill: skill '\(skill.name)' has disable-model-invocation and is not available to the model.",
+                isError: true)
+        }
+        await SkillToolGate.shared.record(
+            allowedTools: skill.allowedTools,
+            conversationID: context.conversationID,
+            skillName: skill.name)
+        return ToolResult(content: SkillDiscovery.formatSkillMessage(skill, args: args), isError: false)
+    }
+
+    /// Only project, plugin and VibeCode2 engine-home skill files are inside the sidecar's
+    /// writable fence and safe for the Settings toggle to edit; external user-home skills are
+    /// read-only discoveries.
+    static func isManaged(_ fileURL: URL?, projectRoot: URL) -> Bool {
+        guard let fileURL else { return false }
+        let fm = FileManager.default
+        func canonical(_ url: URL) -> String {
+            var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+            if realpath(url.path, &buffer) != nil { return String(cString: buffer) }
+            return url.standardizedFileURL.path
+        }
+        func inside(_ path: String, _ root: String) -> Bool {
+            path == root || path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
+        }
+        let path = canonical(fileURL)
+        return inside(path, canonical(projectRoot)) || inside(path, canonical(EngineHome.directory))
     }
 
     static func set(modelInvocable: Bool, at file: URL) throws {

@@ -833,7 +833,13 @@ actor Sidecar {
             executionMode: permission)
         await ToolRegistry.shared.registerBuiltins()
 
-        let config = prepared.config
+        var config = prepared.config
+        if let extraSkills = EngineSkills.extraIndex(
+            projectRoot: snapshot.projectRoot,
+            worktreeRoot: snapshot.conversation.worktreeRootURL) {
+            let existing = config.hostSystemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            config.hostSystemPrompt = existing.isEmpty ? extraSkills : existing + "\n\n" + extraSkills
+        }
         let sampling = prepared.sampling
         let conversation = snapshot.conversation
         // Vision image attachments: AgentCore downscales and encodes only real raster files,

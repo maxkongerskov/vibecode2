@@ -197,6 +197,9 @@ actor DeskToolPolicy {
                     guard decision.allowed else {
                         throw ToolError.permissionDenied(decision.reason ?? "Denied by VibeCode2 policy")
                     }
+                    if meta.name == LoadSkillTool.name {
+                        return await EngineSkills.loadTool(arguments: arguments, context: context)
+                    }
                     return try await tool.execute(arguments: arguments, context: context)
                 }
             )

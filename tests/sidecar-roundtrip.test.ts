@@ -820,6 +820,46 @@ describe('sidecar engine settings', () => {
     }
   })
 
+  it('shows project, plugin, real-home and built-in cua skills to the model and load_skill resolves them', async () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), 'vibecode2-home-'))
+    const skillBody = (marker: string) => `---\nname: ${marker}\ndescription: Test skill ${marker}\n---\n\n${marker.toUpperCase()} BODY MARKER\n`
+    const script: MockReply[] = [
+      { chunks: [{ toolCall: { id: 'call_plugin', name: 'load_skill', arguments: JSON.stringify({ skill: 'plugin-skill' }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ toolCall: { id: 'call_cua', name: 'load_skill', arguments: JSON.stringify({ skill: 'cua-driver' }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Loaded skills.' }, { finish: 'stop' }] }
+    ]
+    const scenario = await startScenario(script, 'build', undefined, {
+      prepare: (root) => {
+        mkdirSync(join(root, '.vibecoder/skills/project-skill'), { recursive: true })
+        writeFileSync(join(root, '.vibecoder/skills/project-skill/SKILL.md'), skillBody('project-skill'))
+        mkdirSync(join(root, '.vibecoder/plugins/kit/skills/plugin-skill'), { recursive: true })
+        writeFileSync(join(root, '.vibecoder/plugins/kit/skills/plugin-skill/SKILL.md'), skillBody('plugin-skill'))
+        mkdirSync(join(fakeHome, '.claude/skills/global-skill'), { recursive: true })
+        writeFileSync(join(fakeHome, '.claude/skills/global-skill/SKILL.md'), skillBody('global-skill'))
+      },
+      extraEnv: { HOME: fakeHome }
+    })
+    try {
+      const report = await capabilities(scenario.client, 3)
+      const names = report.skills.map((skill) => skill.id)
+      expect(names).toEqual(expect.arrayContaining(['project-skill', 'plugin-skill', 'global-skill', 'cua-driver']))
+      await runTurn(scenario.client, 4, 'Load the skills')
+      const body = requestBodyText(scenario.mock, 0)
+      expect(body).toContain('project-skill')
+      expect(body).toContain('plugin-skill')
+      expect(body).toContain('global-skill')
+      expect(body).toContain('cua-driver')
+      const results = scenario.client.transcript.filter((m) => m.type === 'tool.result') as Array<{ result?: { content?: string; isError?: boolean } }>
+      expect(results.map((entry) => entry.result?.content ?? '').join('\n')).toContain('PLUGIN-SKILL BODY MARKER')
+      expect(results.map((entry) => entry.result?.content ?? '').join('\n')).toContain('cua-driver (packed MCP)')
+      expect(results.every((entry) => entry.result?.isError === false)).toBe(true)
+      await closeSession(scenario.client, 5)
+    } finally {
+      await scenario.finish()
+      rmSync(fakeHome, { recursive: true, force: true })
+    }
+  })
+
   it('carries engine settings from session.start and rejects what it cannot honour', async () => {
     const scenario = await startScenario([{ chunks: [{ content: 'Fine.' }, { finish: 'stop' }] }], 'build', undefined, {
       engine: {
