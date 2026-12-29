@@ -177,7 +177,21 @@ struct EnginePreferences: Sendable {
             self.memory = memory
         }
 
-        _ = projectRoot
+        // Declarative plugin bundles can ship hooks and MCP servers in plugin.json;
+        // merge them after the desk's own entries (desk ids win on conflicts).
+        let pluginHooks = EnginePlugins.hooks(projectRoot: projectRoot)
+        for hook in pluginHooks where !hooks.contains(where: { $0.id == hook.id }) {
+            hooks.append(hook)
+        }
+        let pluginMcp = EnginePlugins.mcp(projectRoot: projectRoot)
+        for server in pluginMcp where !mcp.contains(where: { $0.id == server.id }) {
+            mcp.append(server)
+        }
+        if !hooks.isEmpty || !pluginHooks.isEmpty {
+            try EngineHooks.write(hooks, to: EngineHome.hooksFile)
+        } else if FileManager.default.fileExists(atPath: EngineHome.hooksFile.path) {
+            try EngineHooks.write([], to: EngineHome.hooksFile)
+        }
     }
 
     /* ── State → the engine ────────────────────────────────────────────────────── */
@@ -354,6 +368,41 @@ struct EnginePreferences: Sendable {
         guard let first = name.first, name.count >= 1, name.count <= 64 else { return false }
         guard first.isLetter || first == "_" else { return false }
         return name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }
+    }
+}
+
+enum EnginePlugins {
+    private static func pluginDirs(_ projectRoot: URL) -> [URL] {
+        let root = projectRoot.appendingPathComponent(".vibecoder/plugins", isDirectory: true)
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return [] }
+        return entries.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    private static func decode<T: Decodable>(_ type: T.Type, key: String, projectRoot: URL) -> [T] {
+        var out: [T] = []
+        for dir in pluginDirs(projectRoot) {
+            let manifest = dir.appendingPathComponent("plugin.json", isDirectory: false)
+            guard let data = try? Data(contentsOf: manifest),
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let raw = root[key],
+                  let list = raw as? [[String: Any]] else { continue }
+            for item in list {
+                if let itemData = try? JSONSerialization.data(withJSONObject: item),
+                   let decoded = try? JSONDecoder().decode(T.self, from: itemData) {
+                    out.append(decoded)
+                }
+            }
+        }
+        return out
+    }
+
+    static func hooks(projectRoot: URL) -> [ProtocolV0.HookSpec] {
+        decode(ProtocolV0.HookSpec.self, key: "hooks", projectRoot: projectRoot)
+    }
+
+    static func mcp(projectRoot: URL) -> [ProtocolV0.MCPServerSpec] {
+        decode(ProtocolV0.MCPServerSpec.self, key: "mcp", projectRoot: projectRoot)
     }
 }
 
@@ -541,12 +590,31 @@ enum EngineHooks {
 /// leaves the rest of the file alone.
 enum EngineSkills {
     static func discover(projectRoot: URL) -> [DiscoveredSkill] {
-        SkillDiscovery.discover(
+        var found = SkillDiscovery.discover(
             projectRoot: projectRoot,
             worktreeRoot: nil,
             includeBundled: true,
             home: nil,
             metadataOnly: true)
+        var seen = Set(found.map { $0.name.lowercased() })
+        // Plugin bundles may ship skills in `.vibecoder/plugins/<id>/skills/<name>/SKILL.md`.
+        let fm = FileManager.default
+        let pluginsRoot = projectRoot.appendingPathComponent(".vibecoder/plugins", isDirectory: true)
+        if let plugins = try? fm.contentsOfDirectory(at: pluginsRoot, includingPropertiesForKeys: nil) {
+            for plugin in plugins.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                let skillsDir = plugin.appendingPathComponent("skills", isDirectory: true)
+                guard let skillDirs = try? fm.contentsOfDirectory(at: skillsDir, includingPropertiesForKeys: nil) else { continue }
+                for dir in skillDirs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                    let file = dir.appendingPathComponent("SKILL.md", isDirectory: false)
+                    guard fm.fileExists(atPath: file.path),
+                          let skill = SkillDiscovery.parseMetadata(file: file, source: .project) else { continue }
+                    let key = skill.name.lowercased()
+                    guard seen.insert(key).inserted else { continue }
+                    found.append(skill)
+                }
+            }
+        }
+        return found.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     static func set(modelInvocable: Bool, at file: URL) throws {
