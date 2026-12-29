@@ -318,6 +318,8 @@ export interface WorkspaceBridge {
   readDoc(root: string, kind: ProjectDocKindView): Promise<ProjectDocView>
   writeDoc(root: string, kind: ProjectDocKindView, content: string): Promise<ProjectDocView>
   search(query: string): Promise<WorkspaceSearchResultView[]>
+  listAgents(root: string): Promise<ProjectAgentView[]>
+  writeAgent(root: string, name: string, content: string): Promise<{ ok: boolean; agent?: ProjectAgentView; error?: string }>
 }
 
 export type ProjectDocKindView = 'instructions' | 'agents' | 'claude' | 'memory' | 'decisions'
@@ -329,6 +331,14 @@ export interface ProjectDocView {
   exists?: boolean
   content?: string
   error?: string
+}
+
+export interface ProjectAgentView {
+  name: string
+  description: string
+  source: 'project' | 'claude' | 'user'
+  path: string
+  content: string
 }
 
 export interface WorkspaceSearchResultView {

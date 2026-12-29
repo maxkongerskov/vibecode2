@@ -1554,6 +1554,79 @@
   overflow-wrap: anywhere;
 }
 
+
+.vc-agents__layout {
+  display: flex;
+  gap: 12px;
+  margin-top: 8px;
+  min-height: 180px;
+}
+
+.vc-agents__list {
+  flex: 0 0 170px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vc-agents__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--vc-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.vc-agents__item:hover,
+.vc-agents__item.is-active {
+  background: var(--vc-surface-hover);
+}
+
+.vc-agents__name {
+  font-family: var(--vc-font-mono);
+  font-size: 11.5px;
+  color: var(--vc-ink-soft);
+}
+
+.vc-agents__desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vc-muted);
+  font-size: 11px;
+}
+
+.vc-agents__editor {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.vc-agents__new {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.vc-docs__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: var(--vc-hairline-width) solid var(--vc-hairline);
+  border-radius: var(--vc-radius-control);
+  background: var(--vc-code-bg);
+  color: var(--vc-ink);
+  font-family: var(--vc-font-mono);
+  font-size: 11.5px;
+  outline: none;
+}
+
 /* ── Project document editor (Settings → Memory) ───────────────────────────── */
 
 .vc-docs {

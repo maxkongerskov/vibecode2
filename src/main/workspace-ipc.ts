@@ -29,7 +29,10 @@ import {
   sanitizeProjectRoot,
   sanitizeSessionId,
   canonicalCommandRoot,
+  defaultAgentTemplate,
   expandContextRef,
+  listProjectAgents,
+  writeProjectAgent,
   isProjectDocKind,
   readProjectDoc,
   searchConversations,
@@ -91,7 +94,9 @@ const CHANNELS = [
   'workspace:pick-attachments',
   'workspace:doc:read',
   'workspace:doc:write',
-  'workspace:search'
+  'workspace:search',
+  'workspace:agents:list',
+  'workspace:agent:write'
 ] as const
 
 const SYNC_CHANNELS = ['workspace:session:put-sync'] as const
@@ -392,6 +397,21 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     ]
     return canonicalCommandRoot(root, allowed)
   }
+
+  ipcMain.handle('workspace:agents:list', async (_event, rawRoot: unknown) => {
+    const root = commandRoot(rawRoot)
+    return root ? listProjectAgents(root, store.storePath) : []
+  })
+
+  ipcMain.handle('workspace:agent:write', async (_event, rawRoot: unknown, rawName: unknown, rawContent: unknown) => {
+    const root = commandRoot(rawRoot)
+    const name = typeof rawName === 'string' ? rawName : ''
+    if (!root || typeof rawContent !== 'string') return { ok: false, error: 'Invalid agent write.' }
+    if (rawContent === '' && name) {
+      return writeProjectAgent(root, name, defaultAgentTemplate(name.trim().toLowerCase()))
+    }
+    return writeProjectAgent(root, name, rawContent)
+  })
 
   ipcMain.handle('workspace:search', (_event, rawQuery: unknown) => {
     const query = typeof rawQuery === 'string' ? rawQuery : ''

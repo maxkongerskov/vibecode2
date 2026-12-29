@@ -71,7 +71,9 @@ const workspace: WorkspaceBridge = {
   pickAttachments: (root) => ipcRenderer.invoke('workspace:pick-attachments', root),
   readDoc: (root, kind) => ipcRenderer.invoke('workspace:doc:read', root, kind),
   writeDoc: (root, kind, content) => ipcRenderer.invoke('workspace:doc:write', root, kind, content),
-  search: (query) => ipcRenderer.invoke('workspace:search', query)
+  search: (query) => ipcRenderer.invoke('workspace:search', query),
+  listAgents: (root) => ipcRenderer.invoke('workspace:agents:list', root),
+  writeAgent: (root, name, content) => ipcRenderer.invoke('workspace:agent:write', root, name, content)
 }
 
 const vibe: VibeBridge = Object.freeze({ platform: process.platform, engine, workspace })

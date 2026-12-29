@@ -22,6 +22,7 @@ import {
   type WorkspaceState
 } from '@modules/session'
 import {
+  AgentsPanel,
   BrowserPanel,
   HooksPanel,
   McpPanel,
@@ -37,6 +38,7 @@ export type SettingsGroup =
   | 'hooks'
   | 'skills'
   | 'mcp'
+  | 'agents'
   | 'memory'
   | 'browser'
   | 'permissions'
@@ -110,6 +112,7 @@ const GROUPS: GroupMeta[] = [
   { id: 'hooks', label: 'Hooks', icon: 'terminal', needsProject: true },
   { id: 'skills', label: 'Skills', icon: 'bolt', needsProject: true },
   { id: 'mcp', label: 'MCP', icon: 'external', needsProject: true },
+  { id: 'agents', label: 'Agents', icon: 'bolt', needsProject: true },
   { id: 'memory', label: 'Memory', icon: 'focus', needsProject: true },
   { id: 'browser', label: 'Browser', icon: 'external', needsProject: true },
   {
@@ -507,6 +510,8 @@ export function SettingsSheet({
         return <SkillsPanel {...panelProps} />
       case 'mcp':
         return <McpPanel {...panelProps} />
+      case 'agents':
+        return <AgentsPanel projectRoot={projectRoot} />
       case 'memory':
         return <MemoryPanel {...panelProps} />
       case 'browser':

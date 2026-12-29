@@ -39,6 +39,13 @@ export {
   type WorkspaceSnapshot
 } from './types'
 export { WorkspaceStore } from './store'
+export {
+  defaultAgentTemplate,
+  listProjectAgents,
+  writeProjectAgent,
+  type ProjectAgent,
+  type ProjectAgentSource
+} from './agents'
 export { searchConversations, type SessionSearchResult } from './search'
 export {
   PROJECT_DOC_KINDS,

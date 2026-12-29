@@ -198,6 +198,14 @@ export interface ProjectDoc {
   error?: string
 }
 
+export interface ProjectAgent {
+  name: string
+  description: string
+  source: 'project' | 'claude' | 'user'
+  path: string
+  content: string
+}
+
 export interface WorkspaceSearchResult {
   sessionId: string
   title: string
@@ -249,6 +257,8 @@ export interface WorkspaceBridge {
   readDoc?(root: string, kind: ProjectDocKind): Promise<ProjectDoc>
   writeDoc?(root: string, kind: ProjectDocKind, content: string): Promise<ProjectDoc>
   search?(query: string): Promise<WorkspaceSearchResult[]>
+  listAgents?(root: string): Promise<ProjectAgent[]>
+  writeAgent?(root: string, name: string, content: string): Promise<{ ok: boolean; agent?: ProjectAgent; error?: string }>
 }
 
 /** The preload workspace bridge, or null outside Electron (tests, plain browser). */

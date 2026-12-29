@@ -46,6 +46,7 @@ import {
   withoutBrowserHost,
   type HookDraft,
   type McpDraft,
+  type ProjectAgent,
   type ProjectDocKind,
   type WorkspaceBrowserVisit,
   type WorkspaceEngineSettings
@@ -813,6 +814,163 @@ export function ProjectDocsEditor({ projectRoot }: { projectRoot: string }) {
         <Button size="sm" variant="primary" data-testid="doc-save" disabled={busy || !dirty} onClick={save}>
           {busy ? 'Saving…' : 'Save document'}
         </Button>
+      </div>
+    </div>
+  )
+}
+
+const AGENT_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/
+
+function agentTemplate(name: string): string {
+  return `---\nname: ${name}\ndescription: Focused subagent for ${name}\ntools: read_file, list_directory, glob_files, grep_code, find_symbol\n---\nYou are a focused subagent. Work only on the task you are given and return a concise report.\n`
+}
+
+export function AgentsPanel({ projectRoot }: { projectRoot: string }) {
+  const toast = useToast()
+  const [agents, setAgents] = useState<ProjectAgent[]>([])
+  const [selected, setSelected] = useState<string | null>(null)
+  const [content, setContent] = useState('')
+  const [saved, setSaved] = useState('')
+  const [newName, setNewName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const load = (preferName?: string): void => {
+    const workspace = windowWorkspace()
+    if (!workspace?.listAgents) return
+    void workspace
+      .listAgents(projectRoot)
+      .then((list) => {
+        setAgents(list)
+        const target = preferName ? list.find((agent) => agent.name === preferName) : list.find((agent) => agent.name === selected) ?? list[0]
+        if (target) {
+          setSelected(target.name)
+          setContent(target.content)
+          setSaved(target.content)
+        }
+      })
+      .catch(() => setError('Could not load agent definitions.'))
+  }
+
+  useEffect(() => {
+    load()
+  }, [projectRoot])
+
+  const pick = (agent: ProjectAgent): void => {
+    setSelected(agent.name)
+    setContent(agent.content)
+    setSaved(agent.content)
+    setError(null)
+  }
+
+  const save = (name: string, body: string): void => {
+    const workspace = windowWorkspace()
+    if (!workspace?.writeAgent) {
+      setError('Editing is available in the desktop app.')
+      return
+    }
+    setBusy(true)
+    void workspace
+      .writeAgent(projectRoot, name, body)
+      .then((result) => {
+        setBusy(false)
+        if (!result.ok) {
+          setError(result.error ?? 'Could not save the agent.')
+          return
+        }
+        setError(null)
+        if (result.agent) {
+          setSelected(result.agent.name)
+          setContent(result.agent.content)
+          setSaved(result.agent.content)
+        }
+        toast.push(`Saved agent ${name}`, 'ok')
+        load(result.agent?.name ?? name)
+      })
+      .catch(() => {
+        setBusy(false)
+        setError('Could not save the agent.')
+      })
+  }
+
+  const create = (): void => {
+    const name = newName.trim().toLowerCase()
+    if (!AGENT_NAME_RE.test(name)) {
+      setError('Agent name must match ^[a-z0-9][a-z0-9_-]{0,63}$.')
+      return
+    }
+    if (agents.some((agent) => agent.name === name)) {
+      setError('An agent with that name already exists.')
+      return
+    }
+    setError(null)
+    setNewName('')
+    save(name, agentTemplate(name))
+  }
+
+  const dirty = content !== saved
+  return (
+    <div className="vc-docs" data-testid="agents-panel">
+      <h4 className="vc-engine__subheading">Subagents</h4>
+      <p className="vc-engine__note">
+        Custom agents live in .vibecoder/agents/*.md and are available to the task tool as
+        subagent_type. Include an <code>agent</code> name in frontmatter and optional <code>tools</code>.
+      </p>
+      <div className="vc-agents__layout">
+        <div className="vc-agents__list">
+          {agents.length === 0 ? <div className="vc-docs__state">No custom agents yet.</div> : null}
+          {agents.map((agent) => (
+            <button
+              key={`${agent.source}:${agent.name}`}
+              type="button"
+              className={`vc-agents__item${agent.name === selected ? ' is-active' : ''}`}
+              data-testid="agent-item"
+              data-agent={agent.name}
+              onClick={() => pick(agent)}
+            >
+              <span className="vc-agents__name">{agent.name}</span>
+              <span className="vc-agents__desc">{agent.description}</span>
+            </button>
+          ))}
+        </div>
+        <div className="vc-agents__editor">
+          <div className="vc-agents__new">
+            <input
+              className="vc-docs__input"
+              data-testid="agent-new-name"
+              value={newName}
+              placeholder="new-agent-name"
+              aria-label="New agent name"
+              onChange={(event) => setNewName(event.target.value)}
+            />
+            <Button size="sm" variant="ghost" data-testid="agent-create" disabled={busy} onClick={create}>
+              New agent
+            </Button>
+          </div>
+          <textarea
+            className="vc-docs__textarea"
+            data-testid="agent-textarea"
+            aria-label="Agent definition"
+            value={content}
+            spellCheck={false}
+            disabled={busy}
+            placeholder="Create or select an agent to edit its Markdown definition…"
+            onChange={(event) => setContent(event.target.value)}
+          />
+          {error ? <div className="vc-engine__notice" role="alert">{error}</div> : null}
+          <div className="vc-docs__bar">
+            <span className="vc-docs__state">{selected ? (dirty ? `Unsaved changes · ${selected}` : `Saved · ${selected}`) : 'Select an agent'}</span>
+            <Button
+              size="sm"
+              variant="primary"
+              data-testid="agent-save"
+              disabled={busy || !selected || !dirty}
+              onClick={() => selected && save(selected, content)}
+            >
+              {busy ? 'Saving…' : 'Save agent'}
+            </Button>
+          </div>
+        </div>
       </div>
     </div>
   )
