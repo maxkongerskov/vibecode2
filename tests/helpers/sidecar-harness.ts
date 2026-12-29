@@ -207,7 +207,33 @@ export function normalizeTranscript(messages: ServerMessage[], substitutions: st
     }
     return value
   }
-  return messages.map((message) => scrub(message))
+  const canonical = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(canonical)
+    if (value && typeof value === 'object') {
+      const out: Record<string, unknown> = {}
+      for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+        out[key] = canonical((value as Record<string, unknown>)[key])
+      }
+      return out
+    }
+    return value
+  }
+  return messages.map((message) => {
+    const clean = scrub(message)
+    // session.history carries the engine's ChatMessage JSON: scrub the nested ids/timestamps
+    // too, so its bytes are as deterministic as the envelope around it.
+    if (clean && typeof clean === 'object' && (clean as { type?: unknown }).type === 'session.history') {
+      const hist = clean as { messages?: unknown }
+      if (typeof hist.messages === 'string') {
+        try {
+          hist.messages = JSON.stringify(canonical(scrub(JSON.parse(hist.messages) as unknown)))
+        } catch {
+          // leave an unparseable payload as-is so a test can report it
+        }
+      }
+    }
+    return clean
+  })
 }
 
 export function fixturePath(name: string): string {

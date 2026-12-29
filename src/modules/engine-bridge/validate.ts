@@ -1,16 +1,20 @@
 // IPC input validation for the engine bridge. Everything that crosses from the
 // renderer is narrowed to the protocol/v0 shapes here before it reaches the sidecar.
-import type {
-  ApprovalDecision,
-  BackendConfig,
-  EngineSettings,
-  ExecutionMode,
-  HookSpec,
-  MCPServerSpec,
-  ModelSpec,
-  PatchDecision,
-  PermissionRule,
-  ThinkingEffort
+import {
+  type ApprovalDecision,
+  type BackendConfig,
+  type BrowserSettings,
+  type EngineSettings,
+  type ExecutionMode,
+  type HookSpec,
+  type MCPServerSpec,
+  type ModelSpec,
+  type PatchDecision,
+  type PermissionRule,
+  type ThinkingEffort,
+  MAX_BROWSER_HOSTS,
+  normalizedBrowserHost,
+  validateLocalBackendURL
 } from '@modules/protocol'
 import type { EngineCommand, EngineStartInput } from './host'
 import { BACKENDS } from './models'
@@ -57,8 +61,10 @@ function backend(value: unknown): BackendConfig | null {
   if (baseURL !== undefined) {
     const url = nonEmptyString(baseURL, 400)
     if (!url) return null
+    if (!validateLocalBackendURL(url).ok) return null
     return { kind: kind as BackendConfig['kind'], baseURL: url }
   }
+  if (kind === 'custom') return null
   return { kind: kind as BackendConfig['kind'] }
 }
 
@@ -272,12 +278,33 @@ export function sanitizeEngineSettings(value: unknown): EngineSettings | null {
     if (enabled === null || inject === null || consolidate === null) return null
     settings.memory = { enabled, injectProjectMemory: inject, consolidate }
   }
+  if (value.browser !== undefined) {
+    if (!isRecord(value.browser)) return null
+    const enabled = flag(value.browser.enabled)
+    if (enabled === null) return null
+    const allowedHosts: string[] = []
+    if (value.browser.allowedHosts !== undefined) {
+      if (!Array.isArray(value.browser.allowedHosts) || value.browser.allowedHosts.length > MAX_BROWSER_HOSTS) {
+        return null
+      }
+      for (const raw of value.browser.allowedHosts) {
+        if (typeof raw !== 'string') return null
+        const host = normalizedBrowserHost(raw)
+        if (!host) return null
+        if (!allowedHosts.includes(host)) allowedHosts.push(host)
+      }
+      allowedHosts.sort()
+    }
+    const browser: BrowserSettings = { enabled, allowedHosts }
+    settings.browser = browser
+  }
   if (
     settings.tools === undefined &&
     settings.skills === undefined &&
     settings.hooks === undefined &&
     settings.mcp === undefined &&
-    settings.memory === undefined
+    settings.memory === undefined &&
+    settings.browser === undefined
   ) {
     return null
   }
@@ -308,11 +335,42 @@ export function sanitizeStartInput(value: unknown): EngineStartInput | null {
     if (!engine) return null
     input.engine = engine
   }
+  if (value.chatKey !== undefined) {
+    const chatKey = nonEmptyString(value.chatKey, 120)
+    if (!chatKey) return null
+    input.chatKey = chatKey
+  }
+  if (value.history !== undefined) {
+    if (typeof value.history !== 'string' || value.history.length > 25_000_000) return null
+    input.history = value.history
+  }
+  if (value.mainCheckout !== undefined) {
+    if (value.mainCheckout === null) {
+      input.mainCheckout = null
+    } else {
+      const checkout = nonEmptyString(value.mainCheckout, 1000)
+      if (!checkout || !checkout.startsWith('/')) return null
+      input.mainCheckout = checkout
+    }
+  }
   return input
 }
 
 export function sanitizeCommand(value: unknown): EngineCommand | null {
   if (!isRecord(value)) return null
+  let chatKey: string | undefined
+  if (value.chatKey !== undefined) {
+    if (typeof value.chatKey !== 'string') return null
+    const key = nonEmptyString(value.chatKey, 120)
+    if (!key) return null
+    chatKey = key
+  }
+  const parsed = parseCommand(value)
+  if (!parsed) return null
+  return chatKey ? ({ ...parsed, chatKey } as EngineCommand) : parsed
+}
+
+function parseCommand(value: Record<string, unknown>): EngineCommand | null {
   switch (value.type) {
     case 'user.message': {
       const text = nonEmptyString(value.text, 200_000)

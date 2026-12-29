@@ -9,6 +9,7 @@ export {
   advertisedContextLength,
   BACKENDS,
   knownContextLength,
+  backendURLProblem,
   modelsEndpoint,
   normalizeBaseURL,
   parseModelsResponse,
@@ -20,6 +21,20 @@ export {
   type ProbedModel
 } from './models'
 export { SidecarChannel, type RequestResult, type SidecarChannelOptions } from './sidecar'
+export {
+  DirectSandboxRuntime,
+  buildSandboxProfile,
+  createSandboxRuntime,
+  sidecarSpawnCommand,
+  type SandboxRuntime,
+  type SandboxRuntimeOptions
+} from './sandbox'
+export {
+  DEFAULT_CHAT_KEY,
+  EngineSessionPool,
+  type EngineSessionPoolOptions,
+  type EngineSessionPoolStats
+} from './pool'
 export {
   EngineHost,
   type EngineCommand,
@@ -37,6 +52,12 @@ export { sanitizeCommand, sanitizeStartInput } from './validate'
 export function resolveSidecarBinary(appPath: string): string {
   const override = process.env.VIBECODE2_SIDECAR_BIN
   if (override) return override
+  // Packaged app: the release sidecar ships in Contents/Resources/sidecar/.
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+  if (resourcesPath) {
+    const packaged = join(resourcesPath, 'sidecar', 'vibecode2-headless')
+    if (existsSync(packaged)) return packaged
+  }
   const debug = join(appPath, 'sidecar', '.build', 'debug', 'vibecode2-headless')
   if (existsSync(debug)) return debug
   return join(appPath, 'sidecar', '.build', 'release', 'vibecode2-headless')

@@ -34,6 +34,12 @@ actor Sidecar {
     private var activeTurnId: String?
     private let desk = InteractionDesk()
     private let outbox = Outbox()
+    private let toolPolicy = DeskToolPolicy()
+    /// Installed in `BrowserUseRuntime` only while the open session's project allows browsing.
+    private var browserDriver: SessionBrowserDriver?
+    /// The turn's emitter while a turn runs — how the browser driver raises `browser.visit` and
+    /// its approval rows. Mirrors `activeTurnId`: set in `runTurn`, cleared in `finishTurn`.
+    private var currentEmitter: EventEmitter?
 
     // MARK: - stdio loop
 
@@ -71,6 +77,7 @@ actor Sidecar {
             try? FileManager.default.removeItem(at: live.scratchDirectory)
             session = nil
         }
+        await syncBrowserDriver()
     }
 
     // MARK: - line dispatch
@@ -110,7 +117,7 @@ actor Sidecar {
         case .questionAnswer(let request):
             await handleQuestionAnswer(request, replyTo: replyTo)
         case .permissionsSet(let request):
-            handlePermissionsSet(request, replyTo: replyTo)
+            await handlePermissionsSet(request, replyTo: replyTo)
         case .capabilitiesInspect(let request):
             handleCapabilitiesInspect(request, replyTo: replyTo)
         case .settingsUpdate(let request):
@@ -231,10 +238,22 @@ actor Sidecar {
         }
         settings = engine.applying(to: settings)
 
+        var restoredMessages: [ChatMessage] = []
+        if let raw = request.history, !raw.isEmpty {
+            do {
+                restoredMessages = try JSONDecoder().decode([ChatMessage].self, from: Data(raw.utf8))
+            } catch {
+                try? FileManager.default.removeItem(at: scratch)
+                sendError(replyTo, .bad_request, "history is not a valid AgentCore ChatMessage array")
+                return
+            }
+        }
+
         var model = request.model
         model.id = modelId
         let conversation = Conversation(
             title: "VibeCode2 session",
+            messages: restoredMessages,
             modelID: modelId,
             projectRoot: rootURL,
             worktreeOptOut: true)
@@ -253,6 +272,12 @@ actor Sidecar {
             engine: engine,
             conversation: conversation)
 
+        // The dispatch policy wrapper is installed once per process; its owned rules are the
+        // desk's own permissions.set list and nothing from the repo's config files.
+        await toolPolicy.setRules(rules)
+        await toolPolicy.install()
+        // Phase 9: the browser driver exists only in a session whose project allows browsing.
+        await syncBrowserDriver()
         let thinkingSupported = ThinkingModelScanner.detect(modelId: modelId) != nil
         outbox.send(ProtocolV0.SessionStartedReply(
             replyTo: replyTo ?? 0,
@@ -273,6 +298,7 @@ actor Sidecar {
             try? FileManager.default.removeItem(at: live.scratchDirectory)
         }
         session = nil
+        await syncBrowserDriver()
         ack(replyTo)
     }
 
@@ -382,7 +408,7 @@ actor Sidecar {
         ack(replyTo)
     }
 
-    private func handlePermissionsSet(_ request: ProtocolV0.PermissionsSetRequest, replyTo: Int?) {
+    private func handlePermissionsSet(_ request: ProtocolV0.PermissionsSetRequest, replyTo: Int?) async {
         guard let live = requireSession(request.sessionId, replyTo: replyTo) else { return }
         do {
             try Self.materializeRules(request.rules, in: live.projectRoot)
@@ -391,6 +417,7 @@ actor Sidecar {
             return
         }
         session?.rules = request.rules
+        await toolPolicy.setRules(request.rules)
         ack(replyTo)
     }
 
@@ -427,9 +454,72 @@ actor Sidecar {
         updated.engine = engine
         updated.settings = engine.applying(to: updated.settings)
         session = updated
+        // Turning browsing on installs the driver; turning it off closes the web view.
+        await syncBrowserDriver()
         outbox.send(ProtocolV0.CapabilitiesReply(
             replyTo: replyTo ?? 0,
             report: engine.report(projectRoot: live.projectRoot)))
+    }
+
+    // MARK: - the browser driver
+
+    /// Keep `BrowserUseRuntime` in step with the open session's browsing switch. The driver reads
+    /// the live policy on every call, so a host added or removed in Settings lands on the next
+    /// tool call; this only decides whether the driver is installed at all.
+    private func syncBrowserDriver() async {
+        let enabled = session?.engine.browser.enabled ?? false
+        if enabled {
+            guard browserDriver == nil else { return }
+            let driver = await makeBrowserDriver()
+            browserDriver = driver
+            BrowserUseRuntime.install(driver)
+        } else if let driver = browserDriver {
+            browserDriver = nil
+            BrowserUseRuntime.resetInstalled()
+            await driver.shutdown()
+        }
+    }
+
+    private func makeBrowserDriver() async -> SessionBrowserDriver {
+        let desk = self.desk
+        let projectRoot = session?.projectRoot.path ?? ""
+        return await MainActor.run {
+            SessionBrowserDriver(
+                policy: { [weak self] in (await self?.browserPolicySnapshot()) ?? .disabled },
+                visit: { [weak self] event in await self?.emitBrowserVisit(event) },
+                approval: { [weak self] event in await self?.emitBrowserApprovalRequested(event) },
+                settled: { [weak self] event in await self?.emitBrowserApprovalSettled(event) },
+                desk: desk,
+                projectRoot: projectRoot)
+        }
+    }
+
+    private func browserPolicySnapshot() -> BrowserPolicy {
+        guard let live = session else { return .disabled }
+        return BrowserPolicy(live.engine.browser)
+    }
+
+    // Driver callbacks land on the main actor; these only read the turn's emitter.
+
+    private func emitBrowserVisit(_ event: ProtocolV0.BrowserVisitEvent) {
+        guard let emitter = currentEmitter else {
+            Outbox.log("browser.visit outside a turn: \(event.host) \(event.url)")
+            return
+        }
+        emitter.emit(event)
+    }
+
+    private func emitBrowserApprovalRequested(_ event: ProtocolV0.ApprovalRequestedEvent) {
+        guard let emitter = currentEmitter else {
+            Outbox.log("browser approval.requested outside a turn: \(event.toolName)")
+            return
+        }
+        emitter.emit(event)
+    }
+
+    private func emitBrowserApprovalSettled(_ event: ProtocolV0.ApprovalSettledEvent) {
+        guard let emitter = currentEmitter else { return }
+        emitter.emit(event)
     }
 
     private func handlePatchDecision(_ request: ProtocolV0.PatchDecisionRequest, replyTo: Int?) async {
@@ -496,6 +586,7 @@ actor Sidecar {
 
     private func runTurn(turnId: String, text: String, snapshot: LiveSession) async {
         let emitter = EventEmitter(turnId: turnId, outbox: outbox)
+        currentEmitter = emitter
         emitter.emit(ProtocolV0.TurnStartedEvent(turnId: turnId))
         var nextConversation: Conversation?
         var cancelled = false
@@ -513,6 +604,14 @@ actor Sidecar {
         // user.message the instant it sees turn.finished must never race turn_active.
         let recorded = emitter.finishedReason
         finishTurn(turnId: turnId, conversation: nextConversation)
+        if let live = session {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            if let data = try? encoder.encode(live.conversation.messages),
+               let json = String(data: data, encoding: .utf8) {
+                emitter.emit(ProtocolV0.SessionHistoryEvent(messages: json))
+            }
+        }
         if let recorded {
             emitter.emit(ProtocolV0.TurnFinishedEvent(reason: recorded))
         } else if cancelled {
@@ -531,6 +630,7 @@ actor Sidecar {
         if activeTurnId == turnId {
             activeTask = nil
             activeTurnId = nil
+            currentEmitter = nil
         }
         if let conversation, session != nil {
             session?.conversation = conversation
@@ -656,62 +756,22 @@ actor Sidecar {
         return (host, url.port)
     }
 
-    /// Build the AgentCore client for a validated backend config. VibeCode2 is local-only,
-    /// so every kind names a loopback/LAN server; nothing here is a hosted endpoint.
-    ///
-    /// A bearer key arrives on `session.start` (main injects it from its own 0600 file) and goes
-    /// into the one client that asked for it — never into `AppSettings`, never into a log line.
-    /// Ollama and EXO have no key in AgentCore's clients, so a stray key for those kinds is
-    /// simply not carried anywhere.
+    /// Build the local OpenAI-compatible client for a validated backend config. VibeCode2 is
+    /// local-only: every kind names a loopback/LAN server, the exact configured base URL is
+    /// preserved (scheme, host, port, subpath), and no client reads a credential file outside
+    /// VibeCode2's own store. All kinds share AgentCore's OpenAI-compatible wire encoding.
     private static func makeBackend(_ config: ProtocolV0.BackendConfig, modelID: String) -> InferenceBackend {
         let key = config.apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         let apiKey = (key?.isEmpty == false) ? key : nil
-        switch config.kind {
-        case .custom:
-            let baseURL = URL(string: config.baseURL ?? "") ?? URL(string: "http://127.0.0.1:1234/v1")!
-            return OpenAICompatibleBackend(baseURL: baseURL, apiKey: apiKey)
-        case .ollama:
-            let target = endpoint(config.baseURL)
-            return OllamaBackend(host: target.host, port: target.port ?? 11434)
-        case .unslothStudio:
-            let target = endpoint(config.baseURL)
-            return UnslothStudioBackend(host: target.host, port: target.port ?? 8888, apiKey: apiKey)
-        case .lmStudio:
-            let target = endpoint(config.baseURL)
-            return LMStudioBackend(host: target.host, port: target.port ?? 1234, apiKey: apiKey)
-        case .exo:
-            let target = endpoint(config.baseURL)
-            return EXOBackend(host: target.host, port: target.port ?? 52415, pinnedModelID: modelID)
-        case .omlx:
-            let target = endpoint(config.baseURL)
-            return OMLXBackend(host: target.host, port: target.port ?? 8080, apiKey: apiKey)
-        }
+        let baseURL = LocalBackendPolicy.resolvedBaseURL(for: config)
+            ?? URL(string: "http://127.0.0.1:1234/v1")!
+        return LocalOpenAIBackend(identifier: agentBackend(config.kind), baseURL: baseURL, apiKey: apiKey)
     }
 
-    /// Validate a backend config. custom requires an http(s) baseURL; the named local
-    /// backends fall back to their default port, and a baseURL (when present) must still
-    /// be an http(s) URL.
+    /// Validate a backend config through VibeCode2's local-only endpoint policy (mirrored in
+    /// protocol's `validateLocalBackendURL`). Cloud model hosts and public addresses are refused.
     private static func backendProblem(_ config: ProtocolV0.BackendConfig) -> (code: ProtocolV0.ErrorCode, message: String)? {
-        switch config.kind {
-        case .custom:
-            guard let raw = config.baseURL, !raw.isEmpty else {
-                return (.bad_request, "custom backend requires baseURL (http://127.0.0.1:<port>/v1)")
-            }
-            guard let url = URL(string: raw),
-                  let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-                  let host = url.host, !host.isEmpty else {
-                return (.bad_request, "custom backend baseURL must be an http(s) URL: \(raw)")
-            }
-            return nil
-        case .ollama, .unslothStudio, .lmStudio, .exo, .omlx:
-            if let raw = config.baseURL, !raw.isEmpty {
-                guard let url = URL(string: raw),
-                      let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-                      let host = url.host, !host.isEmpty else {
-                    return (.bad_request, "\(config.kind.rawValue) backend baseURL must be an http(s) URL: \(raw)")
-                }
-            }
-            return nil
-        }
+        LocalBackendPolicy.problem(for: config)
     }
+
 }

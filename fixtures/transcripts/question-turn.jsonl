@@ -12,4 +12,5 @@
 {"iteration":2,"type":"step.started"}
 {"text":"Going with Blue.","type":"text.delta"}
 {"content":"Going with Blue.","id":"<uuid:5>","timestamp":"<timestamp>","toolCalls":[],"type":"message.assistant"}
+{"messages":"[{\"content\":\"Ask me something\",\"id\":\"<uuid:2>\",\"images\":[],\"role\":\"user\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[]},{\"content\":\"\",\"id\":\"<uuid:3>\",\"images\":[],\"role\":\"assistant\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[{\"arguments\":\"{\\\"question\\\":\\\"Which colour?\\\",\\\"options\\\":[\\\"Red\\\",\\\"Blue\\\"]}\",\"id\":\"call_ask\",\"name\":\"ask_user\"}]},{\"content\":\"Blue\",\"id\":\"<uuid:6>\",\"images\":[],\"role\":\"tool\",\"timestamp\":\"<timestamp>\",\"toolCallID\":\"call_ask\",\"toolCalls\":[]},{\"content\":\"Going with Blue.\",\"id\":\"<uuid:5>\",\"images\":[],\"role\":\"assistant\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[]}]","type":"session.history"}
 {"reason":"stop","type":"turn.finished"}

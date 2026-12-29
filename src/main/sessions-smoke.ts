@@ -14,7 +14,6 @@ import { app, nativeTheme, type BrowserWindow } from 'electron'
 import { existsSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { parseModes } from '@modules/modes'
 import { WorkspaceStore } from '@modules/projects'
 
 interface ShellSnapshot {
@@ -247,7 +246,7 @@ export async function runSessionsSmoke(win: BrowserWindow): Promise<void> {
       }, 10_000, 'store checkpoint')
       const record = store.readSessions().find((session) => session.id === sessionId)
       const conversation = store.readConversation(sessionId)
-      const storedModes = parseModes(store.readModes()[projectDir])
+      const storedModes = JSON.parse(store.readModes()[projectDir] || '{}') as { think?: string; permission?: string }
 
       // Quit the way the window does: beforeunload → flush() over IPC.
       await run(`window.dispatchEvent(new Event('beforeunload'))`)

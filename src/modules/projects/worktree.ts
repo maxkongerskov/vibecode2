@@ -4,8 +4,9 @@
 // no interpolation — and every path handed to git is checked to live under the store's
 // worktrees root, so a stale or forged record can never make main remove anything else.
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, realpathSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { WorktreeActionResult, WorktreeFileChange, WorktreeReview } from './types'
 
@@ -27,7 +28,7 @@ interface GitResult {
   missing?: boolean
 }
 
-function runGit(cwd: string, args: string[]): Promise<GitResult> {
+function runGit(cwd: string, args: string[], extraEnv: Record<string, string> = {}): Promise<GitResult> {
   return new Promise((resolvePromise) => {
     execFile(
       'git',
@@ -35,7 +36,15 @@ function runGit(cwd: string, args: string[]): Promise<GitResult> {
       {
         timeout: GIT_TIMEOUT_MS,
         maxBuffer: 16 * 1024 * 1024,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' }
+        env: {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: '0',
+          LC_ALL: 'C',
+          GIT_OPTIONAL_LOCKS: '0',
+          GIT_EDITOR: 'true',
+          GIT_MERGE_AUTOEDIT: 'no',
+          ...extraEnv
+        }
       },
       (error, stdout, stderr) => {
         if (!error) {
@@ -96,8 +105,14 @@ export function isInside(parent: string, child: string): boolean {
   return rel.length > 0 && !rel.startsWith('..') && !isAbsolute(rel) && !rel.split(sep).includes('..')
 }
 
+/** A git-safe session slug: letters, digits, `_` and `-` only (no `..`, no trailing `.lock`). */
+export function worktreeSlug(sessionId: string): string {
+  const slug = sessionId.replace(/[^A-Za-z0-9_-]/g, '-').replace(/^-+/, '')
+  return slug.length > 0 ? slug.slice(0, 100) : 'session'
+}
+
 export function worktreeBranch(sessionId: string): string {
-  return `${BRANCH_PREFIX}${sessionId}`
+  return `${BRANCH_PREFIX}${worktreeSlug(sessionId)}`
 }
 
 /** The checkout folder for a session's worktree: <worktreesRoot>/<projectId>/<sessionId>. */
@@ -125,6 +140,8 @@ export interface CreateWorktreeResult {
 export async function createWorktree(input: CreateWorktreeInput): Promise<CreateWorktreeResult> {
   if (!isInside(input.worktreesRoot, input.dir)) return { ok: false, error: 'Worktree path is outside the store.' }
   if (!input.branch.startsWith(BRANCH_PREFIX)) return { ok: false, error: 'Worktree branch must start with vibecode2/.' }
+  const validRef = await runGit(input.gitRoot, ['check-ref-format', '--branch', input.branch])
+  if (!validRef.ok) return { ok: false, error: 'That branch name is not valid for git.' }
   if (existsSync(input.dir)) return { ok: false, error: 'A worktree for this session already exists.' }
 
   const hasHead = await runGit(input.gitRoot, ['rev-parse', '--verify', '--quiet', 'HEAD'])
@@ -162,11 +179,15 @@ function validateHandle(handle: WorktreeHandle): string | null {
 
 function numstatLines(text: string): Map<string, { additions: number; deletions: number }> {
   const out = new Map<string, { additions: number; deletions: number }>()
-  for (const line of text.split('\n')) {
-    const parts = line.split('\t')
-    if (parts.length < 3) continue
-    const [added, deleted, ...rest] = parts
-    const path = rest.join('\t')
+  for (const record of text.split('\0')) {
+    if (!record) continue
+    const firstTab = record.indexOf('\t')
+    const secondTab = firstTab === -1 ? -1 : record.indexOf('\t', firstTab + 1)
+    if (firstTab === -1 || secondTab === -1) continue
+    const added = record.slice(0, firstTab)
+    const deleted = record.slice(firstTab + 1, secondTab)
+    const path = record.slice(secondTab + 1)
+    if (!path) continue
     out.set(path, {
       additions: added === '-' ? 0 : Number.parseInt(added, 10) || 0,
       deletions: deleted === '-' ? 0 : Number.parseInt(deleted, 10) || 0
@@ -177,11 +198,23 @@ function numstatLines(text: string): Map<string, { additions: number; deletions:
 
 function nameStatusLines(text: string): Map<string, string> {
   const out = new Map<string, string>()
-  for (const line of text.split('\n')) {
-    const parts = line.split('\t')
-    if (parts.length < 2) continue
-    const [status, ...rest] = parts
-    out.set(rest.join('\t'), (status ?? '').trim() || 'M')
+  const tokens = text.split('\0')
+  for (let index = 0; index + 1 < tokens.length; index += 2) {
+    const status = tokens[index] ?? ''
+    const path = tokens[index + 1] ?? ''
+    if (!path) continue
+    // Renames/copies carry both old and new path (status, old, new) in -z output.
+    if (status.startsWith('R') || status.startsWith('C')) {
+      const next = tokens[index + 2] ?? ''
+      if (next) {
+        out.set(next, status.trim() || 'M')
+        index += 1
+      } else {
+        out.set(path, status.trim() || 'M')
+      }
+    } else {
+      out.set(path, status.trim() || 'M')
+    }
   }
   return out
 }
@@ -191,44 +224,56 @@ export async function reviewWorktree(handle: WorktreeHandle): Promise<WorktreeRe
   const problem = validateHandle(handle)
   if (problem) return { ok: false, error: problem, files: [], additions: 0, deletions: 0, diff: '' }
 
-  // Intent-to-add makes new files visible to `git diff HEAD` without staging content.
-  const intent = await runGit(handle.dir, ['add', '--intent-to-add', '--all', ...USER_CHANGES])
-  if (!intent.ok) {
-    return { ok: false, error: `Could not inspect the worktree — ${detail(intent)}`, files: [], additions: 0, deletions: 0, diff: '' }
-  }
-  const [diff, numstat, nameStatus, head] = await Promise.all([
-    runGit(handle.dir, ['diff', 'HEAD', '--no-color', '--no-ext-diff', '--unified=3', ...USER_CHANGES]),
-    runGit(handle.dir, ['diff', 'HEAD', '--numstat', ...USER_CHANGES]),
-    runGit(handle.dir, ['diff', 'HEAD', '--name-status', ...USER_CHANGES]),
-    runGit(handle.dir, ['rev-parse', '--short', 'HEAD'])
-  ])
-  if (!diff.ok) {
-    return { ok: false, error: `Could not read the diff — ${detail(diff)}`, files: [], additions: 0, deletions: 0, diff: '' }
-  }
-  const stats = numstatLines(numstat.ok ? numstat.stdout : '')
-  const statuses = nameStatusLines(nameStatus.ok ? nameStatus.stdout : '')
-  const paths = new Set<string>([...stats.keys(), ...statuses.keys()])
-  const files: WorktreeFileChange[] = []
-  let additions = 0
-  let deletions = 0
-  for (const path of [...paths].sort()) {
-    const stat = stats.get(path) ?? { additions: 0, deletions: 0 }
-    files.push({ path, status: statuses.get(path) ?? 'M', additions: stat.additions, deletions: stat.deletions })
-    additions += stat.additions
-    deletions += stat.deletions
-  }
-  const text = diff.stdout
-  const truncated = text.length > MAX_DIFF_CHARS
-  return {
-    ok: true,
-    branch: handle.branch,
-    base: handle.base,
-    head: head.ok ? head.stdout.trim() : undefined,
-    files,
-    additions,
-    deletions,
-    diff: truncated ? text.slice(0, MAX_DIFF_CHARS) : text,
-    ...(truncated ? { truncated: true } : {})
+  // Read the diff through a disposable copy of the index so viewing changes never
+  // touches the user's real index. Intent-to-add only on that copy makes new files visible.
+  const indexPathResult = await runGit(handle.dir, ['rev-parse', '--git-path', 'index'])
+  const indexRelative = indexPathResult.ok ? indexPathResult.stdout.trim() : ''
+  const realIndex = indexRelative ? resolve(handle.dir, indexRelative) : resolve(handle.dir, '.git/index')
+  const tempIndexDir = mkdtempSync(join(tmpdir(), 'vibecode2-review-index-'))
+  const tempIndex = join(tempIndexDir, 'index')
+  const env: Record<string, string> = { GIT_INDEX_FILE: tempIndex }
+  try {
+    if (existsSync(realIndex)) copyFileSync(realIndex, tempIndex)
+    const intent = await runGit(handle.dir, ['add', '--intent-to-add', '--all', ...USER_CHANGES], env)
+    if (!intent.ok) {
+      return { ok: false, error: `Could not inspect the worktree — ${detail(intent)}`, files: [], additions: 0, deletions: 0, diff: '' }
+    }
+    const [diff, numstat, nameStatus, head] = await Promise.all([
+      runGit(handle.dir, ['diff', 'HEAD', '--no-color', '--no-ext-diff', '--unified=3', ...USER_CHANGES], env),
+      runGit(handle.dir, ['diff', 'HEAD', '--numstat', '-z', ...USER_CHANGES], env),
+      runGit(handle.dir, ['diff', 'HEAD', '--name-status', '-z', ...USER_CHANGES], env),
+      runGit(handle.dir, ['rev-parse', '--short', 'HEAD'])
+    ])
+    if (!diff.ok) {
+      return { ok: false, error: `Could not read the diff — ${detail(diff)}`, files: [], additions: 0, deletions: 0, diff: '' }
+    }
+    const stats = numstatLines(numstat.ok ? numstat.stdout : '')
+    const statuses = nameStatusLines(nameStatus.ok ? nameStatus.stdout : '')
+    const paths = new Set<string>([...stats.keys(), ...statuses.keys()])
+    const files: WorktreeFileChange[] = []
+    let additions = 0
+    let deletions = 0
+    for (const path of [...paths].sort()) {
+      const stat = stats.get(path) ?? { additions: 0, deletions: 0 }
+      files.push({ path, status: statuses.get(path) ?? 'M', additions: stat.additions, deletions: stat.deletions })
+      additions += stat.additions
+      deletions += stat.deletions
+    }
+    const text = diff.stdout
+    const truncated = text.length > MAX_DIFF_CHARS
+    return {
+      ok: true,
+      branch: handle.branch,
+      base: handle.base,
+      head: head.ok ? head.stdout.trim() : undefined,
+      files,
+      additions,
+      deletions,
+      diff: truncated ? text.slice(0, MAX_DIFF_CHARS) : text,
+      ...(truncated ? { truncated: true } : {})
+    }
+  } finally {
+    rmSync(tempIndexDir, { recursive: true, force: true })
   }
 }
 
@@ -262,20 +307,22 @@ export async function mergeWorktree(handle: WorktreeHandle, message: string): Pr
       await runGit(handle.dir, ['reset', '-q', 'HEAD', '--', SIDECAR_STATE_DIR])
     }
     const identity = await identityArgs(handle.dir)
-    const commit = await runGit(handle.dir, [...identity, 'commit', '-m', message])
+    const commit = await runGit(handle.dir, [...identity, 'commit', '--no-verify', '-m', message])
     if (!commit.ok) return { ok: false, error: `Could not commit the worktree changes — ${detail(commit)}` }
     committed = true
   }
 
   const identity = await identityArgs(handle.gitRoot)
-  const merge = await runGit(handle.gitRoot, [...identity, 'merge', '--no-ff', '--no-edit', '-m', message, handle.branch])
+  const merge = await runGit(handle.gitRoot, [...identity, 'merge', '--no-ff', '--no-edit', '--no-verify', '-m', message, handle.branch])
   if (!merge.ok) {
     await runGit(handle.gitRoot, ['merge', '--abort'])
     return { ok: false, error: `Merge stopped — ${detail(merge)}` }
   }
 
-  await runGit(handle.gitRoot, ['worktree', 'remove', '--force', handle.dir])
-  await runGit(handle.gitRoot, ['branch', '-d', handle.branch])
+  const removed = await runGit(handle.gitRoot, ['worktree', 'remove', '--force', handle.dir])
+  if (!removed.ok) return { ok: false, error: `Merged, but could not remove the worktree — ${detail(removed)}` }
+  const deleted = await runGit(handle.gitRoot, ['branch', '-d', handle.branch])
+  if (!deleted.ok) return { ok: false, error: `Merged, but could not delete the session branch — ${detail(deleted)}` }
   return { ok: true, detail: committed ? 'Committed the session branch and merged it.' : 'Merged the session branch.' }
 }
 

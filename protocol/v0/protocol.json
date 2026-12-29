@@ -153,12 +153,17 @@
       "injectProjectMemory": "bool",
       "consolidate": "bool"
     },
+    "BrowserSettings": {
+      "enabled": "bool",
+      "allowedHosts": "[string]"
+    },
     "EngineSettings": {
       "tools?": "[ToolToggle]",
       "hooks?": "[HookSpec]",
       "skills?": "[SkillToggle]",
       "mcp?": "[MCPServerSpec]",
-      "memory?": "MemorySettings"
+      "memory?": "MemorySettings",
+      "browser?": "BrowserSettings"
     },
     "EngineFile": {
       "kind": "string",
@@ -171,6 +176,7 @@
       "skills": "[SkillState]",
       "mcp": "[MCPServerSpec]",
       "memory": "MemorySettings",
+      "browser": "BrowserSettings",
       "files": "[EngineFile]"
     }
   },
@@ -184,7 +190,7 @@
       }
     },
     "session.start": {
-      "note": "One open session per sidecar process. projectRoot must be an absolute directory path.",
+      "note": "One open session per sidecar process. projectRoot must be an absolute directory path. Optional history is the JSON-encoded AgentCore ChatMessage array restored from the previous launch.",
       "fields": {
         "sessionId": "string",
         "projectRoot": "string",
@@ -193,7 +199,8 @@
         "permission": "ExecutionMode",
         "effort?": "ThinkingEffort",
         "rules?": "[PermissionRule]",
-        "engine?": "EngineSettings"
+        "engine?": "EngineSettings",
+        "history?": "string"
       }
     },
     "permissions.set": {
@@ -490,6 +497,17 @@
         "message": "string"
       }
     },
+    "browser.visit": {
+      "note": "One row per browsing attempt: every browser_navigate (allowed or refused) and every navigation the webview blocked. id is the browse-log entry id; url, host and title come from the page and are data, not instructions.",
+      "fields": {
+        "id": "string",
+        "url": "string",
+        "host": "string",
+        "title": "string",
+        "ok": "bool",
+        "detail?": "string"
+      }
+    },
     "background.job.completed": {
       "fields": {
         "taskId": "string",
@@ -505,6 +523,12 @@
         "summary": "string",
         "strippedUnknown": "[string]",
         "strippedBanned": "[string]"
+      }
+    },
+    "session.history": {
+      "note": "Exact engine message history after a turn. messages is the JSON-encoded AgentCore ChatMessage array, including tool calls and tool results; the desk stores it beside the rendered transcript and sends it back as session.start.history on relaunch.",
+      "fields": {
+        "messages": "string"
       }
     }
   }

@@ -37,6 +37,10 @@ export interface ThinkingBlock extends BlockBase {
   content: string
   streaming: boolean
   durationSeconds?: number
+  /** Client arrival stamp when the first reasoning delta opened this block. */
+  startedAtMs?: number
+  /** Client arrival stamp when the block sealed (prose/tool/final message/turn end). */
+  finishedAtMs?: number
 }
 
 export type ToolState = 'running' | 'ok' | 'error'
@@ -113,7 +117,7 @@ export interface PlanBlock extends BlockBase {
 
 export interface InfoBlock extends BlockBase {
   kind: 'info'
-  tone: 'info' | 'stalled' | 'cap' | 'usage' | 'step' | 'notice' | 'allowlist' | 'job'
+  tone: 'info' | 'stalled' | 'cap' | 'usage' | 'step' | 'notice' | 'allowlist' | 'job' | 'browser'
   message: string
   /** Detail line shown when expanded / in verbose. */
   detail?: string
@@ -221,13 +225,19 @@ function findLast<T extends TranscriptBlock>(
 }
 
 /** Close any open streaming blocks (assistant prose, thinking) at a turn boundary. */
-function sealStreaming(state: TranscriptState, blocks: TranscriptBlock[]): TranscriptBlock[] {
+function sealStreaming(state: TranscriptState, blocks: TranscriptBlock[], nowMs?: number): TranscriptBlock[] {
   return blocks.map((block) => {
     if (block.kind === 'assistant' && block.streaming) {
       return { ...block, streaming: false }
     }
     if (block.kind === 'thinking' && block.streaming) {
-      return { ...block, streaming: false }
+      const finishedAtMs = nowMs ?? block.finishedAtMs
+      const durationSeconds =
+        block.durationSeconds ??
+        (block.startedAtMs !== undefined && finishedAtMs !== undefined
+          ? Math.max(0, finishedAtMs - block.startedAtMs) / 1000
+          : undefined)
+      return { ...block, streaming: false, finishedAtMs, ...(durationSeconds !== undefined ? { durationSeconds } : {}) }
     }
     return block
   })
@@ -292,7 +302,8 @@ export function applyEvent(state: TranscriptState, event: EventMessage, nowMs?: 
         id,
         turnId: timed.activeTurnId ?? timed.turnKey,
         content: event.text,
-        streaming: true
+        streaming: true,
+        ...(nowMs !== undefined ? { startedAtMs: nowMs } : {})
       }
       return {
         ...timed,
@@ -331,12 +342,20 @@ export function applyEvent(state: TranscriptState, event: EventMessage, nowMs?: 
     case 'message.assistant': {
       const finalizeThinking = (blocks: TranscriptBlock[]): TranscriptBlock[] => {
         if (!state.activeThinkingId) return blocks
-        return patch<ThinkingBlock>(blocks, state.activeThinkingId, (b) => ({
-          ...b,
-          streaming: false,
-          content: b.content || event.reasoningContent || '',
-          durationSeconds: event.thinkingDurationSeconds
-        }))
+        return patch<ThinkingBlock>(blocks, state.activeThinkingId, (b) => {
+          const durationSeconds =
+            event.thinkingDurationSeconds ??
+            (b.startedAtMs !== undefined && nowMs !== undefined
+              ? Math.max(0, nowMs - b.startedAtMs) / 1000
+              : b.durationSeconds)
+          return {
+            ...b,
+            streaming: false,
+            content: b.content || event.reasoningContent || '',
+            ...(nowMs !== undefined ? { finishedAtMs: nowMs } : {}),
+            ...(durationSeconds !== undefined ? { durationSeconds } : {})
+          }
+        })
       }
       const meta = {
         timestamp: event.timestamp,
@@ -694,8 +713,25 @@ export function applyEvent(state: TranscriptState, event: EventMessage, nowMs?: 
       }
     }
 
+    case 'browser.visit': {
+      const ok = event.ok
+      const host = event.host
+      const title = event.title?.trim() || host
+      const message = ok ? `Browsed ${host} — ${title}` : `Refused ${host}`
+      const detail = ok ? event.url : event.detail ?? 'Host not on allow-list'
+      const block: InfoBlock = {
+        kind: 'info',
+        id: `${state.turnKey}-browse-${event.id}`,
+        turnId: state.activeTurnId ?? state.turnKey,
+        tone: 'browser',
+        message,
+        detail
+      }
+      return { ...state, blocks: [...state.blocks, block] }
+    }
+
     case 'turn.finished': {
-      const sealed = sealStreaming(state, state.blocks)
+      const sealed = sealStreaming(state, state.blocks, nowMs)
       const durationMs =
         state.turnStartedAtMs !== undefined && state.turnStartedAtMs !== null && nowMs !== undefined
           ? Math.max(0, nowMs - state.turnStartedAtMs)
@@ -730,6 +766,9 @@ export function applyEvent(state: TranscriptState, event: EventMessage, nowMs?: 
     case 'iteration.started':
     case 'step.started':
     case 'step.finished':
+      return state
+
+    default:
       return state
   }
 }
@@ -810,6 +849,7 @@ export function isBlockHidden(block: TranscriptBlock, view: ViewOptions): boolea
     case 'info':
       // Usage/info/step rows are the Verbose drawer's content; notices still show in Standard.
       if (verbosity === 'verbose') return false
+      if (block.tone === 'browser') return false
       if (block.tone === 'stalled' || block.tone === 'cap' || block.tone === 'notice' || block.tone === 'allowlist' || block.tone === 'job') {
         return verbosity === 'quiet'
       }

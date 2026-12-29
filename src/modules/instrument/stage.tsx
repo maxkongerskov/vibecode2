@@ -52,21 +52,28 @@ export function snapshotScenario(fixture: InstrumentFixture, options: ScenarioOp
     contextLength: options.contextLength ?? null,
     model: options.model ?? null
   })
-  const limit = Math.max(0, Math.min(options.at, fixture.events.length))
-  for (let index = 0; index < limit; index += 1) {
+  // `at` counts displayed/behavioural events; a session.history side-channel carries no
+  // instrument time, so it neither advances the timer nor consumes an `at` step.
+  const target = Math.max(0, options.at)
+  let applied = 0
+  let cursor = 0
+  for (let index = 0; index < fixture.events.length && applied < target; index += 1) {
     const event = fixture.events[index]!
-    const stamp = index * stepMs
+    cursor = index + 1
+    if (event.type === 'session.history') continue
+    const stamp = applied * stepMs
+    applied += 1
     transcript = applyEvent(transcript, event, stamp)
     instrument = applyInstrumentEvent(instrument, event, stamp)
   }
-  const nowMs = limit === 0 ? 0 : (limit - 1) * stepMs + Math.floor(stepMs / 2)
+  const nowMs = applied === 0 ? 0 : (applied - 1) * stepMs + Math.floor(stepMs / 2)
   let cancelled = false
   if (options.cancel && transcript.running) {
     cancelled = true
     instrument = applyInstrumentEvent(instrument, CANCEL_EVENT, nowMs)
     transcript = applyEvent(transcript, CANCEL_EVENT, nowMs)
   }
-  return { fixtureId: fixture.id, transcript, instrument, nowMs, cursor: limit, cancelled }
+  return { fixtureId: fixture.id, transcript, instrument, nowMs, cursor, cancelled }
 }
 
 export interface InstrumentStageProps {

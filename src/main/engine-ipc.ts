@@ -1,10 +1,12 @@
 // IPC surface for the engine. The renderer reaches main only through these channels
 // (exposed as `window.vibe.engine` in preload); every payload is validated here before
-// it reaches the sidecar, and every protocol event is forwarded back in order.
+// it reaches the sidecar, and every protocol event is forwarded back in order, tagged
+// with the chat key whose sidecar produced it.
 import { ipcMain, type BrowserWindow } from 'electron'
 import type { BackendKind } from '@modules/protocol'
 import {
-  EngineHost,
+  DEFAULT_CHAT_KEY,
+  EngineSessionPool,
   resolveSidecarBinary,
   sanitizeCommand,
   sanitizeStartInput,
@@ -17,10 +19,14 @@ export type { ApiKeyStore }
 export interface EngineIpcOptions {
   appPath: string
   clientVersion: string
+  /** VibeCode2's store directory; the per-store engine home and Seatbelt profiles live under it. */
+  storeDir: string
   getWindow(): BrowserWindow | null
   /** Diagnostics hook (Phase-5 smoke): every validated command before it reaches the sidecar. */
   onCommand?(command: EngineCommand): void
   apiKeys?: ApiKeyStore
+  /** Tests may cap/alter the pool; production uses the default bounded pool. */
+  maxSessions?: number
 }
 
 export interface EngineIpc {
@@ -34,16 +40,31 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
   }
 
   const trace = process.env.VIBECODE2_ENGINE_TRACE === '1'
-  const host = new EngineHost({
+  const pool = new EngineSessionPool({
     binaryPath: resolveSidecarBinary(options.appPath),
     clientVersion: options.clientVersion,
-    onEvent: (message) => {
-      if (trace) console.log(`[engine event ${new Date().toISOString()}]`, JSON.stringify(message).slice(0, 300))
-      send('engine:event', message)
+    ...(options.maxSessions !== undefined ? { maxSessions: options.maxSessions } : {}),
+    // Production always fences the sidecar in Seatbelt. Tests inject DirectSandboxRuntime
+    // into EngineSessionPool directly; engine-ipc only ever runs in the real app.
+    sandbox: { storeDir: options.storeDir },
+    onEvent: (chatKey, message) => {
+      if (trace) {
+        console.log(
+          `[engine event ${new Date().toISOString()}] ${chatKey}`,
+          JSON.stringify(message).slice(0, 300)
+        )
+      }
+      send('engine:event', { chatKey, message })
     },
-    onExit: (info) => {
-      if (trace) console.log('[engine exit]', JSON.stringify({ code: info.code, signal: info.signal, reason: info.reason, stderr: info.stderr.slice(-800) }))
+    onExit: (chatKey, info) => {
+      if (trace) {
+        console.log(
+          '[engine exit]',
+          JSON.stringify({ chatKey, code: info.code, signal: info.signal, reason: info.reason, stderr: info.stderr.slice(-800) })
+        )
+      }
       send('engine:exit', {
+        chatKey,
         code: info.code,
         signal: info.signal,
         ...(info.reason ? { reason: info.reason } : {})
@@ -70,14 +91,15 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
         error: 'Base URL must be an http(s) URL'
       }
     }
-    return host.probe(baseURL, { apiKey: keyFor(record?.kind) })
+    return pool.probe(baseURL, { apiKey: keyFor(record?.kind) })
   })
 
   ipcMain.handle('engine:start', (_event, raw: unknown) => {
     const input = sanitizeStartInput(raw)
     if (!input) return { ok: false, code: 'bad_request', message: 'invalid session.start input' }
     const apiKey = keyFor(input.backend.kind)
-    return host.start(apiKey ? { ...input, backend: { ...input.backend, apiKey } } : input)
+    const chatKey = input.chatKey ?? DEFAULT_CHAT_KEY
+    return pool.start(chatKey, apiKey ? { ...input, backend: { ...input.backend, apiKey } } : input)
   })
 
   // Keys: set and clear only. The renderer's half of the bargain is the kinds that have one.
@@ -92,9 +114,22 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
   ipcMain.handle('engine:command', (_event, raw: unknown) => {
     const command = sanitizeCommand(raw)
     if (!command) return { ok: false, code: 'bad_request', message: 'invalid engine command' }
-    if (trace) console.log(`[engine command ${new Date().toISOString()}]`, JSON.stringify(command).slice(0, 200))
-    options.onCommand?.(command)
-    return host.command(command).then((reply) => {
+    const chatKey = command.chatKey ?? DEFAULT_CHAT_KEY
+    // The diagnostics hook records the validated protocol command itself, not the routing key.
+    const bare = { ...command } as Record<string, unknown>
+    delete bare.chatKey
+    if (trace) {
+      console.log(`[engine command ${new Date().toISOString()}] ${chatKey}`, JSON.stringify(bare).slice(0, 200))
+    }
+    options.onCommand?.(bare as unknown as EngineCommand)
+    let wire = bare as unknown as EngineCommand
+    if (wire.type === 'model.set' && wire.backend) {
+      // A mid-session backend switch gets the same main-injected key as session.start;
+      // the renderer still never sees or sends one.
+      const apiKey = keyFor(wire.backend.kind)
+      if (apiKey) wire = { ...wire, backend: { ...wire.backend, apiKey } }
+    }
+    return pool.command(chatKey, wire).then((reply) => {
       if (trace) console.log('[engine reply]', JSON.stringify(reply).slice(0, 200))
       return reply
     })
@@ -107,7 +142,7 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
       ipcMain.removeHandler('engine:command')
       ipcMain.removeHandler('engine:set-key')
       ipcMain.removeHandler('engine:key-kinds')
-      host.dispose()
+      pool.dispose()
     }
   }
 }

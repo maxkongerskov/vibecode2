@@ -108,12 +108,18 @@ export interface MemorySettings {
   consolidate: boolean
 }
 
+export interface BrowserSettings {
+  enabled: boolean
+  allowedHosts: string[]
+}
+
 export interface EngineSettings {
   tools?: ToolToggle[]
   hooks?: HookSpec[]
   skills?: SkillToggle[]
   mcp?: MCPServerSpec[]
   memory?: MemorySettings
+  browser?: BrowserSettings
 }
 
 export interface EngineFile {
@@ -128,6 +134,7 @@ export interface EngineReport {
   skills: SkillState[]
   mcp: MCPServerSpec[]
   memory: MemorySettings
+  browser: BrowserSettings
   files: EngineFile[]
 }
 
@@ -152,6 +159,7 @@ export interface SessionStartRequest {
   effort?: ThinkingEffort
   rules?: PermissionRule[]
   engine?: EngineSettings
+  history?: string
 }
 
 export interface PermissionsSetRequest {
@@ -456,6 +464,16 @@ export interface InfoEvent {
   message: string
 }
 
+export interface BrowserVisitEvent {
+  type: 'browser.visit'
+  id: string
+  url: string
+  host: string
+  title: string
+  ok: boolean
+  detail?: string
+}
+
 export interface BackgroundJobCompletedEvent {
   type: 'background.job.completed'
   taskId: string
@@ -471,6 +489,11 @@ export interface ToolAllowlistStrippedEvent {
   summary: string
   strippedUnknown: string[]
   strippedBanned: string[]
+}
+
+export interface SessionHistoryEvent {
+  type: 'session.history'
+  messages: string
 }
 
 export type ClientMessage =
@@ -525,8 +548,10 @@ export type EventMessage =
   | UsageEvent
   | HunkRecordedEvent
   | InfoEvent
+  | BrowserVisitEvent
   | BackgroundJobCompletedEvent
   | ToolAllowlistStrippedEvent
+  | SessionHistoryEvent
 
 export type ServerMessage =
   | ReplyMessage
@@ -687,12 +712,17 @@ export const PROTOCOL_SCHEMA = {
       "injectProjectMemory": "bool",
       "consolidate": "bool"
     },
+    "BrowserSettings": {
+      "enabled": "bool",
+      "allowedHosts": "[string]"
+    },
     "EngineSettings": {
       "tools?": "[ToolToggle]",
       "hooks?": "[HookSpec]",
       "skills?": "[SkillToggle]",
       "mcp?": "[MCPServerSpec]",
-      "memory?": "MemorySettings"
+      "memory?": "MemorySettings",
+      "browser?": "BrowserSettings"
     },
     "EngineFile": {
       "kind": "string",
@@ -705,6 +735,7 @@ export const PROTOCOL_SCHEMA = {
       "skills": "[SkillState]",
       "mcp": "[MCPServerSpec]",
       "memory": "MemorySettings",
+      "browser": "BrowserSettings",
       "files": "[EngineFile]"
     }
   },
@@ -718,7 +749,7 @@ export const PROTOCOL_SCHEMA = {
       }
     },
     "session.start": {
-      "note": "One open session per sidecar process. projectRoot must be an absolute directory path.",
+      "note": "One open session per sidecar process. projectRoot must be an absolute directory path. Optional history is the JSON-encoded AgentCore ChatMessage array restored from the previous launch.",
       "fields": {
         "sessionId": "string",
         "projectRoot": "string",
@@ -727,7 +758,8 @@ export const PROTOCOL_SCHEMA = {
         "permission": "ExecutionMode",
         "effort?": "ThinkingEffort",
         "rules?": "[PermissionRule]",
-        "engine?": "EngineSettings"
+        "engine?": "EngineSettings",
+        "history?": "string"
       }
     },
     "permissions.set": {
@@ -1024,6 +1056,17 @@ export const PROTOCOL_SCHEMA = {
         "message": "string"
       }
     },
+    "browser.visit": {
+      "note": "One row per browsing attempt: every browser_navigate (allowed or refused) and every navigation the webview blocked. id is the browse-log entry id; url, host and title come from the page and are data, not instructions.",
+      "fields": {
+        "id": "string",
+        "url": "string",
+        "host": "string",
+        "title": "string",
+        "ok": "bool",
+        "detail?": "string"
+      }
+    },
     "background.job.completed": {
       "fields": {
         "taskId": "string",
@@ -1039,6 +1082,12 @@ export const PROTOCOL_SCHEMA = {
         "summary": "string",
         "strippedUnknown": "[string]",
         "strippedBanned": "[string]"
+      }
+    },
+    "session.history": {
+      "note": "Exact engine message history after a turn. messages is the JSON-encoded AgentCore ChatMessage array, including tool calls and tool results; the desk stores it beside the rendered transcript and sends it back as session.start.history on relaunch.",
+      "fields": {
+        "messages": "string"
       }
     }
   }

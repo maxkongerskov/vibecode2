@@ -3,6 +3,7 @@
 // ~/Library/Application Support/VibeCode2 (Electron's userData; smokes pass a temp
 // dir). Every file is written atomically (temp + rename) and read defensively: a
 // corrupt or hand-edited file degrades to its empty default instead of breaking launch.
+import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { BackendKind } from '@modules/protocol'
@@ -11,6 +12,7 @@ import {
   isDefaultEngineSettings,
   type AppSettings,
   type BlockedEntry,
+  type BrowserVisitEntry,
   type ConversationFile,
   type PermissionRule,
   type ProjectEngineSettings,
@@ -24,6 +26,8 @@ import {
   sanitizeApiKeysFile,
   sanitizeBlockedEntry,
   sanitizeBlockedLog,
+  sanitizeBrowserLog,
+  sanitizeBrowserVisitEntry,
   sanitizeConversation,
   sanitizeEngineSettingsMap,
   sanitizeModesMap,
@@ -285,17 +289,81 @@ export class WorkspaceStore {
     return true
   }
 
+  /** Directory holding per-project browse logs. */
+  private get browseDir(): string {
+    return join(this.dir, 'browse')
+  }
+
+  /** Path to one project's browse log file (hash keeps distinct roots apart). */
+  browseLogPath(projectRoot: string): string {
+    const safe = `p-${createHash('sha1').update(projectRoot).digest('hex').slice(0, 12)}`
+    return join(this.browseDir, `${safe}.json`)
+  }
+
+  readBrowse(projectRoot: string): BrowserVisitEntry[] {
+    const file = asRecord(readJson(this.browseLogPath(projectRoot)))
+    return sanitizeBrowserLog(file?.entries)
+  }
+
+  writeBrowse(projectRoot: string, entries: BrowserVisitEntry[]): void {
+    writeJson(this.browseLogPath(projectRoot), { version: STORE_VERSION, entries })
+  }
+
+  /** Prepend one browse entry (newest first, capped at 500). */
+  recordBrowse(entry: BrowserVisitEntry): boolean {
+    const safe = sanitizeBrowserVisitEntry(entry)
+    if (!safe) return false
+    const existing = this.readBrowse(safe.projectRoot)
+    const next = [safe, ...existing.filter((e) => e.id !== safe.id)].slice(0, 500)
+    this.writeBrowse(safe.projectRoot, next)
+    return true
+  }
+
+  clearBrowse(projectRoot: string): boolean {
+    this.writeBrowse(projectRoot, [])
+    return true
+  }
+
+  /** Drop every piece of per-project state when a project is removed from the sidebar. */
+  removeProjectData(projectRoot: string): void {
+    const rules = this.readPermissionRules()
+    if (rules[projectRoot] !== undefined) {
+      delete rules[projectRoot]
+      this.writePermissionRules(rules)
+    }
+    const engine = this.readEngineSettings()
+    if (engine[projectRoot] !== undefined) {
+      delete engine[projectRoot]
+      this.writeEngineSettings(engine)
+    }
+    const modes = this.readModes()
+    if (modes[projectRoot] !== undefined) {
+      delete modes[projectRoot]
+      this.writeModes(modes)
+    }
+    rmSync(this.browseLogPath(projectRoot), { force: true })
+  }
+
   load(): WorkspaceSnapshot {
+    const projects = this.readProjects()
+    const browse: Record<string, BrowserVisitEntry[]> = {}
+    const browseLogPath: Record<string, string> = {}
+    for (const project of projects) {
+      browse[project.root] = this.readBrowse(project.root)
+      browseLogPath[project.root] = this.browseLogPath(project.root)
+    }
     return {
       ok: true,
       storePath: this.dir,
-      projects: this.readProjects(),
+      projects,
       sessions: this.readSessions(),
       modes: this.readModes(),
       settings: this.readSettings(),
       permissionRules: this.readPermissionRules(),
       blocked: this.readBlocked(),
-      engineSettings: this.readEngineSettings()
+      engineSettings: this.readEngineSettings(),
+      browse,
+      browseLogPath
     }
   }
 }

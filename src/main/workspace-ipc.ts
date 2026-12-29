@@ -17,6 +17,7 @@ import {
   renderConversationMarkdown,
   reviewWorktree,
   sanitizeBlockedEntry,
+  sanitizeBrowserVisitEntry,
   sanitizeExportPath,
   sanitizeIdPair,
   sanitizeIsolatePatch,
@@ -73,8 +74,12 @@ const CHANNELS = [
   'workspace:permissions:set',
   'workspace:blocked:record',
   'workspace:blocked:clear',
-  'workspace:engine:set'
+  'workspace:engine:set',
+  'workspace:browse:record',
+  'workspace:browse:clear'
 ] as const
+
+const SYNC_CHANNELS = ['workspace:session:put-sync'] as const
 
 function projectIdFor(root: string): string {
   return `p-${createHash('sha1').update(root).digest('hex').slice(0, 12)}`
@@ -176,18 +181,54 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     const id = sanitizeProjectId(rawId)
     if (!id) return false
     const projects = store.readProjects()
+    const removed = projects.find((project) => project.id === id)
     store.writeProjects(projects.filter((project) => project.id !== id))
+    if (removed) store.removeProjectData(removed.root)
     return true
   })
 
-  ipcMain.handle('workspace:session:put', (_event, raw: unknown) => {
-    const input = sanitizeSessionPut(raw)
+  /** Validate that a session belongs to a known project and its workdir matches its record. */
+  const sessionPutValid = (input: { record: SessionRecord; conversation?: { id: string } } | null): boolean => {
+    if (!input) return false
+    const { record } = input
+    const project = store.readProjects().find((entry) => entry.id === record.projectId)
+    if (!project) return false
+    if (record.projectRoot !== project.root) return false
+    if (record.worktree) {
+      const expectedDir = worktreeDir(store.worktreesRoot, project.id, record.id)
+      if (resolve(record.worktree.path) !== resolve(expectedDir)) return false
+      if (record.worktree.branch !== worktreeBranch(record.id)) return false
+      if (record.workdir !== record.worktree.path) return false
+    } else if (record.workdir !== record.projectRoot) {
+      return false
+    }
+    if (input.conversation && input.conversation.id !== record.id) return false
+    return true
+  }
+
+  const writeSessionPut = (input: ReturnType<typeof sanitizeSessionPut>): boolean => {
     if (!input) return false
     const sessions = store.readSessions()
     const exists = sessions.some((session) => session.id === input.record.id)
     store.writeSessions(exists ? sessions.map((session) => (session.id === input.record.id ? input.record : session)) : [...sessions, input.record])
-    if (input.conversation) store.writeConversation(input.conversation)
+    if (input.conversation) {
+      const conversation = input.conversation
+      store.writeConversation(conversation as Parameters<WorkspaceStore['writeConversation']>[0])
+    }
     return true
+  }
+
+  ipcMain.handle('workspace:session:put', (_event, raw: unknown) => {
+    const input = sanitizeSessionPut(raw)
+    if (!input || !sessionPutValid(input)) return false
+    return writeSessionPut(input)
+  })
+
+  // Synchronous final checkpoint for the renderer's beforeunload: the main process writes the
+  // last live snapshot before the window goes away, instead of losing an IPC promise on quit.
+  ipcMain.on('workspace:session:put-sync', (event, raw: unknown) => {
+    const input = sanitizeSessionPut(raw)
+    event.returnValue = Boolean(input && sessionPutValid(input) && writeSessionPut(input))
   })
 
   ipcMain.handle('workspace:session:delete', (_event, rawId: unknown) => {
@@ -321,10 +362,23 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
 
   ipcMain.handle('workspace:blocked:clear', () => store.clearBlocked())
 
+  ipcMain.handle('workspace:browse:record', (_event, rawEntry: unknown) => {
+    const entry = sanitizeBrowserVisitEntry(rawEntry)
+    if (!entry) return false
+    return store.recordBrowse(entry)
+  })
+
+  ipcMain.handle('workspace:browse:clear', (_event, rawRoot: unknown) => {
+    const root = sanitizeProjectRoot(rawRoot)
+    if (!root) return false
+    return store.clearBrowse(root)
+  })
+
   return {
     apiKeys: apiKeyStore(store),
     dispose() {
       for (const channel of CHANNELS) ipcMain.removeHandler(channel)
+      for (const channel of SYNC_CHANNELS) ipcMain.removeAllListeners(channel)
     }
   }
 }

@@ -4,6 +4,7 @@
 // tell the user before a request comes back `bad_request`, and they mirror the Swift checks
 // (`EnginePreferences`) rather than replace them.
 import type {
+  BrowserSettings,
   EngineReport,
   EngineSettings,
   HookEventName,
@@ -13,7 +14,14 @@ import type {
   MemorySettings,
   NameValue
 } from '@modules/protocol'
-import { HOOK_EVENTS, MCP_TRANSPORTS, hookEventLabel } from '@modules/protocol'
+import {
+  HOOK_EVENTS,
+  MAX_BROWSER_HOSTS,
+  MCP_TRANSPORTS,
+  hookEventLabel,
+  isLocalBrowserHost,
+  normalizedBrowserHost
+} from '@modules/protocol'
 import type { WorkspaceEngineSettings } from './workspace-bridge'
 
 /** The sidecar's own server-name rule: a safe MCP name, never a path or a flag. */
@@ -54,8 +62,8 @@ export function hookDraftError(draft: HookDraft): string | null {
   const timeout = draft.timeoutSeconds.trim()
   if (timeout.length > 0) {
     const seconds = Number(timeout)
-    if (!Number.isFinite(seconds) || seconds < 1 || seconds > 600)
-      return 'Timeout must be 1–600 seconds.'
+    if (!Number.isFinite(seconds) || seconds < 1 || seconds > 300)
+      return 'Timeout must be 1–300 seconds.'
   }
   return null
 }
@@ -342,6 +350,44 @@ export function withMemory(
   return { ...settings, memory: { ...settings.memory, ...patch } }
 }
 
+
+/* ── Browser allow-list (Phase 9) ───────────────────────────────────────────── */
+
+/** A hostname as the allow-list stores it, or null. Mirrors the sidecar's validator. */
+export function browserHostError(raw: string, existing: string[] = []): string | null {
+  const host = normalizedBrowserHost(raw)
+  if (!host) return 'Enter a hostname like example.org or docs.python.org (no scheme, path or port).'
+  if (isLocalBrowserHost(host)) return 'Loopback and private addresses are blocked by the browser guard; use a public hostname.'
+  if (existing.includes(host)) return `${host} is already on the allow-list.`
+  if (existing.length >= MAX_BROWSER_HOSTS) return `At most ${MAX_BROWSER_HOSTS} hosts per project.`
+  return null
+}
+
+export function withBrowser(
+  settings: WorkspaceEngineSettings,
+  patch: Partial<BrowserSettings>
+): WorkspaceEngineSettings {
+  return {
+    ...settings,
+    browser: {
+      enabled: patch.enabled ?? settings.browser.enabled,
+      allowedHosts: patch.allowedHosts ? [...patch.allowedHosts].sort() : [...settings.browser.allowedHosts]
+    }
+  }
+}
+
+/** Add one hostname (assumes `browserHostError` returned null). */
+export function withBrowserHost(settings: WorkspaceEngineSettings, raw: string): WorkspaceEngineSettings {
+  const host = normalizedBrowserHost(raw)
+  if (!host) return settings
+  const allowedHosts = [...new Set([...settings.browser.allowedHosts, host])].sort()
+  return withBrowser(settings, { allowedHosts })
+}
+
+export function withoutBrowserHost(settings: WorkspaceEngineSettings, host: string): WorkspaceEngineSettings {
+  return withBrowser(settings, { allowedHosts: settings.browser.allowedHosts.filter((entry) => entry !== host) })
+}
+
 /** True when two settings values would send the engine the same thing. */
 export function engineSettingsEqual(
   a: WorkspaceEngineSettings,
@@ -378,6 +424,10 @@ export function engineSettingsSummary(
     )
   if (settings.memory.enabled) parts.push('memory on')
   if (settings.memory.consolidate) parts.push('consolidation on')
+  if (settings.browser.enabled) {
+    const count = settings.browser.allowedHosts.length
+    parts.push(`browsing on (${count} ${count === 1 ? 'host' : 'hosts'})`)
+  }
   return parts.join(' · ')
 }
 

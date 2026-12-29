@@ -18,6 +18,7 @@ import type {
 } from '@modules/protocol'
 import { SidecarChannel } from './sidecar'
 import { probeModels, type ModelsProbe } from './models'
+import { createSandboxRuntime, type SandboxRuntime, type SandboxRuntimeOptions } from './sandbox'
 
 export interface EngineStartInput {
   sessionId: string
@@ -28,8 +29,14 @@ export interface EngineStartInput {
   effort?: ThinkingEffort
   /** Project permission rules materialised by the sidecar for this session (Phase 7). */
   rules?: PermissionRule[]
-  /** Tools, hooks, skills, MCP and memory the desk wants this session to run with (Phase 8). */
+  /** Tools, hooks, skills, MCP, memory and browsing the desk wants this session to run with (Phase 8). */
   engine?: EngineSettings
+  /** Exact AgentCore ChatMessage JSON restored from the previous launch (Phase 6 resume). */
+  history?: string
+  /** Main checkout this session branched from, when it runs in an isolated worktree. */
+  mainCheckout?: string | null
+  /** Chat/workspace session id used to keep independent engine sessions apart. */
+  chatKey?: string
 }
 
 export interface EngineStartResult {
@@ -40,7 +47,7 @@ export interface EngineStartResult {
   message?: string
 }
 
-export type EngineCommand =
+export type EngineCommand = (
   | { type: 'user.message'; text: string }
   | { type: 'mode.set'; permission?: ExecutionMode; effort?: ThinkingEffort }
   | { type: 'model.set'; model?: ModelSpec; backend?: BackendConfig }
@@ -52,6 +59,7 @@ export type EngineCommand =
   | { type: 'settings.update'; settings: EngineSettings }
   | { type: 'cancel' }
   | { type: 'close' }
+) & { chatKey?: string }
 
 export interface EngineCommandResult {
   ok: boolean
@@ -66,6 +74,9 @@ export interface EngineHostOptions {
   binaryPath: string
   clientName?: string
   clientVersion: string
+  /** Sandboxed spawn configuration. Tests can inject a no-op runtime. */
+  sandbox?: SandboxRuntimeOptions
+  sandboxRuntime?: SandboxRuntime
   /** Protocol events (kind 'event') in arrival order. */
   onEvent(message: ServerMessage): void
   /** The sidecar exited (finished session close is not reported here). */
@@ -75,6 +86,10 @@ export interface EngineHostOptions {
 export class EngineHost {
   private channel: SidecarChannel | null = null
   private sessionId: string | null = null
+  private sandbox: SandboxRuntime | null = null
+  private launchCleanup: (() => void) | null = null
+  private pendingWorkdir: string | null = null
+  private pendingMainCheckout: string | null = null
 
   constructor(private readonly options: EngineHostOptions) {}
 
@@ -82,10 +97,41 @@ export class EngineHost {
     return this.channel?.running === true && this.sessionId !== null
   }
 
+  private releaseLaunch(): void {
+    this.launchCleanup?.()
+    this.launchCleanup = null
+  }
+
+  private releaseSandbox(): void {
+    this.releaseLaunch()
+    // An injected runtime belongs to its caller (the pool/tests own its lifetime).
+    if (this.options.sandboxRuntime) return
+    this.sandbox?.dispose()
+    this.sandbox = null
+  }
+
   private ensureChannel(): SidecarChannel {
     if (this.channel?.running) return this.channel
+    let spawnOptions: { executable?: string; args?: string[]; env?: NodeJS.ProcessEnv } = {}
+    if (this.options.sandboxRuntime || this.options.sandbox) {
+      // A new start gets a fresh profile for the (possibly new) working root.
+      this.releaseSandbox()
+      this.sandbox = this.options.sandboxRuntime ?? createSandboxRuntime(this.options.sandbox!)
+      const launch = this.sandbox.launch({
+        workdir: this.pendingWorkdir ?? process.cwd(),
+        mainCheckout: this.pendingMainCheckout ?? null,
+        engineHome: this.sandbox.directory,
+        storeDir: this.options.sandbox?.storeDir ?? this.sandbox.directory
+      })
+      // Seatbelt wraps the sidecar binary: sandbox-exec -f <profile> <binary>.
+      spawnOptions = launch.executable
+        ? { executable: launch.executable, args: [...launch.args, this.options.binaryPath], env: launch.env }
+        : { env: launch.env }
+      this.launchCleanup = launch.cleanup
+    }
     const channel = new SidecarChannel({
       binaryPath: this.options.binaryPath,
+      ...spawnOptions,
       clientName: this.options.clientName ?? 'VibeCode2',
       clientVersion: this.options.clientVersion,
       onEvent: (message) => this.options.onEvent(message),
@@ -93,6 +139,7 @@ export class EngineHost {
         if (this.channel === channel) {
           this.channel = null
           this.sessionId = null
+          this.releaseLaunch()
         }
         this.options.onExit?.(info)
       }
@@ -103,6 +150,8 @@ export class EngineHost {
   }
 
   async start(input: EngineStartInput): Promise<EngineStartResult> {
+    this.pendingWorkdir = input.projectRoot
+    this.pendingMainCheckout = input.mainCheckout ?? null
     if (this.channel?.running) {
       if (this.sessionId) await this.command({ type: 'close' })
       if (!this.channel?.running) this.channel = null
@@ -129,7 +178,8 @@ export class EngineHost {
       permission: input.permission,
       ...(input.effort !== undefined ? { effort: input.effort } : {}),
       ...(input.rules !== undefined ? { rules: input.rules } : {}),
-      ...(input.engine !== undefined ? { engine: input.engine } : {})
+      ...(input.engine !== undefined ? { engine: input.engine } : {}),
+      ...(input.history !== undefined ? { history: input.history } : {})
     }))
     if (!started.ok) return { ok: false, code: started.code, message: started.message }
     if (started.reply.type !== 'session.started') {
@@ -157,6 +207,7 @@ export class EngineHost {
       await channel.close()
       this.channel = null
       this.sessionId = null
+      this.releaseSandbox()
       return { ok: true }
     }
     if (!channel?.running || !this.sessionId) {
@@ -274,6 +325,7 @@ export class EngineHost {
     this.channel?.kill()
     this.channel = null
     this.sessionId = null
+    this.releaseSandbox()
   }
 }
 

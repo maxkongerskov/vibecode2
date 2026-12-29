@@ -20,6 +20,7 @@ import {
   type WorkspaceEngineSettings,
   type WorkspaceActionResult,
   type WorkspaceBridge,
+  type WorkspaceBrowserVisit,
   type WorkspaceConversation,
   type WorkspaceExportResult,
   type WorkspaceFontScale,
@@ -47,6 +48,9 @@ export interface WorkspaceState {
   permissionRules: Record<string, PermissionRule[]>
   engineSettings: Record<string, WorkspaceEngineSettings>
   blocked: BlockedEntry[]
+  /** Per-project browse logs, newest first, keyed by bound project root (Phase 9). */
+  browse: Record<string, WorkspaceBrowserVisit[]>
+  browseLogPath: Record<string, string>
   activeSessionId: string | null
   activeProjectId: string | null
 }
@@ -87,6 +91,8 @@ export interface SendToDeskNote {
   backend: BackendConfig | null
   activeModelId: string | null
   status: 'idle' | 'connecting' | 'ready' | 'error'
+  /** Exact AgentCore ChatMessage JSON from the latest sidecar turn (resume). */
+  engineHistory?: string | null
 }
 
 const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = {
@@ -235,6 +241,8 @@ export class WorkspaceController {
     permissionRules: {},
     engineSettings: {},
     blocked: [],
+    browse: {},
+    browseLogPath: {},
     activeSessionId: null,
     activeProjectId: null
   }
@@ -246,7 +254,11 @@ export class WorkspaceController {
   private modeStore: ModeStorage | null = null
   private readonly pending = new Map<string, SendToDeskNote>()
   private readonly running = new Map<string, boolean>()
+  private readonly engineHistory = new Map<string, string>()
+  private readonly lastBlocks = new Map<string, unknown[]>()
+  private readonly lastHistory = new Map<string, string | undefined>()
   private flushTimer: ReturnType<typeof setTimeout> | null = null
+  private flushChain: Promise<void> = Promise.resolve()
 
   constructor(options: WorkspaceControllerOptions = {}) {
     this.bridge = options.bridge === undefined ? windowWorkspace() : options.bridge
@@ -316,6 +328,8 @@ export class WorkspaceController {
         permissionRules: { ...(snapshot.permissionRules ?? {}) },
         engineSettings: { ...(snapshot.engineSettings ?? {}) },
         blocked: [...(snapshot.blocked ?? [])],
+        browse: { ...(snapshot.browse ?? {}) },
+        browseLogPath: { ...(snapshot.browseLogPath ?? {}) },
         activeSessionId: active?.id ?? null,
         activeProjectId
       })
@@ -358,11 +372,27 @@ export class WorkspaceController {
 
   async removeProject(id: string): Promise<boolean> {
     const bridge = this.bridge
+    const removed = this.state.projects.find((project) => project.id === id)
     if (bridge) await bridge.removeProject(id)
     const projects = this.state.projects.filter((project) => project.id !== id)
     const activeProjectId =
       this.state.activeProjectId === id ? projects[0]?.id ?? null : this.state.activeProjectId
-    this.set({ projects, activeProjectId })
+    const patch: Partial<WorkspaceState> = { projects, activeProjectId }
+    if (removed) {
+      const root = removed.root
+      const permissionRules = { ...this.state.permissionRules }
+      delete permissionRules[root]
+      const engineSettings = { ...this.state.engineSettings }
+      delete engineSettings[root]
+      const modes = { ...this.state.modes }
+      delete modes[root]
+      const browse = { ...this.state.browse }
+      delete browse[root]
+      const browseLogPath = { ...this.state.browseLogPath }
+      delete browseLogPath[root]
+      Object.assign(patch, { permissionRules, engineSettings, modes, browse, browseLogPath })
+    }
+    this.set(patch)
     return true
   }
 
@@ -458,7 +488,8 @@ export class WorkspaceController {
       hooks: stored.hooks.map((hook) => ({ ...hook })),
       skills: { ...stored.skills },
       mcp: stored.mcp.map((server) => ({ ...server })),
-      memory: { ...stored.memory }
+      memory: { ...stored.memory },
+      browser: { ...stored.browser, allowedHosts: [...stored.browser.allowedHosts] }
     }
   }
 
@@ -483,6 +514,42 @@ export class WorkspaceController {
     this.set({ blocked: [] })
     if (!this.bridge) return false
     return this.bridge.clearBlocked().catch(() => false)
+  }
+
+  /** Log one `browser.visit` event into the project's browse log (Phase 9). */
+  recordBrowseVisit(input: {
+    id: string
+    projectRoot: string
+    sessionId?: string
+    url: string
+    host: string
+    title: string
+    ok: boolean
+    detail?: string
+  }): void {
+    const url = input.url.trim()
+    if (!/^https?:\/\//i.test(url)) return
+    const entry: WorkspaceBrowserVisit = {
+      id: input.id.slice(0, 120),
+      timestamp: new Date(this.now()).toISOString(),
+      projectRoot: input.projectRoot,
+      ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+      url: url.slice(0, 2000),
+      host: (input.host || 'unknown').toLowerCase().slice(0, 253),
+      title: input.title.replace(/\s+/g, ' ').trim().slice(0, 300),
+      ok: input.ok,
+      ...(input.detail ? { detail: input.detail.slice(0, 500) } : {})
+    }
+    const existing = this.state.browse[input.projectRoot] ?? []
+    const next = [entry, ...existing.filter((item) => item.id !== entry.id)].slice(0, 500)
+    this.set({ browse: { ...this.state.browse, [input.projectRoot]: next } })
+    if (this.bridge?.recordBrowse) void this.bridge.recordBrowse(entry).catch(() => false)
+  }
+
+  async clearBrowse(projectRoot: string): Promise<boolean> {
+    this.set({ browse: { ...this.state.browse, [projectRoot]: [] } })
+    if (!this.bridge?.clearBrowse) return false
+    return this.bridge.clearBrowse(projectRoot).catch(() => false)
   }
 
   /* ── Chats ────────────────────────────────────────────────────────────────── */
@@ -606,6 +673,9 @@ export class WorkspaceController {
     }
     this.pending.delete(sessionId)
     this.running.delete(sessionId)
+    this.engineHistory.delete(sessionId)
+    this.lastBlocks.delete(sessionId)
+    this.lastHistory.delete(sessionId)
     if (bridge) await bridge.deleteSession(sessionId).catch(() => false)
     const sessions = this.state.sessions.filter((session) => session.id !== sessionId)
     const wasActive = this.state.activeSessionId === sessionId
@@ -622,7 +692,14 @@ export class WorkspaceController {
   async getConversation(sessionId: string): Promise<WorkspaceConversation | null> {
     const bridge = this.bridge
     if (!bridge || !this.state.sessions.some((session) => session.id === sessionId)) return null
-    return bridge.getConversation(sessionId).catch(() => null)
+    const conversation = await bridge.getConversation(sessionId).catch(() => null)
+    if (conversation?.engineMessages) this.engineHistory.set(sessionId, conversation.engineMessages)
+    return conversation
+  }
+
+  /** The engine's exact message history for a chat (relaunch resume), if it has one. */
+  engineHistoryFor(sessionId: string): string | undefined {
+    return this.engineHistory.get(sessionId)
   }
 
   async exportSession(sessionId: string, path?: string): Promise<WorkspaceExportResult> {
@@ -717,12 +794,13 @@ export class WorkspaceController {
    */
   noteDeskState(sessionId: string, note: SendToDeskNote): void {
     if (!this.state.sessions.some((session) => session.id === sessionId)) return
+    if (note.engineHistory) this.engineHistory.set(sessionId, note.engineHistory)
     const wasRunning = this.running.get(sessionId) ?? false
     const running = note.status === 'ready' && note.transcript.running
     this.running.set(sessionId, running)
     this.pending.set(sessionId, note)
     if (wasRunning && !running) {
-      void this.flushSession(sessionId)
+      void this.queueFlush(sessionId)
       return
     }
     if (this.flushTimer === null) {
@@ -733,37 +811,48 @@ export class WorkspaceController {
     }
   }
 
-  /** Write every pending checkpoint now. */
+  /** Write every pending checkpoint now (serialized so an older flush never lands last). */
   async flush(): Promise<void> {
     if (this.flushTimer !== null) {
       clearTimeout(this.flushTimer)
       this.flushTimer = null
     }
     for (const id of [...this.pending.keys()]) {
-      await this.flushSession(id)
+      await this.queueFlush(id)
     }
   }
 
-  private async flushSession(sessionId: string): Promise<void> {
-    const note = this.pending.get(sessionId)
-    if (!note) return
-    this.pending.delete(sessionId)
-    const bridge = this.bridge
-    if (!bridge) return
+  private queueFlush(sessionId: string): Promise<void> {
+    const run = this.flushChain.then(
+      () => this.flushSession(sessionId),
+      () => this.flushSession(sessionId)
+    )
+    this.flushChain = run.catch(() => undefined)
+    return run
+  }
+
+  /** Build the next stored record/conversation for a pending note, or null when nothing changed. */
+  private prepareWrite(
+    sessionId: string,
+    note: SendToDeskNote
+  ): { record: WorkspaceSession; conversation: WorkspaceConversation } | null {
     const record = this.state.sessions.find((session) => session.id === sessionId)
-    if (!record) return
+    if (!record) return null
     const blocks = note.transcript.blocks
     const preview = previewFromBlocks(blocks, record.preview)
     const turns = blocks.reduce((count, block) => count + (block.kind === 'footer' ? 1 : 0), 0)
     const backend = note.backend ?? record.backend
     const modelId = note.activeModelId ?? record.modelId
+    const history = this.engineHistory.get(sessionId)
     const changed =
       !sameModes(record.modes, note.modes) ||
       preview !== record.preview ||
       turns !== record.turns ||
       modelId !== record.modelId ||
-      !sameBackend(record.backend, backend)
-    if (!changed) return
+      !sameBackend(record.backend, backend) ||
+      blocks !== this.lastBlocks.get(sessionId) ||
+      history !== this.lastHistory.get(sessionId)
+    if (!changed) return null
     const next: WorkspaceSession = {
       ...record,
       modes: note.modes,
@@ -773,9 +862,59 @@ export class WorkspaceController {
       turns,
       updatedAt: this.now()
     }
-    this.replaceSession(next)
-    await bridge
-      .putSession(next, { version: 1, id: sessionId, savedAt: this.now(), blocks })
-      .catch(() => false)
+    this.lastBlocks.set(sessionId, blocks)
+    this.lastHistory.set(sessionId, history)
+    return {
+      record: next,
+      conversation: {
+        version: 1,
+        id: sessionId,
+        savedAt: this.now(),
+        blocks: blocks as TranscriptBlock[],
+        ...(history ? { engineMessages: history } : {})
+      }
+    }
+  }
+
+  private async flushSession(sessionId: string): Promise<void> {
+    const note = this.pending.get(sessionId)
+    if (!note) return
+    this.pending.delete(sessionId)
+    const bridge = this.bridge
+    if (!bridge) return
+    const write = this.prepareWrite(sessionId, note)
+    if (!write) return
+    this.replaceSession(write.record)
+    await bridge.putSession(write.record, write.conversation).catch(() => false)
+  }
+
+  /**
+   * Final synchronous checkpoint for `beforeunload`: main writes the pending record and
+   * conversation before the window closes (no promise left unawaited on quit).
+   */
+  flushSync(): void {
+    if (this.flushTimer !== null) {
+      clearTimeout(this.flushTimer)
+      this.flushTimer = null
+    }
+    const bridge = this.bridge
+    for (const id of [...this.pending.keys()]) {
+      const note = this.pending.get(id)
+      if (!note) continue
+      this.pending.delete(id)
+      if (!bridge) continue
+      const write = this.prepareWrite(id, note)
+      if (!write) continue
+      this.replaceSession(write.record)
+      if (bridge.putSessionSync) {
+        try {
+          bridge.putSessionSync(write.record, write.conversation)
+        } catch {
+          void bridge.putSession(write.record, write.conversation).catch(() => false)
+        }
+      } else {
+        void bridge.putSession(write.record, write.conversation).catch(() => false)
+      }
+    }
   }
 }

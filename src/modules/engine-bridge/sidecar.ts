@@ -14,6 +14,10 @@ import {
 
 export interface SidecarChannelOptions {
   binaryPath: string
+  /** Optional argv/env for a sandboxed spawn (Seatbelt executable + profile). */
+  executable?: string
+  args?: string[]
+  env?: NodeJS.ProcessEnv
   clientName: string
   clientVersion: string
   /** Every event line (no replyTo) in arrival order. */
@@ -61,7 +65,10 @@ export class SidecarChannel {
     this.closed = false
     this.decoder = new NdjsonDecoder()
     this.stderrText = ''
-    const child = spawn(this.options.binaryPath, [], { stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(this.options.executable || this.options.binaryPath, this.options.args ?? [], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      ...(this.options.env ? { env: this.options.env } : {})
+    })
     this.child = child
     child.stdout.setEncoding('utf8')
     child.stderr.setEncoding('utf8')

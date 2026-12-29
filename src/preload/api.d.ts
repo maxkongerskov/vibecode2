@@ -6,6 +6,7 @@ import type {
   ApprovalDecision,
   BackendConfig,
   BackendKind,
+  BrowserSettings,
   EngineReport,
   EngineSettings,
   ExecutionMode,
@@ -25,6 +26,9 @@ export interface EngineStartInputView {
   effort?: ThinkingEffort
   rules?: PermissionRule[]
   engine?: EngineSettings
+  history?: string
+  mainCheckout?: string | null
+  chatKey?: string
 }
 
 export interface EngineStartResultView {
@@ -35,7 +39,7 @@ export interface EngineStartResultView {
   message?: string
 }
 
-export type EngineCommandView =
+export type EngineCommandView = (
   | { type: 'user.message'; text: string }
   | { type: 'mode.set'; permission?: ExecutionMode; effort?: ThinkingEffort }
   | { type: 'model.set'; model?: ModelSpec; backend?: BackendConfig }
@@ -47,6 +51,7 @@ export type EngineCommandView =
   | { type: 'settings.update'; settings: EngineSettings }
   | { type: 'cancel' }
   | { type: 'close' }
+) & { chatKey?: string }
 
 export interface EngineCommandResultView {
   ok: boolean
@@ -81,6 +86,8 @@ export interface EngineExitInfo {
 
 /** The main-process engine, reached only through IPC channels registered in main. */
 export interface EngineBridge {
+  /** True when main routes starts/commands/events per chatKey (the packaged preload). */
+  readonly chatKeyRouting?: boolean
   /**
    * `kind` only tells main which stored API key to attach, if any. Keys travel one way:
    * renderer → main, never the other way back.
@@ -93,9 +100,9 @@ export interface EngineBridge {
   start(input: EngineStartInputView): Promise<EngineStartResultView>
   command(command: EngineCommandView): Promise<EngineCommandResultView>
   /** Subscribe to protocol events in arrival order; returns an unsubscribe function. */
-  onEvent(listener: (message: ServerMessage) => void): () => void
+  onEvent(listener: (message: ServerMessage, chatKey?: string) => void): () => void
   /** Subscribe to unexpected sidecar exits; returns an unsubscribe function. */
-  onExit(listener: (info: EngineExitInfo) => void): () => void
+  onExit(listener: (info: EngineExitInfo, chatKey?: string) => void): () => void
 }
 
 /* ── Workspace store + worktrees (Phase 6) ─────────────────────────────────── */
@@ -153,6 +160,19 @@ export interface ConversationView {
   id: string
   savedAt: number
   blocks: unknown[]
+  engineMessages?: string
+}
+
+export interface BrowserVisitEntryView {
+  id: string
+  timestamp: string
+  projectRoot: string
+  sessionId?: string
+  url: string
+  host: string
+  title: string
+  ok: boolean
+  detail?: string
 }
 
 export interface BlockedEntryView {
@@ -173,6 +193,7 @@ export interface EngineSettingsView {
   skills: Record<string, boolean>
   mcp: MCPServerSpecView[]
   memory: MemorySettingsView
+  browser: BrowserSettings
 }
 
 export interface HookSpecView {
@@ -211,6 +232,8 @@ export interface WorkspaceSnapshotView {
   permissionRules?: Record<string, PermissionRule[]>
   blocked?: BlockedEntryView[]
   engineSettings?: Record<string, EngineSettingsView>
+  browse?: Record<string, BrowserVisitEntryView[]>
+  browseLogPath?: Record<string, string>
 }
 
 export interface WorkspaceProjectResultView {
@@ -265,6 +288,8 @@ export interface WorkspaceBridge {
   updateProject(id: string, patch: { isolateByDefault?: boolean }): Promise<WorkspaceProjectResultView>
   removeProject(id: string): Promise<boolean>
   putSession(record: SessionRecordView, conversation?: ConversationView): Promise<boolean>
+  /** Synchronous final checkpoint for beforeunload (main writes it before the window closes). */
+  putSessionSync?(record: SessionRecordView, conversation?: ConversationView): boolean
   deleteSession(id: string): Promise<boolean>
   getConversation(id: string): Promise<ConversationView | null>
   copyConversation(fromId: string, toId: string): Promise<boolean>
@@ -279,6 +304,8 @@ export interface WorkspaceBridge {
   recordBlocked(entry: BlockedEntryView): Promise<boolean>
   clearBlocked(): Promise<boolean>
   setEngineSettings(projectRoot: string, settings: EngineSettingsView): Promise<boolean>
+  recordBrowse(entry: BrowserVisitEntryView): Promise<boolean>
+  clearBrowse(projectRoot: string): Promise<boolean>
 }
 
 export interface VibeBridge {

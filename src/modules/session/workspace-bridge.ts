@@ -4,6 +4,7 @@
 // inject a fake bridge and the renderer degrades cleanly outside Electron.
 import type {
   BackendConfig,
+  BrowserSettings,
   HookSpec,
   MCPServerSpec,
   MemorySettings,
@@ -80,6 +81,7 @@ export interface WorkspaceEngineSettings {
   skills: Record<string, boolean>
   mcp: MCPServerSpec[]
   memory: MemorySettings
+  browser: BrowserSettings
 }
 
 export const DEFAULT_ENGINE_MEMORY: MemorySettings = {
@@ -89,7 +91,7 @@ export const DEFAULT_ENGINE_MEMORY: MemorySettings = {
 }
 
 export function defaultEngineSettings(): WorkspaceEngineSettings {
-  return { tools: {}, hooks: [], skills: {}, mcp: [], memory: { ...DEFAULT_ENGINE_MEMORY } }
+  return { tools: {}, hooks: [], skills: {}, mcp: [], memory: { ...DEFAULT_ENGINE_MEMORY }, browser: { enabled: false, allowedHosts: [] } }
 }
 
 export interface WorkspaceSnapshot {
@@ -103,8 +105,12 @@ export interface WorkspaceSnapshot {
   permissionRules: Record<string, PermissionRule[]>
   /** Recently blocked actions, newest first (capped at 200). */
   blocked: BlockedEntry[]
-  /** Engine settings per bound project root (tools, hooks, skills, MCP, memory). */
+  /** Engine settings per bound project root (tools, hooks, skills, MCP, memory, browser). */
   engineSettings: Record<string, WorkspaceEngineSettings>
+  /** Per-project browse log, newest first, keyed by bound project root (Phase 9). */
+  browse?: Record<string, WorkspaceBrowserVisit[]>
+  /** Where each bound project's browse log lives, keyed by bound project root. */
+  browseLogPath?: Record<string, string>
 }
 
 export interface WorkspaceConversation {
@@ -112,6 +118,21 @@ export interface WorkspaceConversation {
   id: string
   savedAt: number
   blocks: TranscriptBlock[]
+  /** Exact AgentCore ChatMessage JSON after the last turn (Phase 6 resume). */
+  engineMessages?: string
+}
+
+/** One page visit the sidecar browser made (or refused), as the desk logs it per project. */
+export interface WorkspaceBrowserVisit {
+  id: string
+  timestamp: string
+  projectRoot: string
+  sessionId?: string
+  url: string
+  host: string
+  title: string
+  ok: boolean
+  detail?: string
 }
 
 export interface WorkspaceProjectResult {
@@ -165,6 +186,7 @@ export interface WorkspaceBridge {
   updateProject(id: string, patch: { isolateByDefault?: boolean }): Promise<WorkspaceProjectResult>
   removeProject(id: string): Promise<boolean>
   putSession(record: WorkspaceSession, conversation?: WorkspaceConversation): Promise<boolean>
+  putSessionSync?(record: WorkspaceSession, conversation?: WorkspaceConversation): boolean
   deleteSession(id: string): Promise<boolean>
   getConversation(id: string): Promise<WorkspaceConversation | null>
   copyConversation(fromId: string, toId: string): Promise<boolean>
@@ -179,6 +201,8 @@ export interface WorkspaceBridge {
   setEngineSettings(projectRoot: string, settings: WorkspaceEngineSettings): Promise<boolean>
   recordBlocked(entry: BlockedEntry): Promise<boolean>
   clearBlocked(): Promise<boolean>
+  recordBrowse?(entry: WorkspaceBrowserVisit): Promise<boolean>
+  clearBrowse?(projectRoot: string): Promise<boolean>
 }
 
 /** The preload workspace bridge, or null outside Electron (tests, plain browser). */

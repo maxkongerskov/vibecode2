@@ -283,6 +283,31 @@ describe('conversation export', () => {
   })
 })
 
+describe('browse log store', () => {
+  it('uses a hashed per-project filename, records newest first and clears', () => {
+    const dir = scratch('vc2-browse-')
+    const store = new WorkspaceStore(dir)
+    const rootA = '/tmp/project a'
+    const rootB = '/tmp/project-a'
+    expect(store.browseLogPath(rootA)).not.toBe(store.browseLogPath(rootB))
+    expect(store.browseLogPath(rootA)).toMatch(/p-[0-9a-f]{12}\.json$/)
+    const base = {
+      timestamp: new Date().toISOString(),
+      projectRoot: rootA,
+      url: 'https://example.org/page',
+      host: 'example.org',
+      title: 'Example',
+      ok: true
+    }
+    expect(store.recordBrowse({ ...base, id: 'one' })).toBe(true)
+    expect(store.recordBrowse({ ...base, id: 'two', ok: false, url: 'https://other.org/x', host: 'other.org', title: '' })).toBe(true)
+    expect(store.readBrowse(rootA).map((entry) => entry.id)).toEqual(['two', 'one'])
+    expect(store.clearBrowse(rootA)).toBe(true)
+    expect(store.readBrowse(rootA)).toEqual([])
+    expect(store.recordBrowse({ ...base, id: 'bad', url: 'javascript:alert(1)' })).toBe(false)
+  })
+})
+
 describe('git worktrees', () => {
   it('inspects a git repo and a plain folder', async () => {
     const repo = makeRepo()

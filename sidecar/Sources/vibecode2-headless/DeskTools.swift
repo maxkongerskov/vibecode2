@@ -1,0 +1,326 @@
+import AgentCore
+import Foundation
+import VibeCode2Protocol
+
+/// Session-scoped tool interception. AgentCore uses `ToolRegistry.shared` for both the
+/// parent loop and `task` subagents, so these dynamic executors are the one place where
+/// VibeCode2 can enforce its own policy for every tool body (including `run_shell` and MCP).
+actor DeskToolPolicy {
+    private var ownedRules: [AuthorizationRule] = []
+    private var installed = false
+
+    func setRules(_ rules: [ProtocolV0.PermissionRule]) {
+        ownedRules = rules.map {
+            AuthorizationRule(
+                kind: AuthorizationRule.Kind(rawValue: $0.kind.rawValue) ?? .ask,
+                toolName: $0.tool,
+                commandContains: $0.commandContains,
+                ruleContent: $0.ruleContent ?? $0.commandPrefix ?? $0.host ?? $0.domain)
+        }
+    }
+
+    private func rememberedGrants(for context: ToolContext) async -> [GrantKey: GrantDecision] {
+        let key = RememberedGrants.projectKey(from: context)
+        var grants = await RememberedGrants.shared.snapshot(projectKey: key)
+        for (k, v) in await DurableGrantStore.shared.snapshot(projectKey: key) { grants[k] = v }
+        return grants
+    }
+
+    func decision(
+        tool: ToolRegistry.ToolMetadata,
+        arguments: ToolArguments,
+        context: ToolContext
+    ) async -> PolicyGuard.Decision {
+        if PolicyGuard.isWithheld(name: tool.name) {
+            return .deny("\(tool.name) is not offered by VibeCode2")
+        }
+        if context.disabledToolNames.contains(tool.name) {
+            return .deny("tool `\(tool.name)` is disabled in Settings → Tools")
+        }
+        if context.executionMode == .plan {
+            return PolicyGuard.planDecision(tool: tool, arguments: arguments, context: context)
+        }
+        if tool.name == "task" {
+            let task = PolicyGuard.taskDecision(arguments: arguments, context: context)
+            if !task.allowed { return task }
+        }
+
+        // Evaluate the desk's own deny/ask rules and remembered grants, never repo `.claude` /
+        // `.agentos` files (also hidden by Seatbelt). Allow rules are deliberately left out of
+        // this second pass: AgentCore's registry already applied them (and Safe Mode's allow-list)
+        // when they existed at turn start; a rule added mid-turn after an explicit approval must
+        // not turn the approved command into a Safe Mode rejection here.
+        let deskGateRules = ownedRules.filter { $0.kind != .allow }
+        let config = AuthorizationConfig(rules: deskGateRules, remembered: [:], useInlineRememberedOnly: false)
+        let remembered = await rememberedGrants(for: context)
+        let outcome = ToolAuthorization.evaluate(
+            toolName: tool.name,
+            permission: tool.permission,
+            arguments: arguments,
+            context: context,
+            config: config,
+            remembered: remembered
+        )
+        switch outcome {
+        case .deny(let reason):
+            return .deny(reason)
+        case .allow:
+            return confineMutation(tool: tool, arguments: arguments, context: context)
+        case .ask(let reason):
+            // The registry already evaluated with AgentCore's full AuthorizationConfig, which
+            // may include repo `.claude/settings.json` / `.agentos/permissions.json` grants the
+            // desk never wrote. If that made the registry treat this as allowed (no row yet),
+            // raise the desk's own approval row now. If the registry itself decided `.ask`, its
+            // coordinator already has the row open, so letting it continue avoids a double row.
+            var engineRemembered = context.authorization.remembered
+            for (key, value) in remembered { engineRemembered[key] = value }
+            let engineOutcome = ToolAuthorization.evaluate(
+                toolName: tool.name,
+                permission: tool.permission,
+                arguments: arguments,
+                context: context,
+                config: context.authorization,
+                remembered: engineRemembered
+            )
+            if case .ask = engineOutcome { return .allow }
+            let command = arguments.stringOptional("command") ?? arguments.stringOptional("path")
+                ?? arguments.stringOptional("file_path") ?? tool.name
+            let gate = await ShellApprovalGate.resolve(
+                toolName: tool.name,
+                reason: reason,
+                kind: ShellApprovalGate.kind(for: tool.name),
+                command: command,
+                argumentsSummary: "VibeCode2 Ask — confirm \(tool.name)",
+                context: context)
+            guard gate.allowed else { return .deny(gate.denialMessage) }
+            return confineMutation(tool: tool, arguments: arguments, context: context)
+        }
+    }
+
+
+    /// File mutators stay inside the workspace even when a rule allows them.
+    private func confineMutation(
+        tool: ToolRegistry.ToolMetadata,
+        arguments: ToolArguments,
+        context: ToolContext
+    ) -> PolicyGuard.Decision {
+        if tool.permission == .mutates || tool.name == "apply_patch" || tool.name == "create_directory" {
+            for raw in ToolAuthorization.pathArgumentKeys.compactMap({ arguments.stringOptional($0) }).filter({ !$0.isEmpty }) {
+                let resolved = vibeResolvedPath(raw, base: context.workingDirectory)
+                if !PathConfinement.isInsideWorkspace(resolved, context: context) {
+                    return .deny("Path '\(raw)' is outside the project/worktree root. VibeCode2 confines writes to the open project.")
+                }
+            }
+        }
+        return .allow
+    }
+
+    /// Construct the built-in implementation by name. `registerDynamicTool` removes the
+    /// built-in factory for a same-named tool, so wrappers instantiate the real type here
+    /// instead of calling back into the registry (which would recurse).
+    private static func makeTool(_ name: String) -> (any Tool)? {
+        switch name {
+        case ReadFileTool.name: return ReadFileTool()
+        case WriteFileTool.name: return WriteFileTool()
+        case EditFileTool.name: return EditFileTool()
+        case ApplyPatchTool.name: return ApplyPatchTool()
+        case ListDirectoryTool.name: return ListDirectoryTool()
+        case GrepCodeTool.name: return GrepCodeTool()
+        case GlobFilesTool.name: return GlobFilesTool()
+        case GitStatusTool.name: return GitStatusTool()
+        case GitDiffTool.name: return GitDiffTool()
+        case GitCommitTool.name: return GitCommitTool()
+        case CreatePullRequestTool.name: return CreatePullRequestTool()
+        case WebSearchTool.name: return WebSearchTool()
+        case FetchURLTool.name: return FetchURLTool()
+        case AppleDocsTool.name: return AppleDocsTool()
+        case FetchRSSTool.name: return FetchRSSTool()
+        case DeleteFileTool.name: return DeleteFileTool()
+        case MoveFileTool.name: return MoveFileTool()
+        case CreateDirectoryTool.name: return CreateDirectoryTool()
+        case XcodeBuildTool.name: return XcodeBuildTool()
+        case XcodeProjectEditorTool.name: return XcodeProjectEditorTool()
+        case CreatePlanTool.name: return CreatePlanTool()
+        case UpdateTodoTool.name: return UpdateTodoTool()
+        case RevisePlanTool.name: return RevisePlanTool()
+        case AskUserTool.name: return AskUserTool()
+        case TaskTool.name: return TaskTool()
+        case GetTaskOutputTool.name: return GetTaskOutputTool()
+        case WaitTasksTool.name: return WaitTasksTool()
+        case KillTaskTool.name: return KillTaskTool()
+        case ListBackgroundJobsTool.name: return ListBackgroundJobsTool()
+        case MonitorJobsTool.name: return MonitorJobsTool()
+        case MemoryTool.name: return MemoryTool()
+        case MemorySearchTool.name: return MemorySearchTool()
+        case MemoryGetTool.name: return MemoryGetTool()
+        case FindSymbolTool.name: return FindSymbolTool()
+        case LoadSkillTool.name: return LoadSkillTool()
+        case RestoreCheckpointTool.name: return RestoreCheckpointTool()
+        case ReadSessionContextTool.name: return ReadSessionContextTool()
+        case CronCreateTool.name: return CronCreateTool()
+        case CronListTool.name: return CronListTool()
+        case CronUpdateTool.name: return CronUpdateTool()
+        case CronDeleteTool.name: return CronDeleteTool()
+        case SendMessageTool.name: return SendMessageTool()
+        case EnterPlanModeTool.name: return EnterPlanModeTool()
+        case ExitPlanModeTool.name: return ExitPlanModeTool()
+        case ScreenshotTool.name: return ScreenshotTool()
+        case ClickTool.name: return ClickTool()
+        case TypeTool.name: return TypeTool()
+        case ScrollTool.name: return ScrollTool()
+        case BrowserNavigateTool.name: return BrowserNavigateTool()
+        case BrowserSnapshotTool.name: return BrowserSnapshotTool()
+        case BrowserClickTool.name: return BrowserClickTool()
+        case BrowserTypeTool.name: return BrowserTypeTool()
+        case ToolSearchTool.name: return ToolSearchTool()
+        default: return nil
+        }
+    }
+
+    /// Replace built-in executors with guarded ones. Dynamic registration replaces a same-named
+    /// built-in and keeps its original schema/permission, so tool lists and loop behavior are
+    /// unchanged except for this policy layer and the sandbox-aware shell launch.
+    func install() async {
+        guard !installed else { return }
+        installed = true
+        let registry = ToolRegistry.shared
+        await registry.registerBuiltins()
+        let all = await registry.all()
+        for meta in all {
+            guard meta.name != RunShellTool.name, meta.name != ToolSearchTool.name,
+                  let tool = Self.makeTool(meta.name) else { continue }
+            let policy = self
+            await registry.registerDynamicTool(
+                metadata: meta,
+                executor: { arguments, context in
+                    let decision = await policy.decision(tool: meta, arguments: arguments, context: context)
+                    guard decision.allowed else {
+                        throw ToolError.permissionDenied(decision.reason ?? "Denied by VibeCode2 policy")
+                    }
+                    return try await tool.execute(arguments: arguments, context: context)
+                }
+            )
+        }
+        await installShell()
+        await installToolSearch()
+    }
+
+    /// The sidecar already runs inside a Seatbelt profile supplied by main. AgentCore would
+    /// wrap run_shell in `sandbox-exec` again, which the kernel rejects; use its public
+    /// ShellRunner with the outer sandbox's write fence instead.
+    private func installShell() async {
+        let registry = ToolRegistry.shared
+        let policy = self
+        guard let meta = await registry.metadata(for: RunShellTool.name) else { return }
+        await registry.registerDynamicTool(
+            metadata: meta,
+            executor: { arguments, context in
+                let decision = await policy.decision(tool: meta, arguments: arguments, context: context)
+                guard decision.allowed else {
+                    throw ToolError.permissionDenied(decision.reason ?? "Denied by VibeCode2 policy")
+                }
+                return try await DeskShell.run(arguments: arguments, context: context)
+            }
+        )
+    }
+
+    /// `tool_search` is read-only, but its result is how a model discovers tools. Never return
+    /// a tool VibeCode2 withheld (computer-use verbs) or one this run switched off; build the
+    /// same result shape as AgentCore's ToolSearchTool from the filtered registry.
+    private func installToolSearch() async {
+        let registry = ToolRegistry.shared
+        let policy = self
+        guard let meta = await registry.metadata(for: ToolSearchTool.name) else { return }
+        await registry.registerDynamicTool(
+            metadata: meta,
+            executor: { arguments, context in
+                let decision = await policy.decision(tool: meta, arguments: arguments, context: context)
+                guard decision.allowed else {
+                    throw ToolError.permissionDenied(decision.reason ?? "Denied by VibeCode2 policy")
+                }
+                let query = (try arguments.string("query")).lowercased()
+                let limit = arguments.intOptional("limit") ?? 8
+                let all = await registry.all()
+                let blocks: (ToolRegistry.ToolMetadata) -> Bool = { candidate in
+                    if PolicyGuard.isWithheld(name: candidate.name) { return false }
+                    if context.disabledToolNames.contains(candidate.name) { return false }
+                    return true
+                }
+                let matches = Array(all.filter { candidate in
+                    blocks(candidate) && (candidate.name.lowercased().contains(query)
+                        || candidate.schema.description.lowercased().contains(query))
+                }.prefix(limit))
+                if matches.isEmpty {
+                    return ToolResult(content: "No tools match '\(query)'.")
+                }
+                var deferredNames: [String] = []
+                var lines: [String] = []
+                for candidate in matches {
+                    let avail: String
+                    switch candidate.availability {
+                    case .core: avail = "core"
+                    case .deferred:
+                        avail = "deferred"
+                        deferredNames.append(candidate.name)
+                    case .platformGated: avail = "platform-gated"
+                    }
+                    lines.append("\(candidate.name) [\(candidate.category.rawValue) · \(avail)]: \(candidate.schema.description)")
+                }
+                var content = "Matches (unlocked for this conversation):\n" + lines.joined(separator: "\n")
+                if !deferredNames.isEmpty {
+                    content += "\n\nDeferred tools unlocked: " + deferredNames.joined(separator: ", ")
+                }
+                return ToolResult(
+                    content: content,
+                    extras: deferredNames.isEmpty ? [:] : ["unlocked_deferred": deferredNames.joined(separator: ",")])
+            }
+        )
+    }
+}
+
+/// Foreground/background shell execution on the sandboxed sidecar. Mirrors RunShellTool's
+/// result format while using AgentCore's public ShellRunner and BackgroundJobManager only.
+enum DeskShell {
+    static func run(arguments: ToolArguments, context: ToolContext) async throws -> ToolResult {
+        let command = try arguments.string("command")
+        if let denied = GitHubPRStatusPolicy.preferGhDenial(forShellCommand: command) {
+            return ToolResult(content: denied, isError: true)
+        }
+        let background = arguments.bool("background", default: false)
+        let maxBytes = arguments.intOptional("maxBytes") ?? 65_536
+        let cwd = context.worktreeRoot ?? context.workingDirectory
+
+        if background {
+            let timeout = TimeInterval(arguments.intOptional("timeoutSeconds") ?? 3600)
+            let id = try await BackgroundJobManager.shared.startShell(
+                command: command,
+                workingDirectory: cwd,
+                timeout: timeout,
+                conversationID: context.conversationID)
+            return ToolResult(
+                content: "Background job started.\ntask_id: \(id.uuidString)\ncommand: \(command)\nUse get_task_output / wait_tasks / kill_task.\n[seatbelt: session]",
+                isError: false)
+        }
+
+        let timeout = TimeInterval(arguments.intOptional("timeoutSeconds") ?? 60)
+        let result = ShellRunner.run(
+            executable: "/bin/zsh",
+            arguments: ["-c", command],
+            workingDirectory: cwd,
+            timeout: timeout,
+            shouldCancel: { Task.isCancelled }
+        )
+        var combined = result.stdout
+        if !result.stderr.isEmpty { combined += "\n--- stderr ---\n" + result.stderr }
+        if combined.utf8.count > maxBytes {
+            let cutoff = combined.index(combined.startIndex, offsetBy: maxBytes, limitedBy: combined.endIndex) ?? combined.endIndex
+            combined = String(combined[..<cutoff]) + "\n… [truncated]"
+        }
+        var body = "$ \(command)\n[seatbelt: session]\n[exit \(result.exitCode)]\n" + combined
+        if GitHubPRStatusPolicy.shouldAnnotateShellCommand(command) {
+            body = GitHubPRStatusPolicy.decorateIfMerged(body)
+        }
+        let cancelled = result.exitCode == 130 || combined.contains("[cancelled by user")
+        return ToolResult(content: body, isError: result.exitCode != 0 || cancelled)
+    }
+}

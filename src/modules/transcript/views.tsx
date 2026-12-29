@@ -56,6 +56,72 @@ export interface TranscriptProps extends TranscriptActions {
   follow?: boolean
 }
 
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+}
+
+/**
+ * rAF-batched text cadence for streaming prose: the network may deliver a burst of deltas
+ * (or one huge delta); painting eases toward the latest full text a frame at a time so the
+ * caret advances smoothly instead of jumping. Settled or reduced-motion content is exact.
+ */
+function useSmoothText(full: string, streaming: boolean): string {
+  const [shown, setShown] = useState(full)
+  const targetRef = useRef(full)
+  targetRef.current = full
+  useEffect(() => {
+    if (!streaming || prefersReducedMotion()) {
+      setShown(full)
+      return
+    }
+    let frame = 0
+    const tick = (): void => {
+      setShown((previous) => {
+        const target = targetRef.current
+        if (previous.length >= target.length) return target
+        const step = Math.max(1, Math.ceil((target.length - previous.length) * 0.34))
+        return target.slice(0, previous.length + step)
+      })
+      frame = requestAnimationFrame(tick)
+    }
+    if (shown.length < full.length) frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+    // `shown` is intentionally not a dependency: the loop reads targetRef, so a new delta
+    // only updates the ref and restarts the loop when it was idle.
+  }, [full, streaming])
+  return streaming ? shown : full
+}
+
+/** Live elapsed seconds for a streaming thinking card; sealed cards use its duration. */
+function useThinkingElapsed(block: ThinkingBlock): number | undefined {
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    if (!block.streaming || block.startedAtMs === undefined) return
+    const timer = window.setInterval(() => setTick((value) => value + 1), 200)
+    return () => window.clearInterval(timer)
+  }, [block.streaming, block.startedAtMs])
+  if (!block.streaming) {
+    if (block.durationSeconds !== undefined) return block.durationSeconds
+    if (block.startedAtMs !== undefined && block.finishedAtMs !== undefined) {
+      return Math.max(0, block.finishedAtMs - block.startedAtMs) / 1000
+    }
+    return undefined
+  }
+  if (block.startedAtMs === undefined) return undefined
+  return Math.max(0, Date.now() - block.startedAtMs) / 1000
+}
+
+function shortElapsed(seconds: number | undefined): string | undefined {
+  if (seconds === undefined || !Number.isFinite(seconds)) return undefined
+  const whole = Math.max(0, Math.floor(seconds))
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
+}
+
 /* ── Shared bits ────────────────────────────────────────────────────────────── */
 
 function StateGlyph({ state }: { state: ToolBlock['state'] }) {
@@ -112,6 +178,8 @@ const UserRow = memo(function UserRow({ block }: { block: UserBlock }) {
 })
 
 const AssistantProse = memo(function AssistantProse({ block, verbosity }: { block: AssistantBlock; verbosity: Verbosity }) {
+  // rAF-batched display text; settled/reduced-motion renders the exact content immediately.
+  const visible = useSmoothText(block.content, block.streaming)
   // Nothing written yet while the model is still thinking — the instrument shows that state.
   if (block.content === '' && block.streaming) return null
   const meta =
@@ -126,7 +194,7 @@ const AssistantProse = memo(function AssistantProse({ block, verbosity }: { bloc
   return (
     <div className="vc-block vc-block--assistant" data-block="assistant" data-streaming={block.streaming}>
       <Markdown
-        text={block.content}
+        text={visible}
         className={`vc-prose vc-prose--${verbosity}${block.streaming ? ' vc-prose--streaming' : ''}`}
       />
       {meta.length > 0 ? <div className="vc-assistant-meta">{meta.join(' · ')}</div> : null}
@@ -135,23 +203,30 @@ const AssistantProse = memo(function AssistantProse({ block, verbosity }: { bloc
 })
 
 const ThinkingBlockView = memo(function ThinkingBlockView({ block, verbosity }: { block: ThinkingBlock; verbosity: Verbosity }) {
-  const duration = formatSeconds(block.durationSeconds)
+  const elapsed = useThinkingElapsed(block)
+  const duration = formatSeconds(block.durationSeconds ?? elapsed)
+  const liveClock = shortElapsed(elapsed)
+  const label = block.streaming ? 'Thinking' : `Thought${duration ? ` for ${duration}` : ''}`
   if (verbosity === 'quiet') {
     return (
       <div className="vc-block vc-block--thinking" data-block="thinking" data-streaming={block.streaming}>
         <span className="vc-thinking-chip">
           <Icon name="bolt" size={12} />
-          <span>{block.streaming ? 'Thinking…' : `Thought${duration ? ` for ${duration}` : ''}`}</span>
+          <span>{block.streaming ? `Thinking${liveClock ? ` · ${liveClock}` : '…'}` : label}</span>
         </span>
       </div>
     )
   }
   return (
-    <details className="vc-thinking" data-block="thinking" data-streaming={block.streaming} open={verbosity === 'verbose'}>
+    <details className={`vc-thinking${block.streaming ? ' vc-thinking--live' : ' vc-thinking--sealed'}`} data-block="thinking" data-streaming={block.streaming} open={verbosity === 'verbose'}>
       <summary className="vc-thinking__summary">
         <Icon name="bolt" size={13} className="vc-thinking__glyph" />
-        <span className="vc-thinking__label">{block.streaming ? 'Thinking…' : 'Thinking'}</span>
-        {duration ? <span className="vc-thinking__meta">{duration}</span> : null}
+        <span className="vc-thinking__label">{label}</span>
+        {block.streaming && liveClock ? (
+          <span className="vc-thinking__meta" data-testid="thinking-elapsed">
+            {liveClock}
+          </span>
+        ) : null}
         <Icon name="chevron-right" size={13} className="vc-thinking__chev" />
       </summary>
       <div className="vc-thinking__body">
@@ -340,6 +415,8 @@ const ApprovalView = memo(function ApprovalView({
   const allowed = block.decision === 'once' || block.decision === 'always'
   const tone: BadgeTone = pending ? 'warn' : allowed ? 'ok' : 'err'
   const suggestion = pending ? suggestionForApproval(block.toolName, block.command) : null
+  // Browser mutations always need a fresh row: no lasting Always/Never grant for page actions.
+  const browserVerb = block.toolName === 'browser_click' || block.toolName === 'browser_type'
 
   if (!pending && verbosity === 'quiet') {
     return (
@@ -380,12 +457,16 @@ const ApprovalView = memo(function ApprovalView({
           <Button size="sm" variant="primary" onClick={() => onDecide?.(block.requestId, 'once')}>
             Allow once
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => onDecide?.(block.requestId, 'always')}>
-            Always allow
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => onDecide?.(block.requestId, 'never')}>
-            Never allow
-          </Button>
+          {!browserVerb ? (
+            <>
+              <Button size="sm" variant="ghost" onClick={() => onDecide?.(block.requestId, 'always')}>
+                Always allow
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => onDecide?.(block.requestId, 'never')}>
+                Never allow
+              </Button>
+            </>
+          ) : null}
         </div>
       ) : null}
       {pending && suggestion && onAddRule ? (
@@ -489,7 +570,7 @@ const PlanCardView = memo(function PlanCardView({ block }: { block: PlanBlock })
   const complete = Math.min(block.complete, total)
   const pct = total > 0 ? Math.round((complete / total) * 100) : 0
   return (
-    <div className="vc-plan" data-block="plan" data-complete={complete} data-total={total} data-testid="plan-card">
+    <div className="vc-plan" data-block="plan" data-complete={complete} data-total={total} data-testid="plan-card" role="group" aria-label={`Plan progress ${complete} of ${total}`} aria-valuenow={complete} aria-valuemax={total}>
       <div className="vc-plan__head">
         <Icon name="file" size={15} className="vc-plan__glyph" />
         <span className="vc-plan__title">Plan — {block.goal}</span>
@@ -529,13 +610,15 @@ function infoIcon(tone: InfoBlock['tone']): IconName {
       return 'chevron-right'
     case 'allowlist':
       return 'shield'
+    case 'browser':
+      return 'external'
     default:
       return 'info'
   }
 }
 
 const InfoRowView = memo(function InfoRowView({ block, verbosity }: { block: InfoBlock; verbosity: Verbosity }) {
-  const showDetail = block.detail && (verbosity === 'verbose' || block.tone === 'stalled' || block.tone === 'cap')
+  const showDetail = block.detail && (verbosity === 'verbose' || block.tone === 'stalled' || block.tone === 'cap' || block.tone === 'browser')
   return (
     <div className={`vc-info vc-info--${block.tone}`} data-block="info" data-tone={block.tone}>
       <Icon name={infoIcon(block.tone)} size={12} className="vc-info__glyph" />

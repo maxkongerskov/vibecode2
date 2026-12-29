@@ -11,9 +11,16 @@ export {
   MCP_TRANSPORT_LABELS,
   SKILL_SCOPES,
   SKILL_SCOPE_LABELS,
+  MAX_BROWSER_HOSTS,
   hookEventLabel,
+  isCloudModelHost,
+  isLocalBackendHost,
+  isLocalBrowserHost,
   mcpTransportLabel,
-  skillScopeLabel
+  normalizedBrowserHost,
+  skillScopeLabel,
+  validateLocalBackendURL,
+  type BackendEndpointVerdict
 } from './engine'
 export {
   encodeClientMessage,

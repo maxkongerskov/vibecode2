@@ -2,6 +2,7 @@
 // custom /v1). Lists the active backend's /v1/models and resolves context length from
 // advertised metadata with AgentCore's ModelContextLengthResolver rules — never invents
 // a window when the server and the catalog both say nothing.
+import { validateLocalBackendURL } from '@modules/protocol'
 
 export interface BackendDefaults {
   kind: 'ollama' | 'unslothStudio' | 'lmStudio' | 'exo' | 'omlx' | 'custom'
@@ -55,19 +56,13 @@ export interface ProbeOptions {
  * slashes, append /v1 when missing (the protocol's BackendConfig.baseURL includes /v1).
  */
 export function normalizeBaseURL(raw: string): string | null {
-  const trimmed = raw.trim()
-  if (!trimmed) return null
-  let parsed: URL
-  try {
-    parsed = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`)
-  } catch {
-    return null
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
-  if (!parsed.hostname) return null
-  let path = parsed.pathname.replace(/\/+$/, '')
-  if (!/\/v1$/i.test(path)) path = `${path}/v1`
-  return `${parsed.protocol}//${parsed.host}${path}`
+  return validateLocalBackendURL(raw).baseURL ?? null
+}
+
+/** Why a base URL is refused (null when it is a usable local/LAN endpoint). */
+export function backendURLProblem(raw: string): string | null {
+  const verdict = validateLocalBackendURL(raw)
+  return verdict.ok ? null : (verdict.reason ?? 'Not a local backend URL.')
 }
 
 export function modelsEndpoint(baseURL: string): string {
@@ -188,9 +183,17 @@ async function refusalMessage(response: Response): Promise<string> {
 /** Connection test: GET {baseURL}/models with a short timeout; never throws. */
 export async function probeModels(rawBaseURL: string, options: ProbeOptions = {}): Promise<ModelsProbe> {
   const probedAt = Date.now()
-  const baseURL = normalizeBaseURL(rawBaseURL)
+  const verdict = validateLocalBackendURL(rawBaseURL)
+  const baseURL = verdict.baseURL ?? null
   if (!baseURL) {
-    return { ok: false, baseURL: rawBaseURL, models: [], latencyMs: 0, probedAt, error: 'Base URL must be an http(s) URL' }
+    return {
+      ok: false,
+      baseURL: rawBaseURL,
+      models: [],
+      latencyMs: 0,
+      probedAt,
+      error: verdict.reason ?? 'Base URL must be an http(s) URL'
+    }
   }
   const fetchImpl = options.fetchImpl ?? fetch
   const timeoutMs = options.timeoutMs ?? 2500
@@ -202,7 +205,9 @@ export async function probeModels(rawBaseURL: string, options: ProbeOptions = {}
     const response = await fetchImpl(modelsEndpoint(baseURL), {
       method: 'GET',
       headers,
-      signal: AbortSignal.timeout(timeoutMs)
+      signal: AbortSignal.timeout(timeoutMs),
+      // A local URL must never bounce us to a cloud API (or leak a bearer key across a redirect).
+      redirect: 'error'
     })
     const latencyMs = Date.now() - started
     if (!response.ok) {

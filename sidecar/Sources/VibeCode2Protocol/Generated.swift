@@ -282,19 +282,31 @@ public enum ProtocolV0 {
         }
     }
 
+    public struct BrowserSettings: Codable, Sendable, Equatable {
+        public var enabled: Bool
+        public var allowedHosts: [String]
+
+        public init(enabled: Bool, allowedHosts: [String]) {
+            self.enabled = enabled
+            self.allowedHosts = allowedHosts
+        }
+    }
+
     public struct EngineSettings: Codable, Sendable, Equatable {
         public var tools: [ToolToggle]?
         public var hooks: [HookSpec]?
         public var skills: [SkillToggle]?
         public var mcp: [MCPServerSpec]?
         public var memory: MemorySettings?
+        public var browser: BrowserSettings?
 
-        public init(tools: [ToolToggle]? = nil, hooks: [HookSpec]? = nil, skills: [SkillToggle]? = nil, mcp: [MCPServerSpec]? = nil, memory: MemorySettings? = nil) {
+        public init(tools: [ToolToggle]? = nil, hooks: [HookSpec]? = nil, skills: [SkillToggle]? = nil, mcp: [MCPServerSpec]? = nil, memory: MemorySettings? = nil, browser: BrowserSettings? = nil) {
             self.tools = tools
             self.hooks = hooks
             self.skills = skills
             self.mcp = mcp
             self.memory = memory
+            self.browser = browser
         }
     }
 
@@ -316,14 +328,16 @@ public enum ProtocolV0 {
         public var skills: [SkillState]
         public var mcp: [MCPServerSpec]
         public var memory: MemorySettings
+        public var browser: BrowserSettings
         public var files: [EngineFile]
 
-        public init(tools: [ToolState], hooks: [HookSpec], skills: [SkillState], mcp: [MCPServerSpec], memory: MemorySettings, files: [EngineFile]) {
+        public init(tools: [ToolState], hooks: [HookSpec], skills: [SkillState], mcp: [MCPServerSpec], memory: MemorySettings, browser: BrowserSettings, files: [EngineFile]) {
             self.tools = tools
             self.hooks = hooks
             self.skills = skills
             self.mcp = mcp
             self.memory = memory
+            self.browser = browser
             self.files = files
         }
     }
@@ -354,8 +368,9 @@ public enum ProtocolV0 {
         public var effort: ThinkingEffort?
         public var rules: [PermissionRule]?
         public var engine: EngineSettings?
+        public var history: String?
 
-        public init(id: Int? = nil, sessionId: String, projectRoot: String, backend: BackendConfig, model: ModelSpec, permission: ExecutionMode, effort: ThinkingEffort? = nil, rules: [PermissionRule]? = nil, engine: EngineSettings? = nil) {
+        public init(id: Int? = nil, sessionId: String, projectRoot: String, backend: BackendConfig, model: ModelSpec, permission: ExecutionMode, effort: ThinkingEffort? = nil, rules: [PermissionRule]? = nil, engine: EngineSettings? = nil, history: String? = nil) {
             self.id = id
             self.sessionId = sessionId
             self.projectRoot = projectRoot
@@ -365,6 +380,7 @@ public enum ProtocolV0 {
             self.effort = effort
             self.rules = rules
             self.engine = engine
+            self.history = history
         }
     }
 
@@ -904,6 +920,25 @@ public enum ProtocolV0 {
         }
     }
 
+    public struct BrowserVisitEvent: Codable, Sendable, Equatable {
+        public var type: String = "browser.visit"
+        public var id: String
+        public var url: String
+        public var host: String
+        public var title: String
+        public var ok: Bool
+        public var detail: String?
+
+        public init(id: String, url: String, host: String, title: String, ok: Bool, detail: String? = nil) {
+            self.id = id
+            self.url = url
+            self.host = host
+            self.title = title
+            self.ok = ok
+            self.detail = detail
+        }
+    }
+
     public struct BackgroundJobCompletedEvent: Codable, Sendable, Equatable {
         public var type: String = "background.job.completed"
         public var taskId: String
@@ -933,6 +968,15 @@ public enum ProtocolV0 {
             self.summary = summary
             self.strippedUnknown = strippedUnknown
             self.strippedBanned = strippedBanned
+        }
+    }
+
+    public struct SessionHistoryEvent: Codable, Sendable, Equatable {
+        public var type: String = "session.history"
+        public var messages: String
+
+        public init(messages: String) {
+            self.messages = messages
         }
     }
 

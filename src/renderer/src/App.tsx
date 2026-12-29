@@ -5,6 +5,7 @@ import { DeskView, parseDeskQuery } from '@modules/session'
 import { Gallery, type Verbosity } from '@modules/transcript'
 import { galleryFixtures } from './gallery-fixtures'
 import { WorkspaceShell } from './shell/WorkspaceShell'
+import { UxStage } from './ux-stage'
 
 function useHashRoute(): string {
   const [hash, setHash] = useState(() => window.location.hash.replace(/^#\/?/, ''))
@@ -81,6 +82,8 @@ export function App() {
       )
     }
   }
+
+  if (path === 'ux') return <UxStage />
 
   if (path === 'empty') return <div className="vc-titlebar-drag" aria-hidden="true" />
 

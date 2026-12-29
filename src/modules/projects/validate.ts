@@ -3,7 +3,14 @@
 // validator: ids become file names, roots become git working directories, so each
 // payload is checked here before it reaches the store or a git command.
 import { isAbsolute, normalize } from 'node:path'
-import type { BackendConfig, BackendKind } from '@modules/protocol'
+import {
+  type BackendConfig,
+  type BackendKind,
+  type BrowserSettings,
+  MAX_BROWSER_HOSTS,
+  normalizedBrowserHost,
+  validateLocalBackendURL
+} from '@modules/protocol'
 import {
   ENGINE_HOOK_EVENTS,
   FONT_SCALES,
@@ -15,6 +22,7 @@ import {
   WORKSPACE_MODES_VERBOSE,
   type AppSettings,
   type BlockedEntry,
+  type BrowserVisitEntry,
   type ConversationFile,
   type EngineHookSpec,
   type EngineMcpServer,
@@ -94,7 +102,7 @@ export function sanitizeBackend(raw: unknown): BackendConfig | null {
   if (raw.apiKey !== undefined) return null
   if (raw.baseURL === undefined) return { kind }
   const url = trimmedString(raw.baseURL, 400)
-  if (!url || !/^https?:\/\//i.test(url)) return null
+  if (!url || !validateLocalBackendURL(url).ok) return null
   return { kind, baseURL: url }
 }
 
@@ -226,6 +234,10 @@ export function sanitizeConversation(raw: unknown, expectedId?: string): Convers
     blocks.push(block)
   }
   const savedAt = isFiniteNumber(raw.savedAt) ? raw.savedAt : Date.now()
+  if (raw.engineMessages !== undefined) {
+    if (typeof raw.engineMessages !== 'string' || raw.engineMessages.length > 25_000_000) return null
+    return { version: 1, id, savedAt, blocks, engineMessages: raw.engineMessages }
+  }
   return { version: 1, id, savedAt, blocks }
 }
 
@@ -413,6 +425,24 @@ export function sanitizeEngineMemory(raw: unknown): EngineMemorySettings | null 
   return { enabled, injectProjectMemory, consolidate }
 }
 
+/**
+ * Phase 9 browsing policy, mirroring `EnginePreferences.validatedBrowser`: a boolean and at most
+ * 60 hostnames, each normalised (trimmed, lowercased) and deduped. One bad host refuses the whole
+ * value — a half-saved allow-list is worse than none.
+ */
+export function sanitizeBrowserSettings(raw: unknown): BrowserSettings | null {
+  if (!isRecord(raw)) return null
+  if (typeof raw.enabled !== 'boolean') return null
+  if (!Array.isArray(raw.allowedHosts) || raw.allowedHosts.length > MAX_BROWSER_HOSTS) return null
+  const seen = new Set<string>()
+  for (const entry of raw.allowedHosts) {
+    const host = typeof entry === 'string' ? normalizedBrowserHost(entry) : null
+    if (!host) return null
+    seen.add(host)
+  }
+  return { enabled: raw.enabled, allowedHosts: [...seen].sort() }
+}
+
 /** One project's engine settings; anything malformed drops the whole entry. */
 export function sanitizeEngineSettings(raw: unknown): ProjectEngineSettings | null {
   if (!isRecord(raw)) return null
@@ -421,6 +451,8 @@ export function sanitizeEngineSettings(raw: unknown): ProjectEngineSettings | nu
   if (!tools || !skills) return null
   const memory = raw.memory === undefined ? null : sanitizeEngineMemory(raw.memory)
   if (raw.memory !== undefined && !memory) return null
+  const browser = raw.browser === undefined ? null : sanitizeBrowserSettings(raw.browser)
+  if (raw.browser !== undefined && !browser) return null
   if (raw.hooks !== undefined && (!Array.isArray(raw.hooks) || raw.hooks.length > MAX_ENGINE_HOOKS)) return null
   if (raw.mcp !== undefined && (!Array.isArray(raw.mcp) || raw.mcp.length > MAX_ENGINE_SERVERS)) return null
   const hooks: EngineHookSpec[] = []
@@ -440,7 +472,8 @@ export function sanitizeEngineSettings(raw: unknown): ProjectEngineSettings | nu
     skills,
     hooks,
     mcp,
-    memory: memory ?? { enabled: false, injectProjectMemory: true, consolidate: false }
+    memory: memory ?? { enabled: false, injectProjectMemory: true, consolidate: false },
+    browser: browser ?? { enabled: false, allowedHosts: [] }
   }
 }
 
@@ -527,6 +560,57 @@ export function sanitizeBlockedLog(raw: unknown): BlockedEntry[] {
   const out: BlockedEntry[] = []
   for (const item of raw.slice(0, MAX_BLOCKED)) {
     const entry = sanitizeBlockedEntry(item)
+    if (entry) out.push(entry)
+  }
+  return out
+}
+
+/* ── Browse log (Phase 9) ─────────────────────────────────────────────────────── */
+
+const MAX_BROWSE = 500
+
+/** One `browser.visit` as the desk logs it: the event plus the project folder and chat it ran in. */
+export function sanitizeBrowserVisitEntry(raw: unknown): BrowserVisitEntry | null {
+  if (!isRecord(raw)) return null
+  const id = trimmedString(raw.id, 120)
+  const timestamp = trimmedString(raw.timestamp, 60)
+  const projectRoot = sanitizeAbsolutePath(raw.projectRoot, 1000)
+  const host = trimmedString(raw.host, 253)
+  if (!id || !timestamp || !projectRoot || !host) return null
+  if (!Number.isFinite(Date.parse(timestamp))) return null
+  if (typeof raw.url !== 'string' || raw.url.length > 2000) return null
+  const url = raw.url.trim()
+  if (!/^https?:\/\//i.test(url)) return null
+  if (typeof raw.title !== 'string' || raw.title.length > 300) return null
+  if (typeof raw.ok !== 'boolean') return null
+  const entry: BrowserVisitEntry = {
+    id,
+    timestamp,
+    projectRoot,
+    url,
+    host: host.toLowerCase(),
+    title: raw.title.trim(),
+    ok: raw.ok
+  }
+  if (raw.sessionId !== undefined) {
+    const sessionId = sanitizeSessionId(raw.sessionId)
+    if (!sessionId) return null
+    entry.sessionId = sessionId
+  }
+  if (raw.detail !== undefined) {
+    const detail = trimmedString(raw.detail, 500)
+    if (!detail) return null
+    entry.detail = detail
+  }
+  return entry
+}
+
+/** A project's browse log, newest first — a bad row is dropped, not the whole file. */
+export function sanitizeBrowserLog(raw: unknown): BrowserVisitEntry[] {
+  if (!Array.isArray(raw)) return []
+  const out: BrowserVisitEntry[] = []
+  for (const item of raw.slice(0, MAX_BROWSE)) {
+    const entry = sanitizeBrowserVisitEntry(item)
     if (entry) out.push(entry)
   }
   return out

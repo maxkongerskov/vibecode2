@@ -38,14 +38,17 @@ function useClock(intervalMs: number): number {
 interface Restore {
   sessionId: string
   blocks: unknown[]
+  history?: string
 }
 
 type NoticeTone = 'ok' | 'err' | 'warn'
 
 interface DeskHostProps {
   controller: WorkspaceController
+  desk: DeskController
   session: WorkspaceSession
   initialBlocks: unknown[]
+  initialHistory?: string
   title: ReactNode
   onFirstMessage(text: string): void
   onReviewWorktree(): void
@@ -63,8 +66,10 @@ interface DeskHostProps {
 /** One chat's live desk: its own DeskController over the workspace mode store. */
 function DeskHost({
   controller,
+  desk,
   session,
   initialBlocks,
+  initialHistory,
   title,
   onFirstMessage,
   onReviewWorktree,
@@ -76,7 +81,6 @@ function DeskHost({
   onOpenPermissions,
   onBlocked
 }: DeskHostProps) {
-  const [desk] = useState(() => new DeskController({ storage: controller.modeStorage() }))
   // Freeze the connect inputs the chat was opened with. The desk checkpoints its active
   // model (and resolved backend) back into the session record; feeding those store
   // updates back in as connect inputs would restart the engine session mid-turn.
@@ -97,7 +101,8 @@ function DeskHost({
         modes: state.modes,
         backend: state.backend,
         activeModelId: state.activeModelId,
-        status: state.status
+        status: state.status,
+        engineHistory: state.engineHistory
       })
     }
     const unsubscribe = desk.subscribe(sync)
@@ -109,10 +114,11 @@ function DeskHost({
     <DeskView
       controller={desk}
       projectRoot={session.workdir}
+      mainCheckout={session.worktree ? session.projectRoot : null}
       modesKey={session.projectRoot}
       backend={opened.backend}
       modelId={opened.modelId}
-      restore={{ blocks: initialBlocks }}
+      restore={{ blocks: initialBlocks, ...(initialHistory ? { history: initialHistory } : {}) }}
       title={title}
       worktree={
         session.worktree
@@ -126,6 +132,13 @@ function DeskHost({
       onCapabilitiesReady={onCapabilitiesReady}
       onOpenPermissions={onOpenPermissions}
       onBlocked={onBlocked}
+      onBrowseVisit={(event) =>
+        controller.recordBrowseVisit({
+          ...event,
+          projectRoot: session.projectRoot,
+          sessionId: session.id
+        })
+      }
       hint="Local models only · this chat is saved on this Mac"
     />
   )
@@ -149,6 +162,30 @@ export function WorkspaceShell() {
   const inspectRef = useRef<(() => Promise<EngineReport | null>) | null>(null)
   const [report, setReport] = useState<EngineReport | null>(null)
   const [refreshing, setRefreshing] = useState(false)
+  // One live DeskController per chat for the whole shell lifetime: switching chats keeps
+  // background turns running and their checkpoints flowing into the store.
+  const desksRef = useRef(new Map<string, DeskController>())
+  const deskFor = useCallback(
+    (sessionId: string): DeskController => {
+      const existing = desksRef.current.get(sessionId)
+      if (existing) return existing
+      const desk = new DeskController({ storage: controller.modeStorage(), chatKey: sessionId })
+      desksRef.current.set(sessionId, desk)
+      desk.subscribe(() => {
+        const state = desk.getSnapshot()
+        controller.noteDeskState(sessionId, {
+          transcript: state.transcript,
+          modes: state.modes,
+          backend: state.backend,
+          activeModelId: state.activeModelId,
+          status: state.status,
+          engineHistory: state.engineHistory
+        })
+      })
+      return desk
+    },
+    [controller]
+  )
 
   useEffect(() => {
     void controller.load()
@@ -156,11 +193,13 @@ export function WorkspaceShell() {
 
   useEffect(() => {
     const onUnload = (): void => {
-      void controller.flush()
+      controller.flushSync()
     }
     window.addEventListener('beforeunload', onUnload)
     return () => {
       window.removeEventListener('beforeunload', onUnload)
+      for (const desk of desksRef.current.values()) desk.dispose()
+      desksRef.current.clear()
       controller.dispose()
     }
   }, [controller])
@@ -195,7 +234,12 @@ export function WorkspaceShell() {
     setRestore(null)
     void controller.getConversation(id).then((conversation) => {
       if (cancelled) return
-      setRestore({ sessionId: id, blocks: Array.isArray(conversation?.blocks) ? (conversation.blocks as unknown[]) : [] })
+      const history = conversation?.engineMessages
+      setRestore({
+        sessionId: id,
+        blocks: Array.isArray(conversation?.blocks) ? (conversation.blocks as unknown[]) : [],
+        ...(typeof history === 'string' && history.length > 0 ? { history } : {})
+      })
     })
     return () => {
       cancelled = true
@@ -279,9 +323,16 @@ export function WorkspaceShell() {
   const deleteActive = async (): Promise<void> => {
     if (!activeSession) return
     const title = activeSession.title
+    const cached = desksRef.current.get(activeSession.id)
     const ok = await controller.deleteSession(activeSession.id)
-    if (ok) notify(`Deleted “${title}”.`, 'ok')
-    else notify('Could not delete this chat — its worktree could not be removed.', 'err')
+    if (ok) {
+      if (cached) {
+        desksRef.current.delete(activeSession.id)
+        await cached.close().catch(() => undefined)
+        cached.dispose()
+      }
+      notify(`Deleted “${title}”.`, 'ok')
+    } else notify('Could not delete this chat — its worktree could not be removed.', 'err')
   }
 
   const removeProject = async (id: string): Promise<void> => {
@@ -453,8 +504,10 @@ export function WorkspaceShell() {
           <DeskHost
             key={activeSession.id}
             controller={controller}
+            desk={deskFor(activeSession.id)}
             session={activeSession}
             initialBlocks={restore?.blocks ?? []}
+            initialHistory={restore?.history}
             title={title}
             onFirstMessage={(text) => {
               void controller.noteFirstMessage(activeSession.id, text)
@@ -543,6 +596,7 @@ export function WorkspaceShell() {
           setSettingsOpen(false)
           setPermissionsOpen(true)
         }}
+        onClearBrowse={(root) => void controller.clearBrowse(root)}
       />
       {activeProject ? (
         <PermissionsSheet

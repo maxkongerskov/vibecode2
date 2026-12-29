@@ -5,7 +5,9 @@
 // persist to VibeCode2's store), a session-title node, the worktree chip and a restored
 // transcript; the legacy #/desk gate route still builds its own controller.
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import type { BackendConfig, EngineReport, EngineSettings, PermissionRule } from '@modules/protocol'
+import type { BackendConfig, EngineReport, EngineSettings, PermissionRule,
+  EventMessage
+} from '@modules/protocol'
 import { Badge, Icon } from '@modules/design-system'
 import { Composer } from '@modules/composer'
 import { HudPill, StateLine, isInstrumentActive } from '@modules/instrument'
@@ -23,11 +25,15 @@ export interface DeskWorktreeView {
 
 export interface DeskRestore {
   blocks: unknown[]
+  /** Exact AgentCore ChatMessage JSON restored from the previous launch (Phase 6 resume). */
+  history?: string
 }
 
 export interface DeskViewProps {
   /** Where the sidecar runs: the session worktree when isolated, else the project folder. */
   projectRoot: string
+  /** The bound main checkout when this chat runs in a worktree (sandbox write fence). */
+  mainCheckout?: string | null
   /** Per-project mode memory key (the bound folder); defaults to projectRoot. */
   modesKey?: string
   backend: BackendConfig
@@ -57,6 +63,8 @@ export interface DeskViewProps {
   onOpenPermissions?(): void
   /** A denial happened: the shell records it in the workspace blocked log. */
   onBlocked?(entry: BlockedEntry): void
+  /** One browser visit happened (Phase 9 browse log). */
+  onBrowseVisit?(event: Extract<EventMessage, { type: 'browser.visit' }>): void
   hint?: ReactNode
   /** Called after a message is accepted (the shell titles an untitled chat from it). */
   onFirstMessage?(text: string): void
@@ -75,6 +83,7 @@ function useLiveClock(active: boolean): number {
 
 export function DeskView({
   projectRoot,
+  mainCheckout,
   modesKey,
   backend,
   modelId,
@@ -92,6 +101,7 @@ export function DeskView({
   onRulesChange,
   onOpenPermissions,
   onBlocked,
+  onBrowseVisit,
   hint = 'Phase 7 gate · live desk · local models only',
   onFirstMessage
 }: DeskViewProps) {
@@ -110,7 +120,9 @@ export function DeskView({
   const state = useSyncExternalStore(ctrl.subscribe, ctrl.getSnapshot, ctrl.getSnapshot)
   const [draft, setDraft] = useState('')
   const rootRef = useRef<string | null>(null)
-  const restoreRef = useRef<unknown[] | undefined>(restore?.blocks)
+  const restoreRef = useRef<DeskRestore | undefined>(restore)
+  const blockedBrowseRef = useRef(onBrowseVisit)
+  blockedBrowseRef.current = onBrowseVisit
   const rulesRef = useRef<string | null>(null)
   const firstMessageRef = useRef(onFirstMessage)
   firstMessageRef.current = onFirstMessage
@@ -122,7 +134,8 @@ export function DeskView({
     restoreRef.current = undefined
     if (changedRoot) {
       // The session moved into (or out of) its worktree: reconnect on the new folder
-      // but keep the conversation that is on screen.
+      // but keep the conversation that is on screen and the engine's own message history.
+      const history = ctrl.getSnapshot().engineHistory
       void ctrl.connect({
         projectRoot,
         modesKey,
@@ -130,6 +143,8 @@ export function DeskView({
         modelId,
         resetModes,
         preserveTranscript: true,
+        ...(mainCheckout !== undefined ? { mainCheckout } : {}),
+        ...(history ? { history } : {}),
         ...(rules ? { rules } : {}),
         ...(engine ? { engine } : {})
       })
@@ -141,7 +156,9 @@ export function DeskView({
       backend,
       modelId,
       resetModes,
-      ...(pendingRestore ? { restoreBlocks: pendingRestore } : {}),
+      ...(pendingRestore?.blocks ? { restoreBlocks: pendingRestore.blocks } : {}),
+      ...(pendingRestore?.history ? { history: pendingRestore.history } : {}),
+      ...(mainCheckout !== undefined ? { mainCheckout } : {}),
       ...(rules ? { rules } : {}),
       ...(engine ? { engine } : {})
     })
@@ -151,8 +168,16 @@ export function DeskView({
   // Rules edited while the session runs: push permissions.set (never reconnect).
   useEffect(() => {
     ctrl.setBlockedSink((entry) => blockedRef.current?.(entry))
-    return () => ctrl.setBlockedSink(null)
-  }, [ctrl])
+    ctrl.setBrowseSink((event) => blockedBrowseRef.current?.(event))
+    return () => {
+      // A shell-owned controller may outlive this mount (cached chats keep running);
+      // keep the last sink bound so background denials still land in the workspace log.
+      if (controller === undefined) {
+        ctrl.setBlockedSink(null)
+        ctrl.setBrowseSink(null)
+      }
+    }
+  }, [ctrl, controller])
 
   const serializedRules = JSON.stringify(rules ?? [])
   useEffect(() => {

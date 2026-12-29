@@ -2,11 +2,21 @@
 // sessions with the composer's modes, turns renderer commands into protocol/v0 requests,
 // and the next turn's request/events reflect the chip that changed. Uses the real
 // vibecode2-headless binary against the scripted OpenAI-compatible mock backend.
-import { existsSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { kindOf, type ServerMessage } from '@modules/protocol'
-import { EngineHost, SidecarChannel, sanitizeCommand, sanitizeStartInput } from '@modules/engine-bridge'
+import {
+  DirectSandboxRuntime,
+  EngineHost,
+  EngineSessionPool,
+  SidecarChannel,
+  buildSandboxProfile,
+  sanitizeCommand,
+  sanitizeStartInput
+} from '@modules/engine-bridge'
+import { validateLocalBackendURL } from '@modules/protocol'
 import { startMockModel, type MockReply } from './helpers/mock-model'
 import { makeProject, sidecarBinary } from './helpers/sidecar-harness'
 
@@ -110,6 +120,28 @@ describe('sanitizeStartInput', () => {
     expect(sanitizeStartInput({ ...valid, model: { id: 'm', supportsTools: 'yes' } })).toBeNull()
     expect(sanitizeStartInput({ ...valid, permission: 'admin' })).toBeNull()
     expect(sanitizeStartInput({ ...valid, effort: 'turbo' })).toBeNull()
+  })
+
+  it('keeps chatKey, history and mainCheckout, and refuses public cloud endpoints', () => {
+    expect(
+      sanitizeStartInput({
+        ...valid,
+        chatKey: 'chat-1',
+        history: '[{"role":"user","content":"hi"}]',
+        mainCheckout: '/tmp/project'
+      })
+    ).toMatchObject({ chatKey: 'chat-1', history: '[{"role":"user","content":"hi"}]', mainCheckout: '/tmp/project' })
+    expect(sanitizeStartInput({ ...valid, backend: { kind: 'custom', baseURL: 'https://api.openai.com/v1' } })).toBeNull()
+    expect(sanitizeStartInput({ ...valid, backend: { kind: 'custom', baseURL: 'https://example.com/v1' } })).toBeNull()
+    expect(sanitizeStartInput({ ...valid, mainCheckout: 'relative' })).toBeNull()
+    expect(sanitizeStartInput({ ...valid, history: 42 })).toBeNull()
+    // Local-only policy: loopback, LAN names and private addresses stay usable; cloud hosts refuse.
+    expect(validateLocalBackendURL('http://127.0.0.1:11434/v1').ok).toBe(true)
+    expect(validateLocalBackendURL('http://studio.local:8888').baseURL).toBe('http://studio.local:8888/v1')
+    expect(validateLocalBackendURL('http://192.168.1.20:1234/v1').ok).toBe(true)
+    expect(validateLocalBackendURL('https://api.openai.com/v1').ok).toBe(false)
+    expect(validateLocalBackendURL('https://openrouter.ai/api/v1').ok).toBe(false)
+    expect(validateLocalBackendURL('http://example.com/v1').ok).toBe(false)
   })
 
   it('refuses a backend key from the renderer: only main may attach one', () => {
@@ -400,6 +432,147 @@ describe('EngineHost + the real sidecar', () => {
       expect(started.code).toBe('transport')
     } finally {
       host.dispose()
+    }
+  })
+})
+
+describe('sandbox profile and multi-session pool', () => {
+  it('builds a Seatbelt profile that hides untrusted config files and fences the main checkout', () => {
+    const profile = buildSandboxProfile({
+      workdir: '/tmp/vc2-worktree',
+      mainCheckout: '/tmp/vc2-main',
+      engineHome: '/tmp/vc2-store/engine',
+      storeDir: '/tmp/vc2-store'
+    })
+    expect(profile).toContain('(deny file-read-data file-read-metadata')
+    expect(profile).toContain('\\\\.mcp\\\\.json$')
+    expect(profile).toContain('\\\\.claude/settings\\\\.json$')
+    expect(profile).toContain('\\\\.agentos/permissions\\\\.json$')
+    expect(profile).toContain('(subpath "/tmp/vc2-worktree")')
+    expect(profile).toContain('(deny file-write* file-write-create (subpath "/tmp/vc2-main"))')
+  })
+
+  it('runs an approved shell command through the sandboxed sidecar and writes inside the project', async () => {
+    const project = makeProject()
+    const mock = await startMockModel('mock-model', [
+      SHELL_TOUCH('SANDBOX_OK'),
+      { chunks: [{ content: 'Touched.' }, { finish: 'stop' }] }
+    ])
+    const sink = eventSink()
+    const storeDir = mkdtempSync(join(tmpdir(), 'vibecode2-sandbox-test-'))
+    const host = new EngineHost({
+      binaryPath: sidecarBinary(),
+      clientVersion: '0.0.1',
+      sandbox: { storeDir },
+      onEvent: sink.onEvent,
+      onExit: sink.onExit
+    })
+    try {
+      expect(
+        await host.start({
+          sessionId: 's-sandbox',
+          projectRoot: project.root,
+          backend: { kind: 'custom', baseURL: mock.url },
+          model: { id: 'mock-model' },
+          permission: 'build'
+        })
+      ).toMatchObject({ ok: true })
+      expect(await host.command({ type: 'user.message', text: 'touch it' })).toMatchObject({ ok: true })
+      const requested = await sink.wait('approval.requested')
+      expect(await host.command({ type: 'approval.decision', requestId: requested.id, decision: 'once' })).toEqual({ ok: true })
+      await sink.wait('turn.finished')
+      const result = sink.events.find((message) => message.type === 'tool.result')
+      console.log('SANDBOX SHELL RESULT', JSON.stringify(result).slice(0, 600))
+      expect(result).toMatchObject({ result: { isError: false } })
+      expect(existsSync(join(project.root, 'SANDBOX_OK'))).toBe(true)
+      expect(await host.command({ type: 'close' })).toEqual({ ok: true })
+    } finally {
+      host.dispose()
+      await mock.close()
+      project.cleanup()
+      rmSync(storeDir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps two chat keys on independent sidecars and isolates their events', async () => {
+    const projectA = makeProject()
+    const projectB = makeProject()
+    const mockA = await startMockModel('mock-a', [{ chunks: [{ content: 'Answer from A.' }, { finish: 'stop' }] }])
+    const mockB = await startMockModel('mock-b', [
+      { chunks: [{ content: 'Answer from B.' }, { finish: 'stop' }] },
+      { chunks: [{ content: 'B again.' }, { finish: 'stop' }] }
+    ])
+    const events = new Map<string, ServerMessage[]>()
+    const exits: string[] = []
+    const storeDir = mkdtempSync(join(tmpdir(), 'vibecode2-pool-test-'))
+    const pool = new EngineSessionPool({
+      binaryPath: sidecarBinary(),
+      clientVersion: '0.0.1',
+      sandboxRuntimeFactory: () => new DirectSandboxRuntime({ storeDir }),
+      onEvent: (chatKey, message) => {
+        const list = events.get(chatKey) ?? []
+        list.push(message)
+        events.set(chatKey, list)
+      },
+      onExit: (chatKey) => exits.push(chatKey)
+    })
+    try {
+      expect(
+        await pool.start('chat-a', {
+          sessionId: 's-a',
+          projectRoot: projectA.root,
+          backend: { kind: 'custom', baseURL: mockA.url },
+          model: { id: 'mock-a' },
+          permission: 'build'
+        })
+      ).toMatchObject({ ok: true })
+      expect(
+        await pool.start('chat-b', {
+          sessionId: 's-b',
+          projectRoot: projectB.root,
+          backend: { kind: 'custom', baseURL: mockB.url },
+          model: { id: 'mock-b' },
+          permission: 'build'
+        })
+      ).toMatchObject({ ok: true })
+      expect(pool.stats().sessions).toBe(2)
+
+      expect(await pool.command('chat-a', { type: 'user.message', text: 'hello A' })).toMatchObject({ ok: true })
+      expect(await pool.command('chat-b', { type: 'user.message', text: 'hello B' })).toMatchObject({ ok: true })
+      const deadline = Date.now() + 20_000
+      const done = (key: string): boolean =>
+        (events.get(key) ?? []).some((message) => message.type === 'turn.finished')
+      while (Date.now() < deadline && !(done('chat-a') && done('chat-b'))) {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      expect(done('chat-a')).toBe(true)
+      expect(done('chat-b')).toBe(true)
+      const textA = JSON.stringify(events.get('chat-a') ?? [])
+      const textB = JSON.stringify(events.get('chat-b') ?? [])
+      expect(textA).toContain('Answer from A.')
+      expect(textA).not.toContain('Answer from B.')
+      expect(textB).toContain('Answer from B.')
+      expect(textB).not.toContain('Answer from A.')
+      // Closing chat A leaves chat B alive and able to take its next turn.
+      await pool.close('chat-a')
+      expect(pool.stats().sessions).toBe(1)
+      expect(await pool.command('chat-a', { type: 'cancel' })).toMatchObject({ ok: false, code: 'transport' })
+      expect(await pool.command('chat-b', { type: 'user.message', text: 'again B' })).toMatchObject({ ok: true })
+      const deadline2 = Date.now() + 20_000
+      let finishes = (events.get('chat-b') ?? []).filter((message) => message.type === 'turn.finished').length
+      while (Date.now() < deadline2 && finishes < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        finishes = (events.get('chat-b') ?? []).filter((message) => message.type === 'turn.finished').length
+      }
+      expect(finishes).toBe(2)
+      expect(JSON.stringify(events.get('chat-b') ?? [])).toContain('B again.')
+    } finally {
+      pool.dispose()
+      await mockA.close()
+      await mockB.close()
+      projectA.cleanup()
+      projectB.cleanup()
+      rmSync(storeDir, { recursive: true, force: true })
     }
   })
 })

@@ -9,6 +9,9 @@ import { runModesSmoke } from './desk-smoke'
 import { runPermissionsSmoke } from './permissions-smoke'
 import { runSettingsSmoke } from './settings-smoke'
 import { runSessionsSmoke } from './sessions-smoke'
+import { runBrowserSmoke } from './browser-smoke'
+import { runUxSmoke } from './ux-smoke'
+import { runLiveSmoke } from './live-smoke'
 import type { EngineCommand } from '@modules/engine-bridge'
 
 app.setName('VibeCode2')
@@ -22,7 +25,10 @@ const isSmoke =
   smokeMode === 'modes' ||
   smokeMode === 'sessions' ||
   smokeMode === 'permissions' ||
-  smokeMode === 'settings'
+  smokeMode === 'settings' ||
+  smokeMode === 'browser' ||
+  smokeMode === 'ux' ||
+  smokeMode === 'live'
 const smokeRoute: string | undefined =
   smokeMode === '1'
     ? 'empty'
@@ -34,7 +40,9 @@ const smokeRoute: string | undefined =
           ? 'instrument'
           : smokeMode === 'modes'
             ? 'desk'
-            : undefined
+            : smokeMode === 'ux'
+              ? 'ux'
+              : undefined
 
 /**
  * Window background comes from the design tokens, not a second hard-coded colour:
@@ -68,16 +76,35 @@ function createWindow(): BrowserWindow {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true
+      sandbox: true,
+      // Keep stream cadence alive while the window is in the background.
+      backgroundThrottling: false
     }
   })
 
   win.once('ready-to-show', () => win.show())
 
-  // Nothing in VibeCode2 opens a second browser window; links go to the system browser.
+  // Nothing in VibeCode2 opens a second browser window; downloadable links go to the
+  // system browser only after a scheme check, and in-page navigation away from the
+  // shipped page is refused. Privileged renderer never leaves its own document.
+  const openExternalSafely = (raw: string): void => {
+    try {
+      const url = new URL(raw)
+      if (url.protocol === 'http:' || url.protocol === 'https:' || url.protocol === 'mailto:') {
+        void shell.openExternal(url.toString())
+      }
+    } catch {
+      // malformed or relative link: ignore
+    }
+  }
   win.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url)
+    openExternalSafely(url)
     return { action: 'deny' }
+  })
+  win.webContents.on('will-navigate', (event, url) => {
+    if (url === win.webContents.getURL()) return
+    event.preventDefault()
+    openExternalSafely(url)
   })
 
   if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
@@ -430,9 +457,19 @@ const smokeCommands: EngineCommand[] = []
 let smokeScratchStore: string | null = null
 
 void app.whenReady().then(() => {
+  // VibeCode2's own store: conversations, settings, per-project mode memory. Smokes and
+  // tests point VIBECODE2_STORE_DIR at a scratch folder so they never touch the real one;
+  // a smoke that brings none gets a throwaway store under the temp dir.
+  let storeDir = process.env.VIBECODE2_STORE_DIR ?? app.getPath('userData')
+  if (!process.env.VIBECODE2_STORE_DIR && isSmoke) {
+    smokeScratchStore = join(tmpdir(), `vibecode2-smoke-store-${process.pid}`)
+    storeDir = smokeScratchStore
+  }
+  void ensureStoreDir(storeDir)
   engineIpc = registerEngineIpc({
     appPath: app.getAppPath(),
     clientVersion: app.getVersion(),
+    storeDir,
     getWindow: () => BrowserWindow.getAllWindows()[0] ?? null,
     ...(smokeMode === 'modes' ? { onCommand: (command: EngineCommand) => smokeCommands.push(command) } : {}),
     // Keys live in the workspace store, created just below; the engine IPC is only asked once a
@@ -443,21 +480,12 @@ void app.whenReady().then(() => {
       set: (kind, key) => workspaceIpc?.apiKeys.set(kind, key) ?? false
     }
   })
-  // VibeCode2's own store: conversations, settings, per-project mode memory. Smokes and
-  // tests point VIBECODE2_STORE_DIR at a scratch folder so they never touch the real one;
-  // a smoke that brings none gets a throwaway store under the temp dir.
-  let storeDir = process.env.VIBECODE2_STORE_DIR ?? app.getPath('userData')
-  if (!process.env.VIBECODE2_STORE_DIR && isSmoke) {
-    smokeScratchStore = join(tmpdir(), `vibecode2-smoke-store-${process.pid}`)
-    storeDir = smokeScratchStore
-  }
-  void ensureStoreDir(storeDir)
   const smokePick = process.env.VIBECODE2_SMOKE_PICK
   workspaceIpc = registerWorkspaceIpc({
     storeDir,
     getWindow: () => BrowserWindow.getAllWindows()[0] ?? null,
     ...(process.env.VIBECODE2_EXPORT_DIR ? { defaultExportDir: process.env.VIBECODE2_EXPORT_DIR } : {}),
-    ...((smokeMode === 'sessions' || smokeMode === 'permissions' || smokeMode === 'settings') && smokePick
+    ...((smokeMode === 'sessions' || smokeMode === 'permissions' || smokeMode === 'settings' || smokeMode === 'browser') && smokePick
       ? { pickFolder: () => smokePick }
       : {})
   })
@@ -479,7 +507,13 @@ void app.whenReady().then(() => {
                     ? runPermissionsSmoke(win)
                     : smokeMode === 'settings'
                       ? runSettingsSmoke(win)
-                      : runSmoke(win)
+                      : smokeMode === 'browser'
+                        ? runBrowserSmoke(win)
+                        : smokeMode === 'ux'
+                          ? runUxSmoke(win)
+                          : smokeMode === 'live'
+                            ? runLiveSmoke(win)
+                            : runSmoke(win)
       )
     })
   }

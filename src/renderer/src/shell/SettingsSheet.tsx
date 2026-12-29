@@ -22,6 +22,7 @@ import {
   type WorkspaceState
 } from '@modules/session'
 import {
+  BrowserPanel,
   HooksPanel,
   McpPanel,
   MemoryPanel,
@@ -37,6 +38,7 @@ export type SettingsGroup =
   | 'skills'
   | 'mcp'
   | 'memory'
+  | 'browser'
   | 'permissions'
   | 'appearance'
   | 'shortcuts'
@@ -59,6 +61,7 @@ export interface SettingsSheetProps {
   onFontScale(scale: WorkspaceFontScale): void
   onModelContext(modelId: string, tokens: number | null): void
   onOpenPermissions(): void
+  onClearBrowse(projectRoot: string): void
 }
 
 const THEMES: { id: ThemeChoice; label: string; hint: string }[] = [
@@ -108,6 +111,7 @@ const GROUPS: GroupMeta[] = [
   { id: 'skills', label: 'Skills', icon: 'bolt', needsProject: true },
   { id: 'mcp', label: 'MCP', icon: 'external', needsProject: true },
   { id: 'memory', label: 'Memory', icon: 'focus', needsProject: true },
+  { id: 'browser', label: 'Browser', icon: 'external', needsProject: true },
   {
     id: 'permissions',
     label: 'Permissions',
@@ -153,7 +157,8 @@ export function SettingsSheet({
   onTheme,
   onFontScale,
   onModelContext,
-  onOpenPermissions
+  onOpenPermissions,
+  onClearBrowse
 }: SettingsSheetProps) {
   const toast = useToast()
   const [group, setGroup] = useState<SettingsGroup>('connection')
@@ -174,7 +179,10 @@ export function SettingsSheet({
     projectRoot,
     onChange: onEngineChange,
     onRefresh: onRefreshCapabilities,
-    refreshing
+    refreshing,
+    browse: state.browse[projectRoot] ?? [],
+    ...(state.browseLogPath[projectRoot] ? { browseLogPath: state.browseLogPath[projectRoot] } : {}),
+    onClearBrowse: () => onClearBrowse(projectRoot)
   }
 
   // The endpoint field follows the stored choice; a probe result belongs to the endpoint it ran on.
@@ -501,6 +509,8 @@ export function SettingsSheet({
         return <McpPanel {...panelProps} />
       case 'memory':
         return <MemoryPanel {...panelProps} />
+      case 'browser':
+        return <BrowserPanel {...panelProps} />
       case 'permissions':
         return (
           <>

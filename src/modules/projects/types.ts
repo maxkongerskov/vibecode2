@@ -4,6 +4,7 @@
 import { HOOK_EVENTS, MCP_TRANSPORTS as PROTOCOL_MCP_TRANSPORTS } from '@modules/protocol'
 import type {
   BackendConfig,
+  BrowserSettings as ProtocolBrowserSettings,
   HookEventName,
   HookSpec as ProtocolHookSpec,
   MCPServerSpec as ProtocolMCPServerSpec,
@@ -89,6 +90,8 @@ export interface ConversationFile {
   savedAt: number
   /** Transcript blocks exactly as the renderer folded them (validated structurally). */
   blocks: unknown[]
+  /** Exact AgentCore ChatMessage JSON after the last turn (Phase 6 resume). */
+  engineMessages?: string
 }
 
 /** AgentCore permissions.json v1 rule kind (Phase 7 — rule editor). */
@@ -116,12 +119,32 @@ export interface BlockedEntry {
   sessionId?: string
 }
 
+/**
+ * One page visit the sidecar's browser made (or refused), as the desk logs it per bound project.
+ * Mirrors the `browser.visit` event with the project and chat it happened in.
+ */
+export interface BrowserVisitEntry {
+  id: string
+  timestamp: string
+  /** Bound project folder — the key of the per-project browse log file. */
+  projectRoot: string
+  sessionId?: string
+  url: string
+  host: string
+  title: string
+  /** False for a refused navigation (host off the allow-list) or a load that failed. */
+  ok: boolean
+  detail?: string
+}
+
 /* ── Engine settings per project (Phase 8) ─────────────────────────────────────── */
 
 /** A hook VibeCode2 wrote; the sidecar materialises these into its own hooks file. */
 export type EngineHookSpec = ProtocolHookSpec
 export type EngineMcpServer = ProtocolMCPServerSpec
 export type EngineMemorySettings = ProtocolMemorySettings
+/** Phase 9 browsing policy: off by default, and a host must be listed to load at all. */
+export type EngineBrowserSettings = ProtocolBrowserSettings
 
 /** Ordered vocabularies, taken from the protocol enums so store and desk cannot drift apart. */
 export const ENGINE_HOOK_EVENTS = HOOK_EVENTS
@@ -139,6 +162,7 @@ export interface ProjectEngineSettings {
   skills: Record<string, boolean>
   mcp: EngineMcpServer[]
   memory: EngineMemorySettings
+  browser: EngineBrowserSettings
 }
 
 /**
@@ -152,8 +176,18 @@ export const DEFAULT_ENGINE_MEMORY: EngineMemorySettings = {
   consolidate: false
 }
 
+/** Browsing is off for every project until its settings switch it on (Phase 9). */
+export const DEFAULT_ENGINE_BROWSER: EngineBrowserSettings = { enabled: false, allowedHosts: [] }
+
 export function defaultEngineSettings(): ProjectEngineSettings {
-  return { tools: {}, hooks: [], skills: {}, mcp: [], memory: { ...DEFAULT_ENGINE_MEMORY } }
+  return {
+    tools: {},
+    hooks: [],
+    skills: {},
+    mcp: [],
+    memory: { ...DEFAULT_ENGINE_MEMORY },
+    browser: { ...DEFAULT_ENGINE_BROWSER, allowedHosts: [] }
+  }
 }
 
 /** True when a project asks for nothing beyond the defaults — then the store keeps no entry. */
@@ -165,7 +199,9 @@ export function isDefaultEngineSettings(settings: ProjectEngineSettings): boolea
     settings.mcp.length === 0 &&
     settings.memory.enabled === DEFAULT_ENGINE_MEMORY.enabled &&
     settings.memory.injectProjectMemory === DEFAULT_ENGINE_MEMORY.injectProjectMemory &&
-    settings.memory.consolidate === DEFAULT_ENGINE_MEMORY.consolidate
+    settings.memory.consolidate === DEFAULT_ENGINE_MEMORY.consolidate &&
+    settings.browser.enabled === DEFAULT_ENGINE_BROWSER.enabled &&
+    settings.browser.allowedHosts.length === 0
   )
 }
 
@@ -181,8 +217,12 @@ export interface WorkspaceSnapshot {
   permissionRules: Record<string, PermissionRule[]>
   /** Newest-first recently-blocked log, capped in the store (Phase 7). */
   blocked: BlockedEntry[]
-  /** Per-project engine settings — tools, hooks, skills, MCP, memory (Phase 8). */
+  /** Per-project engine settings — tools, hooks, skills, MCP, memory, browser (Phase 8–9). */
   engineSettings: Record<string, ProjectEngineSettings>
+  /** Per-project browse log, newest first, keyed by bound project root (Phase 9). */
+  browse: Record<string, BrowserVisitEntry[]>
+  /** Where each bound project's browse log lives, keyed by bound project root. */
+  browseLogPath: Record<string, string>
 }
 
 export interface WorktreeFileChange {

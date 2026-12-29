@@ -10,7 +10,7 @@ telemetry.
 
 ## Status
 
-**Phase 8 — the settings desk.** `protocol/v0` (Phase 1) is
+**Phase 11 — packaged, with the Phase 9 browser and Phase 10 UX polish pass landed.** `protocol/v0` (Phase 1) is
 defined once in `protocol/v0/protocol.json` and generated into TypeScript and Swift; the
 `vibecode2-headless` sidecar drives the pinned `AgentCore` loop over NDJSON with
 deterministic fixtures under `fixtures/transcripts/`, and opens every named local
@@ -66,6 +66,39 @@ your settings, readable only by your user, attached by the main process to the p
 `session.start`, and never sent to the window again or written to a log. Without it the check
 says what the server said — `HTTP 401 — Not authenticated`.
 
+Phase 9 is the policy-gated browser sidecar: an off-screen, non-persistent `WKWebView`
+in the sidecar installs AgentCore's four browser verbs only when the project's browsing
+switch is on. Navigate and snapshot are reads against the project's exact host
+allow-list; click and type always raise a fresh approval row showing the selector and
+the typed text, with no remembered grant for page actions. Every attempt — allowed or
+refused — writes a `browser.visit` transcript row and this project's hashed browse log;
+Settings → Browser edits the switch, hosts and log. `npm run smoke:browser` proves the
+gate end to end against a page the smoke serves itself.
+
+Phase 10 is the UX/UI polish pass: streaming prose drains on `requestAnimationFrame`,
+thinking cards shimmer with live elapsed time and seal with *Thought for Ns*, plan steps
+settle in place with live progress, tool cards keep stable heights, and approvals are the
+hero card. Reduced motion collapses every animation. `npm run smoke:ux` plays one scripted
+multi-step turn and asserts zero mid-turn block remounts, one breathing caret settling to
+zero, live task progress, mode/theme screenshots and reduced-motion collapse.
+
+Also landed in the same pass (see `docs/ARCHITECTURE-REVIEW.md`): Plan-mode mutation
+blocking through `ask` rules, Seatbelt-fenced sidecars with hidden repo MCP/Claude
+config and `CFFIXED_USER_HOME` engine isolation, a per-chat `EngineSessionPool` with
+keyed event routing, exact engine-history resume (`session.start.history` /
+`session.history`), a default-deny local-only backend URL policy, synchronous final
+checkpoints, non-mutating worktree review, hashed browse logs and enforced ESLint module
+sides.
+
+Phase 11 is packaging: `npm run package` builds the release sidecar, assembles
+`dist/VibeCode2.app` from the local Electron template, bundles `out/` and the sidecar under
+`Contents/Resources`, sets `dev.max.vibecode2`, ad-hoc signs locally (or signs with a
+Developer ID SHA-1 supplied in `VIBECODE2_SIGN_IDENTITY`), notarizes only with credentials,
+creates the DMG and writes `latest-mac.json` / `update-channel.json`. `npm run smoke:live`
+copies the packaged app into a clean temp folder, verifies its signature and takes one live
+turn on the local Unsloth Studio or Ollama model (the Studio Qwen4 gate passed).
+
+
 ## Documents
 
 - [DIRECTION.md](./DIRECTION.md) — purpose, visual system, the instrument, modes. *Design authority.*
@@ -87,7 +120,16 @@ npm run smoke:modes    # build, open #/desk against the real sidecar + scripted 
 npm run smoke:sessions # build, two Electron launches over one scratch store: create → chat → quit → relaunch → review → merge
 npm run smoke:permissions # build, drive ask-first → allow/deny → rule written → plan refusal → permissions sheet, over the real sidecar
 npm run smoke:settings # build, drive the settings sheet → tools/hooks/skills/MCP/memory, and prove it on the wire and on disk
+npm run smoke:browser  # build, drive the Phase-9 browser gate (navigate/snapshot/click/type approvals, refusal, browse log) in dark theme
+npm run smoke:ux       # build, play the Phase-10 scripted stream, reduced motion, and capture mode/theme screenshots
+npm run package        # release sidecar + dist/VibeCode2.app, ad-hoc (or Developer ID) signing, DMG + update manifest
+npm run smoke:live     # clean-install the packaged app and take one live turn on the local Unsloth Studio / Ollama model
 ```
+
+Packaging environment: set `VIBECODE2_SIGN_IDENTITY=<SHA-1>` (and `VIBECODE2_NOTARIZE=1`
+with `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD`) for Developer ID signing and
+notarization. Without credentials the local build is ad-hoc signed and the manifest records
+`signing: "ad-hoc", notarized: false` — nothing claims more than it did.
 
 Requires Node 22+ on macOS and `git` for project worktrees. The sidecar additionally needs
 Xcode and a Swift toolchain. The smokes that run the app shell use a throwaway store under

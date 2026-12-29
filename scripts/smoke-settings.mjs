@@ -22,7 +22,7 @@ const SMOKE_KEY = 'vk-smoke-0f3a9c7e2b-a5d1'
 const base = mkdtempSync(join(tmpdir(), 'vibecode2-settings-smoke-'))
 const storeDir = join(base, 'store')
 const projectDir = join(base, 'gate-folder')
-const engineHome = join(base, 'engine-home')
+const engineHome = join(storeDir, 'engine')
 const skillDir = join(projectDir, '.vibecoder', 'skills', 'smoke-skill')
 mkdirSync(storeDir, { recursive: true })
 mkdirSync(projectDir, { recursive: true })

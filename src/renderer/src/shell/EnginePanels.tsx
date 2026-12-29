@@ -23,6 +23,7 @@ import {
   EMPTY_MCP_DRAFT,
   HOOK_EVENT_CHOICES,
   MCP_TRANSPORT_CHOICES,
+  browserHostError,
   hookDraftError,
   hookId,
   hookSpecFromDraft,
@@ -34,13 +35,17 @@ import {
   removeMcp,
   upsertHook,
   upsertMcp,
+  withBrowser,
+  withBrowserHost,
   withHookEnabled,
   withMcpEnabled,
   withMemory,
   withSkill,
   withTool,
+  withoutBrowserHost,
   type HookDraft,
   type McpDraft,
+  type WorkspaceBrowserVisit,
   type WorkspaceEngineSettings
 } from '@modules/session'
 
@@ -54,6 +59,10 @@ export interface EnginePanelProps {
   onChange(next: WorkspaceEngineSettings): void
   onRefresh(): void
   refreshing: boolean
+  /** Phase 9: this project's browse log and where it lives. */
+  browse?: WorkspaceBrowserVisit[]
+  browseLogPath?: string
+  onClearBrowse?(): void
 }
 
 const TOOL_GROUPS: Record<string, string> = {
@@ -715,6 +724,167 @@ export function MemoryPanel({
         />
       ) : null}
       <RefreshRow onRefresh={onRefresh} refreshing={refreshing} />
+    </>
+  )
+}
+
+
+/* ── Browser (Phase 9) ──────────────────────────────────────────────────────── */
+
+export function BrowserPanel({
+  settings,
+  report,
+  onChange,
+  onRefresh,
+  refreshing,
+  browse = [],
+  browseLogPath,
+  onClearBrowse
+}: EnginePanelProps) {
+  const [draft, setDraft] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const hosts = settings.browser.allowedHosts
+  const addHost = (): void => {
+    const problem = browserHostError(draft, hosts)
+    if (problem) {
+      setError(problem)
+      return
+    }
+    onChange(withBrowserHost(settings, draft))
+    setDraft('')
+    setError(null)
+  }
+  return (
+    <>
+      <p className="vc-engine__note">
+        The browser lives in the sidecar, off-screen and non-persistent. Page text is
+        data: navigating and snapshotting never change anything, while click and type
+        refuse unless an approval row is answered. Only the hosts listed here load at
+        all, and every visit is written to this project&apos;s own browse log.
+      </p>
+      <Switch
+        label="Allow browsing in this project"
+        hint="Offers browser_navigate, browser_snapshot, browser_click and browser_type to the engine. Off hides all four."
+        checked={settings.browser.enabled}
+        onChange={(next) => onChange(withBrowser(settings, { enabled: next }))}
+      />
+      <div className="vc-engine__group">
+        <h4 className="vc-engine__subheading">Allowed hosts</h4>
+        {hosts.length === 0 ? (
+          <p className="vc-engine__empty" data-testid="browser-hosts-empty">
+            No hosts yet. An empty list allows nothing — add the sites this project may
+            visit by exact hostname.
+          </p>
+        ) : (
+          <ul className="vc-browser__hosts">
+            {hosts.map((host) => (
+              <li key={host} className="vc-engine__row" data-testid="browser-host-row" data-host={host}>
+                <span className="vc-engine__name">{host}</span>
+                <IconButton
+                  icon="trash"
+                  label={`Remove ${host}`}
+                  size="sm"
+                  data-testid="browser-host-remove"
+                  onClick={() => onChange(withoutBrowserHost(settings, host))}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="vc-engine__form-actions">
+          <label className="vc-engine__field vc-engine__field--wide">
+            <span>Add host</span>
+            <input
+              value={draft}
+              spellCheck={false}
+              placeholder="docs.python.org"
+              data-testid="browser-host-input"
+              onChange={(event) => {
+                setDraft(event.target.value)
+                if (error) setError(null)
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  addHost()
+                }
+              }}
+            />
+          </label>
+          <Button size="sm" icon="plus" onClick={addHost} data-testid="browser-host-add">
+            Add host
+          </Button>
+        </div>
+        {error ? (
+          <p className="vc-engine__error" data-testid="browser-host-error">
+            {error}
+          </p>
+        ) : null}
+      </div>
+      {report ? (
+        <p
+          className="vc-engine__count"
+          data-testid="browser-engine-state"
+          data-enabled={String(report.browser.enabled)}
+          data-hosts={report.browser.allowedHosts.join(',')}
+        >
+          Engine: browsing {report.browser.enabled ? 'on' : 'off'} ·{' '}
+          {report.browser.allowedHosts.length}{' '}
+          {report.browser.allowedHosts.length === 1 ? 'host' : 'hosts'}
+        </p>
+      ) : null}
+      <div className="vc-engine__group">
+        <h4 className="vc-engine__subheading">Browse log</h4>
+        {browseLogPath ? (
+          <div className="vc-engine__path">
+            <code data-testid="browser-log-path">{browseLogPath}</code>
+          </div>
+        ) : null}
+        {browse.length === 0 ? (
+          <p className="vc-engine__empty" data-testid="browser-log-empty">
+            No pages visited yet.
+          </p>
+        ) : (
+          <ul className="vc-browser__log">
+            {browse.slice(0, 40).map((entry) => (
+              <li
+                key={entry.id}
+                className={`vc-browser__logrow${entry.ok ? '' : ' is-refused'}`}
+                data-testid="browser-log-row"
+                data-ok={String(entry.ok)}
+                data-host={entry.host}
+              >
+                <span className="vc-browser__loghost">
+                  {entry.ok ? 'Visited' : 'Refused'} {entry.host}
+                </span>
+                <span className="vc-browser__logtitle">{entry.title || entry.detail || entry.url}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="vc-engine__toprow">
+          <Button
+            size="sm"
+            variant="quiet"
+            icon="trash"
+            disabled={browse.length === 0}
+            onClick={onClearBrowse}
+            data-testid="browser-log-clear"
+          >
+            Clear log
+          </Button>
+          <Button
+            size="sm"
+            variant="quiet"
+            icon="refresh"
+            disabled={refreshing}
+            onClick={onRefresh}
+            data-testid="engine-refresh"
+          >
+            {refreshing ? 'Asking the engine…' : 'Refresh from engine'}
+          </Button>
+        </div>
+      </div>
     </>
   )
 }

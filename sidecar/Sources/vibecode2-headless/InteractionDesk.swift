@@ -7,17 +7,36 @@ actor InteractionDesk {
     private var approvals: [UUID: CheckedContinuation<ShellApprovalDecision, Never>] = [:]
     private var questions: [UUID: CheckedContinuation<String, Never>] = [:]
     private var patches: [UUID: CheckedContinuation<PatchDecision, Never>] = [:]
+    /// Rows announced but not yet waited on, and the answers that arrived in that gap. The
+    /// browser gate announces its row on the main actor and only then awaits the desk here, so a
+    /// user (or a smoke) answering the instant the row appears can beat the waiter.
+    private var expectedApprovals: Set<UUID> = []
+    private var earlyDecisions: [UUID: ShellApprovalDecision] = [:]
+
+    /// Announce an approval row before `waitForApproval`, so a decision that arrives immediately
+    /// is stored for the waiter instead of being refused as unknown.
+    func expectApproval(_ id: UUID) {
+        expectedApprovals.insert(id)
+    }
 
     func waitForApproval(_ id: UUID) async -> ShellApprovalDecision {
-        await withCheckedContinuation { (continuation: CheckedContinuation<ShellApprovalDecision, Never>) in
+        if let early = earlyDecisions.removeValue(forKey: id) {
+            expectedApprovals.remove(id)
+            return early
+        }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<ShellApprovalDecision, Never>) in
             approvals[id] = continuation
         }
     }
 
-    /// Returns false when no approval with that id is pending.
+    /// Returns false when no approval with that id is pending or expected.
     func decide(_ id: UUID, _ decision: ShellApprovalDecision) -> Bool {
-        guard let continuation = approvals.removeValue(forKey: id) else { return false }
-        continuation.resume(returning: decision)
+        if let continuation = approvals.removeValue(forKey: id) {
+            continuation.resume(returning: decision)
+            return true
+        }
+        guard expectedApprovals.remove(id) != nil else { return false }
+        earlyDecisions[id] = decision
         return true
     }
 
@@ -55,6 +74,11 @@ actor InteractionDesk {
             continuation.resume(returning: .deny)
         }
         approvals.removeAll()
+        // A row announced but not yet waited on denies as well, so its waiter never hangs.
+        for id in expectedApprovals {
+            earlyDecisions[id] = .deny
+        }
+        expectedApprovals.removeAll()
         for (_, continuation) in questions {
             continuation.resume(returning: "")
         }

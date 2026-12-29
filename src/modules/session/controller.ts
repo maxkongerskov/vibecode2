@@ -6,6 +6,7 @@
 import type {
   ApprovalDecision,
   BackendConfig,
+  BrowserSettings,
   EngineReport,
   EngineSettings,
   EventMessage,
@@ -119,6 +120,8 @@ export interface DeskState {
   queued: string | null
   /** Last rejected command (send/cancel/approval); cleared by the next send. */
   lastError: string | null
+  /** Latest exact AgentCore message history sent by the sidecar (for relaunch resume). */
+  engineHistory: string | null
 }
 
 export interface DeskConnectInput {
@@ -137,6 +140,10 @@ export interface DeskConnectInput {
   engine?: EngineSettings
   /** Stored transcript blocks to restore instead of starting empty (Phase 6 relaunch). */
   restoreBlocks?: unknown[]
+  /** Exact AgentCore ChatMessage JSON restored from the previous launch (Phase 6 resume). */
+  history?: string
+  /** Main checkout of the project when this chat runs in an isolated worktree. */
+  mainCheckout?: string | null
   /** Keep the current transcript across a reconnect (e.g. switching into a worktree). */
   preserveTranscript?: boolean
 }
@@ -149,6 +156,10 @@ export interface DeskControllerOptions {
   sessionId?: () => string
   /** A denial happened (rule, plan gate, or a decision at the row) — Phase 7 blocked log. */
   onBlocked?: (entry: BlockedEntry) => void
+  /** Stable routing key for this controller's sidecar; defaults to a generated per-controller key. */
+  chatKey?: string
+  /** One `browser.visit` happened (Phase 9 per-project browse log). */
+  onBrowseVisit?: (event: Extract<EventMessage, { type: 'browser.visit' }>) => void
 }
 
 export interface DeskSendResult {
@@ -177,7 +188,8 @@ export function initialDeskState(): DeskState {
     engine: defaultDeskEngineState(),
     capabilities: null,
     queued: null,
-    lastError: null
+    lastError: null,
+    engineHistory: null
   }
 }
 
@@ -188,6 +200,7 @@ export interface DeskEngineState {
   skills: Record<string, boolean>
   mcp: MCPServerSpec[]
   memory: MemorySettings
+  browser: BrowserSettings
 }
 
 /**
@@ -202,7 +215,8 @@ export function defaultDeskEngineState(): DeskEngineState {
     hooks: [],
     skills: {},
     mcp: [],
-    memory: { enabled: false, injectProjectMemory: true, consolidate: false }
+    memory: { enabled: false, injectProjectMemory: true, consolidate: false },
+    browser: { enabled: false, allowedHosts: [] }
   }
 }
 
@@ -214,6 +228,7 @@ export function deskEngineStateFrom(settings: EngineSettings | undefined): DeskE
   if (settings.hooks) base.hooks = settings.hooks
   if (settings.mcp) base.mcp = settings.mcp
   if (settings.memory) base.memory = settings.memory
+  if (settings.browser) base.browser = { enabled: settings.browser.enabled, allowedHosts: [...settings.browser.allowedHosts] }
   return base
 }
 
@@ -228,7 +243,8 @@ export function engineSettingsFrom(state: DeskEngineState): EngineSettings {
       .map(([id, enabled]) => ({ id, enabled })),
     hooks: state.hooks,
     mcp: state.mcp,
-    memory: state.memory
+    memory: state.memory,
+    browser: state.browser
   }
 }
 
@@ -247,7 +263,10 @@ function patchToState(patch: EngineSettings, current: DeskEngineState): DeskEngi
       : current.skills,
     hooks: patch.hooks ?? current.hooks,
     mcp: patch.mcp ?? current.mcp,
-    memory: patch.memory ?? current.memory
+    memory: patch.memory ?? current.memory,
+    browser: patch.browser
+      ? { enabled: patch.browser.enabled, allowedHosts: [...patch.browser.allowedHosts] }
+      : current.browser
   }
 }
 
@@ -287,6 +306,11 @@ function newSessionId(): string {
   return `desk-${random}`
 }
 
+function newChatKey(): string {
+  const random = globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+  return `chat-${random}`
+}
+
 function connectionFrom(probe: { ok: boolean; latencyMs?: number; error?: string }): DeskConnection {
   if (!probe.ok) return { state: 'error', error: probe.error ?? 'Unreachable' }
   return probe.latencyMs !== undefined ? { state: 'ok', latencyMs: probe.latencyMs } : { state: 'ok' }
@@ -300,9 +324,11 @@ export class DeskController {
   private readonly now: () => number
   private readonly makeSessionId: () => string
   private blockedSink: ((entry: BlockedEntry) => void) | null
-  /** Drafts already sent to the blocked log, so one denial is recorded once. */
-  private readonly blockedSeen = new Set<string>()
+  private browseSink: ((event: Extract<EventMessage, { type: 'browser.visit' }>) => void) | null
+  private readonly chatKey: string
+  private readonly routeByKey: boolean
   private attached = false
+  private connectEpoch = 0
   private unsubscribers: Array<() => void> = []
   private commandChain: Promise<void> = Promise.resolve()
   private connectKey: string | null = null
@@ -314,6 +340,9 @@ export class DeskController {
     this.now = options.now ?? (() => Date.now())
     this.makeSessionId = options.sessionId ?? newSessionId
     this.blockedSink = options.onBlocked ?? null
+    this.browseSink = options.onBrowseVisit ?? null
+    this.chatKey = options.chatKey ?? newChatKey()
+    this.routeByKey = this.bridge?.chatKeyRouting === true
   }
 
   /**
@@ -322,6 +351,11 @@ export class DeskController {
    */
   setBlockedSink(sink: ((entry: BlockedEntry) => void) | null): void {
     this.blockedSink = sink
+  }
+
+  /** Where `browser.visit` events are logged for the project's browse log. */
+  setBrowseSink(sink: ((event: Extract<EventMessage, { type: 'browser.visit' }>) => void) | null): void {
+    this.browseSink = sink
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -351,8 +385,18 @@ export class DeskController {
   private attach(): void {
     if (this.attached || !this.bridge) return
     this.attached = true
-    this.unsubscribers.push(this.bridge.onEvent((message) => this.handleEvent(message)))
-    this.unsubscribers.push(this.bridge.onExit((info) => this.handleExit(info)))
+    this.unsubscribers.push(
+      this.bridge.onEvent((message, chatKey) => {
+        if (chatKey && chatKey !== this.chatKey) return
+        this.handleEvent(message)
+      })
+    )
+    this.unsubscribers.push(
+      this.bridge.onExit((info, chatKey) => {
+        if (chatKey && chatKey !== this.chatKey) return
+        this.handleExit(info)
+      })
+    )
   }
 
   /** Unsubscribe from engine events (the session itself is closed separately). */
@@ -377,7 +421,8 @@ export class DeskController {
 
   private async command(command: DeskCommand): Promise<DeskCommandResult> {
     if (!this.bridge) return { ok: false, code: 'transport', message: 'No engine bridge' }
-    return this.bridge.command(command)
+    const wire = this.routeByKey ? ({ ...command, chatKey: this.chatKey } as DeskCommand) : command
+    return this.bridge.command(wire)
   }
 
   /* ── Connect / disconnect ─────────────────────────────────────────────────── */
@@ -417,6 +462,7 @@ export class DeskController {
   private async runConnect(input: DeskConnectInput): Promise<boolean> {
     const bridge = this.bridge
     if (!bridge) return false
+    const epoch = ++this.connectEpoch
     const modesKey = input.modesKey ?? input.projectRoot
     const stored = input.modes ?? (input.resetModes ? { ...DEFAULT_MODES } : loadModes(this.storage, modesKey))
     const restored =
@@ -446,11 +492,13 @@ export class DeskController {
       transcript: restored,
       instrument: createInstrument(),
       queued: null,
-      lastError: null
+      lastError: null,
+      engineHistory: null
     })
     if (input.resetModes) saveModes(this.storage, modesKey, stored)
 
     const probe = await bridge.probe(rawURL, input.backend.kind)
+    if (epoch !== this.connectEpoch) return false
     const models = enrichModels(probe.models)
     const resolvedBackend: BackendConfig = probe.ok && probe.baseURL ? { ...input.backend, baseURL: probe.baseURL } : input.backend
     this.set({ models, connection: connectionFrom(probe), backend: resolvedBackend })
@@ -482,11 +530,15 @@ export class DeskController {
       backend: { ...resolvedBackend, baseURL: resolvedBackend.baseURL ?? rawURL },
       model: modelSpec(model),
       permission: modeFields.permission,
+      ...(this.routeByKey ? { chatKey: this.chatKey } : {}),
       ...(modeFields.effort !== undefined ? { effort: modeFields.effort } : {}),
       ...((input.rules ?? []).length > 0 ? { rules: input.rules } : {}),
-      ...(input.engine ? { engine: input.engine } : {})
+      ...(input.engine ? { engine: input.engine } : {}),
+      ...(input.history !== undefined ? { history: input.history } : {}),
+      ...(input.mainCheckout !== undefined ? { mainCheckout: input.mainCheckout } : {})
     }
     const started: DeskStartResult = await bridge.start(startInput)
+    if (epoch !== this.connectEpoch) return false
     if (!started.ok) {
       this.set({
         status: 'error',
@@ -718,13 +770,9 @@ export class DeskController {
     return null
   }
 
-  /** Hand one denial to the blocked log (deduped by a stable draft key). */
+  /** Hand one denial to the blocked log. Repeating the same denial later is a new entry. */
   private recordBlocked(draft: BlockedDraft): void {
     if (!this.blockedSink) return
-    const key = `${draft.tool}::${draft.subject}::${draft.reason}`
-    if (this.blockedSeen.has(key)) return
-    this.blockedSeen.add(key)
-    if (this.blockedSeen.size > 500) this.blockedSeen.clear()
     this.blockedSink(
       makeBlockedEntry(draft, {
         projectRoot: this.state.projectRoot,
@@ -747,6 +795,11 @@ export class DeskController {
     if (kindOf(message) !== 'event') return
     const event = message as EventMessage
     const stamp = this.now()
+    if (event.type === 'session.history') {
+      this.set({ engineHistory: event.messages })
+      return
+    }
+    if (event.type === 'browser.visit') this.browseSink?.(event)
     const transcript = applyEvent(this.state.transcript, event, stamp)
     const instrument = applyInstrumentEvent(this.state.instrument, event, stamp)
     if (transcript === this.state.transcript && instrument === this.state.instrument) return

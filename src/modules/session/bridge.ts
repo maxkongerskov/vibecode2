@@ -44,6 +44,12 @@ export interface DeskStartInput {
   rules?: PermissionRule[]
   /** Tools, hooks, skills, MCP and memory for this session. */
   engine?: EngineSettings
+  /** Exact AgentCore ChatMessage JSON restored from the previous launch (Phase 6 resume). */
+  history?: string
+  /** Main checkout this session branched from when isolated in a worktree. */
+  mainCheckout?: string | null
+  /** Chat key main uses to keep independent sidecars apart. */
+  chatKey?: string
 }
 
 export interface DeskStartResult {
@@ -54,7 +60,7 @@ export interface DeskStartResult {
   message?: string
 }
 
-export type DeskCommand =
+export type DeskCommand = (
   | { type: 'user.message'; text: string }
   | { type: 'mode.set'; permission?: ExecutionMode; effort?: ThinkingEffort }
   | { type: 'model.set'; model?: ModelSpec; backend?: BackendConfig }
@@ -66,6 +72,7 @@ export type DeskCommand =
   | { type: 'settings.update'; settings: EngineSettings }
   | { type: 'cancel' }
   | { type: 'close' }
+) & { chatKey?: string }
 
 export interface DeskCommandResult {
   ok: boolean
@@ -83,6 +90,8 @@ export interface DeskExitInfo {
 }
 
 export interface DeskBridge {
+  /** Production preload routes per-chat chatKey; a minimal test fake may omit it. */
+  readonly chatKeyRouting?: boolean
   /**
    * `kind` is a hint, not a credential: main looks the stored API key up by backend kind and
    * attaches it itself. The renderer never sees or sends a key.
@@ -94,8 +103,8 @@ export interface DeskBridge {
   setKey?(kind: BackendKind, key: string | null): Promise<boolean>
   start(input: DeskStartInput): Promise<DeskStartResult>
   command(command: DeskCommand): Promise<DeskCommandResult>
-  onEvent(listener: (message: ServerMessage) => void): () => void
-  onExit(listener: (info: DeskExitInfo) => void): () => void
+  onEvent(listener: (message: ServerMessage, chatKey?: string) => void): () => void
+  onExit(listener: (info: DeskExitInfo, chatKey?: string) => void): () => void
 }
 
 /** The preload bridge, or null outside Electron (tests, plain browser). */

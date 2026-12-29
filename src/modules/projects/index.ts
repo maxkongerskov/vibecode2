@@ -3,9 +3,11 @@
 // (PLAN Phase 6). Electron-free: IPC registration lives in src/main/workspace-ipc.ts.
 
 export {
+  DEFAULT_ENGINE_BROWSER,
   DEFAULT_ENGINE_MEMORY,
   DEFAULT_SETTINGS,
   ENGINE_HOOK_EVENTS,
+  type EngineBrowserSettings,
   type EngineHookEvent,
   MCP_TRANSPORTS,
   type EngineMcpTransport,
@@ -19,6 +21,7 @@ export {
   WORKSPACE_MODES_VERBOSE,
   type AppSettings,
   type BlockedEntry,
+  type BrowserVisitEntry,
   type ConversationFile,
   type EngineHookSpec,
   type EngineMcpServer,
@@ -59,6 +62,9 @@ export {
   sanitizeBackend,
   sanitizeBlockedEntry,
   sanitizeBlockedLog,
+  sanitizeBrowserLog,
+  sanitizeBrowserSettings,
+  sanitizeBrowserVisitEntry,
   sanitizeConversation,
   sanitizeEngineHook,
   sanitizeEngineMemory,

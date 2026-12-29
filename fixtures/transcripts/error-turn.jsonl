@@ -3,6 +3,7 @@
 {"iteration":1,"type":"iteration.started"}
 {"iteration":1,"type":"step.started"}
 {"description":"Transport: HTTP 400: {\"error\":{\"message\":\"mock upstream said no\"}}","type":"turn.error"}
+{"messages":"[]","type":"session.history"}
 {"reason":"error: Transport: HTTP 400: {\"error\":{\"message\":\"mock upstream said no\"}}","type":"turn.finished"}
 {"turnId":"<uuid:3>","type":"turn.started"}
 {"content":"Try again","id":"<uuid:4>","timestamp":"<timestamp>","type":"message.user"}
@@ -10,4 +11,5 @@
 {"iteration":1,"type":"step.started"}
 {"text":"Recovered.","type":"text.delta"}
 {"content":"Recovered.","id":"<uuid:5>","timestamp":"<timestamp>","toolCalls":[],"type":"message.assistant"}
+{"messages":"[{\"content\":\"Try again\",\"id\":\"<uuid:4>\",\"images\":[],\"role\":\"user\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[]},{\"content\":\"Recovered.\",\"id\":\"<uuid:5>\",\"images\":[],\"role\":\"assistant\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[]}]","type":"session.history"}
 {"reason":"stop","type":"turn.finished"}

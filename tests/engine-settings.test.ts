@@ -16,6 +16,7 @@ import {
   engineSettingsSummary,
   envFromText,
   envToText,
+  browserHostError,
   hookDraftError,
   hookId,
   hookSpecFromDraft,
@@ -29,12 +30,15 @@ import {
   splitArgs,
   upsertHook,
   upsertMcp,
+  withBrowser,
+  withBrowserHost,
   withHookEnabled,
   withMcpEnabled,
   withMemory,
   withSkill,
   withSkillRetractions,
   withTool,
+  withoutBrowserHost,
   type HookDraft,
   type McpDraft,
   type WorkspaceEngineSettings
@@ -69,7 +73,7 @@ describe('hook drafts', () => {
     expect(hookDraftError({ ...EMPTY_HOOK_DRAFT, name: 'Lint' })).toMatch(/command/)
     expect(hookDraftError({ ...EMPTY_HOOK_DRAFT, command: 'echo hi' })).toMatch(/name/)
     expect(hookDraftError({ ...EMPTY_HOOK_DRAFT, name: 'Lint', command: 'echo hi', timeoutSeconds: '0' })).toMatch(
-      /1–600/
+      /1–300/
     )
     expect(hookDraftError({ ...EMPTY_HOOK_DRAFT, name: 'Lint', command: 'echo hi', timeoutSeconds: '90' })).toBeNull()
   })
@@ -252,6 +256,30 @@ describe('tool, skill and memory edits', () => {
     })
     expect(engineSettingsSummary(settings)).toBe('2 tool edits · 1/2 hooks on · 1 skills off · 1/1 MCP on · memory on')
     expect(engineSettingsSummary(defaultEngineSettings())).toBe('')
+  })
+})
+
+describe('browser policy edits', () => {
+  it('validates hosts, adds/removes sorted exact hostnames, and summarises browsing', () => {
+    expect(browserHostError('docs.python.org')).toBeNull()
+    expect(browserHostError('  Docs.Python.ORG ')).toBeNull()
+    expect(browserHostError('https://docs.python.org')).not.toBeNull()
+    expect(browserHostError('localhost')).not.toBeNull()
+    expect(browserHostError('127.0.0.1')).not.toBeNull()
+    expect(browserHostError('a..b')).not.toBeNull()
+    expect(browserHostError('a-.b')).not.toBeNull()
+    expect(browserHostError('a-')).not.toBeNull()
+    expect(browserHostError('-a')).not.toBeNull()
+    expect(browserHostError('docs.python.org', ['docs.python.org'])).not.toBeNull()
+    let settings = withBrowser(defaultEngineSettings(), { enabled: true })
+    settings = withBrowserHost(settings, 'docs.python.org')
+    settings = withBrowserHost(settings, 'example.org')
+    expect(settings.browser).toEqual({ enabled: true, allowedHosts: ['docs.python.org', 'example.org'] })
+    settings = withoutBrowserHost(settings, 'docs.python.org')
+    expect(settings.browser.allowedHosts).toEqual(['example.org'])
+    expect(engineSettingsSummary(settings)).toContain('browsing on (1 host)')
+    const desk = engineSettingsFrom({ ...defaultDeskEngineState(), browser: settings.browser })
+    expect(desk.browser).toEqual(settings.browser)
   })
 })
 

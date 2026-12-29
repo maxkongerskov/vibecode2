@@ -5,20 +5,35 @@ import type { EngineBridge, EngineExitInfo, VibeBridge, WorkspaceBridge } from '
 // The bridge surface. Nothing in the renderer spawns a process or touches the
 // filesystem: everything goes through these channels, validated again in main.
 const engine: EngineBridge = {
+  chatKeyRouting: true,
   probe: (baseURL, kind) => ipcRenderer.invoke('engine:probe', { baseURL, kind }),
   start: (input) => ipcRenderer.invoke('engine:start', input),
   setKey: (kind, key) => ipcRenderer.invoke('engine:set-key', kind, key),
   keyKinds: () => ipcRenderer.invoke('engine:key-kinds'),
   command: (command) => ipcRenderer.invoke('engine:command', command),
   onEvent: (listener) => {
-    const wrapped = (_event: IpcRendererEvent, message: ServerMessage) => listener(message)
+    const wrapped = (_event: IpcRendererEvent, payload: { chatKey?: string; message?: ServerMessage } | ServerMessage) => {
+      if (payload && typeof payload === 'object' && 'chatKey' in payload && 'message' in payload) {
+        const wrappedPayload = payload as { chatKey?: string; message?: ServerMessage }
+        if (wrappedPayload.message) listener(wrappedPayload.message, wrappedPayload.chatKey)
+      } else {
+        // Older main builds sent the bare protocol message.
+        listener(payload as ServerMessage)
+      }
+    }
     ipcRenderer.on('engine:event', wrapped)
     return () => {
       ipcRenderer.removeListener('engine:event', wrapped)
     }
   },
   onExit: (listener) => {
-    const wrapped = (_event: IpcRendererEvent, info: EngineExitInfo) => listener(info)
+    const wrapped = (
+      _event: IpcRendererEvent,
+      payload: EngineExitInfo & { chatKey?: string }
+    ) => {
+      const { chatKey, ...info } = payload
+      listener(info as EngineExitInfo, chatKey)
+    }
     ipcRenderer.on('engine:exit', wrapped)
     return () => {
       ipcRenderer.removeListener('engine:exit', wrapped)
@@ -33,6 +48,7 @@ const workspace: WorkspaceBridge = {
   updateProject: (id, patch) => ipcRenderer.invoke('workspace:project:update', id, patch),
   removeProject: (id) => ipcRenderer.invoke('workspace:project:remove', id),
   putSession: (record, conversation) => ipcRenderer.invoke('workspace:session:put', { record, conversation }),
+  putSessionSync: (record, conversation) => ipcRenderer.sendSync('workspace:session:put-sync', { record, conversation }) === true,
   deleteSession: (id) => ipcRenderer.invoke('workspace:session:delete', id),
   getConversation: (id) => ipcRenderer.invoke('workspace:conversation:get', id),
   copyConversation: (fromId, toId) => ipcRenderer.invoke('workspace:session:copy', fromId, toId),
@@ -46,7 +62,9 @@ const workspace: WorkspaceBridge = {
   setPermissionRules: (projectRoot, rules) => ipcRenderer.invoke('workspace:permissions:set', projectRoot, rules),
   recordBlocked: (entry) => ipcRenderer.invoke('workspace:blocked:record', entry),
   clearBlocked: () => ipcRenderer.invoke('workspace:blocked:clear'),
-  setEngineSettings: (projectRoot, settings) => ipcRenderer.invoke('workspace:engine:set', projectRoot, settings)
+  setEngineSettings: (projectRoot, settings) => ipcRenderer.invoke('workspace:engine:set', projectRoot, settings),
+  recordBrowse: (entry) => ipcRenderer.invoke('workspace:browse:record', entry),
+  clearBrowse: (projectRoot) => ipcRenderer.invoke('workspace:browse:clear', projectRoot)
 }
 
 const vibe: VibeBridge = Object.freeze({ platform: process.platform, engine, workspace })

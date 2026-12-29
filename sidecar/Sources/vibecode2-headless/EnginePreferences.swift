@@ -27,17 +27,23 @@ struct EnginePreferences: Sendable {
     /// both off until the user asks for them; the project's own MEMORY.md is the project's
     /// file, so that stays on.
     var memory = ProtocolV0.MemorySettings(enabled: false, injectProjectMemory: true, consolidate: false)
+    /// The project's browsing policy (Phase 9). Off with an empty allow-list until the user adds
+    /// hosts in Settings → Browser; `allowedHosts` is the whole list, never a wildcard.
+    var browser = ProtocolV0.BrowserSettings(enabled: false, allowedHosts: [])
 
     static let maxHooks = 40
     static let maxServers = 50
     static let maxSkills = 200
+    static let maxBrowserHosts = 60
 
-    /// Tools the desk never offers: computer use needs OS permissions VibeCode2 does not ask
-    /// for, and browsing belongs to the Phase 9 sidecar with its own policy.
-    static let withheldTools: Set<String> = [
-        "screenshot", "click", "type", "scroll",
-        "browser_navigate", "browser_snapshot", "browser_click", "browser_type",
-    ]
+    /// Tools the desk never offers: computer use needs OS permissions VibeCode2 does not ask for.
+    /// The four browser verbs are not withheld in general — they exist only while this project's
+    /// `browser.enabled` is on (see `applying(to:)` and `report`), and the driver is installed
+    /// only then.
+    static let withheldTools: Set<String> = ["screenshot", "click", "type", "scroll"]
+
+    /// AgentCore's four browser-use verbs, in the project's "browser" tool group.
+    static let browserTools: Set<String> = BrowserUseToolNames.all
 
     /// AgentCore's "Recommended" offer leaves `ask_user` off; protocol/v0 exposes
     /// question.asked / question.answer, so every session turns it on.
@@ -56,6 +62,11 @@ struct EnginePreferences: Sendable {
         projectRoot: URL,
         skillFiles: [String: URL]
     ) throws {
+        // Browsing first: the tools block below decides whether browser-verb toggles are live.
+        if let browser = patch.browser {
+            self.browser = try EnginePreferences.validatedBrowser(browser)
+        }
+
         if let toggles = patch.tools {
             guard toggles.count <= ToolOffer.catalogNames.count + EnginePreferences.maxSkills else {
                 throw EngineSettingError("too many tool toggles in one update")
@@ -69,6 +80,10 @@ struct EnginePreferences: Sendable {
                 if EnginePreferences.withheldTools.contains(name) {
                     throw EngineSettingError("\(name) is not offered by this desk")
                 }
+                // A browser toggle sent while browsing is off for the project is a desk that has
+                // not seen the switch yet — dropped, not an error, and not remembered. The verbs
+                // default on again when browsing is turned back on.
+                if EnginePreferences.browserTools.contains(name), !browser.enabled { continue }
                 next[name] = toggle.enabled
             }
             tools = next
@@ -173,7 +188,10 @@ struct EnginePreferences: Sendable {
         // Owned outright, not merged in: `ToolOffer` reads a missing key as "engine default", so a
         // tool the desk stopped mentioning has to be absent again. Merging would leave last turn's
         // value in `base` — this method runs again on every `settings.update`.
-        settings.toolEnabled = toolOfferExplicit
+        settings.toolEnabled = effectiveExplicit
+        // AgentCore's master switch: off keeps all four browser verbs out of the loop no matter
+        // what the toggle map says; the project's allow-list and the driver do the rest.
+        settings.browserUseEnabled = browser.enabled
         settings.mcpServers = mcp.map { EnginePreferences.serverConfig($0) }
         settings.memoryEnabled = memory.enabled
         settings.injectProjectMemory = memory.injectProjectMemory
@@ -211,11 +229,20 @@ struct EnginePreferences: Sendable {
         var states: [ProtocolV0.ToolState] = []
         for name in ToolOffer.catalogNames.sorted() {
             if EnginePreferences.withheldTools.contains(name) { continue }
+            let isBrowserTool = EnginePreferences.browserTools.contains(name)
+            // The browser verbs are offered only in a project whose browsing switch is on.
+            if isBrowserTool, !browser.enabled { continue }
+            let group: String
+            if isBrowserTool {
+                group = "browser"
+            } else {
+                group = ToolOffer.recommendedNames.contains(name) ? "core" : "extra"
+            }
             states.append(ProtocolV0.ToolState(
                 name: name,
-                enabled: ToolOffer.isEnabled(name: name, explicit: toolOfferExplicit),
+                enabled: ToolOffer.isEnabled(name: name, explicit: effectiveExplicit),
                 recommended: ToolOffer.recommendedNames.contains(name),
-                group: ToolOffer.recommendedNames.contains(name) ? "core" : "extra"))
+                group: group))
         }
         for name in tools.keys.sorted() where !ToolOffer.catalogNames.contains(name) {
             states.append(ProtocolV0.ToolState(
@@ -240,6 +267,7 @@ struct EnginePreferences: Sendable {
             },
             mcp: mcp,
             memory: memory,
+            browser: browser,
             files: EngineHome.descriptor(projectRoot: projectRoot, skillFiles: Array(files.values)))
     }
 
@@ -250,6 +278,63 @@ struct EnginePreferences: Sendable {
             explicit[name] = true
         }
         return explicit
+    }
+
+    /// What `AppSettings.toolEnabled` gets: the desk's switches, `ask_user` on, and while the
+    /// project allows browsing the four browser verbs on unless the user switched one off.
+    private var effectiveExplicit: [String: Bool] {
+        var explicit = toolOfferExplicit
+        if browser.enabled {
+            for name in EnginePreferences.browserTools where explicit[name] == nil {
+                explicit[name] = true
+            }
+        }
+        return explicit
+    }
+
+    // MARK: - browsing policy
+
+    /// Validate and normalise a browsing policy from the desk: lowercase hostnames, exact match,
+    /// no wildcards, deduplicated and sorted so the same list always compares equal.
+    static func validatedBrowser(_ settings: ProtocolV0.BrowserSettings) throws -> ProtocolV0.BrowserSettings {
+        guard settings.allowedHosts.count <= maxBrowserHosts else {
+            throw EngineSettingError("at most \(maxBrowserHosts) browser hosts")
+        }
+        var seen = Set<String>()
+        var hosts: [String] = []
+        for raw in settings.allowedHosts {
+            guard let host = normalizedHost(raw) else {
+                throw EngineSettingError("not a browser hostname: \(raw)")
+            }
+            if seen.insert(host).inserted { hosts.append(host) }
+        }
+        return ProtocolV0.BrowserSettings(enabled: settings.enabled, allowedHosts: hosts.sorted())
+    }
+
+    /// A hostname as the allow-list stores it: trimmed, lowercase, `[a-z0-9.-]` labels only.
+    static func normalizedHost(_ raw: String) -> String? {
+        let host = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return isHostName(host) ? host : nil
+    }
+
+    static func isHostName(_ name: String) -> Bool {
+        guard !name.isEmpty, name.count <= 253 else { return false }
+        var labelLength = 0
+        var previous: Character = "."
+        for ch in name {
+            if ch == "." || ch == "-" {
+                // A label cannot be empty, cannot start or end with a hyphen, and is at most 63.
+                if labelLength == 0 || ch == "." && previous == "-" { return false }
+                if ch == "." { labelLength = 0 } else { labelLength += 1 }
+            } else if (ch >= "a" && ch <= "z") || (ch >= "0" && ch <= "9") {
+                labelLength += 1
+            } else {
+                return false
+            }
+            guard labelLength <= 63 else { return false }
+            previous = ch
+        }
+        return labelLength > 0 && previous != "-"
     }
 
     /// Skill files this desk may edit, keyed by lowercased skill name.
@@ -307,6 +392,9 @@ enum EngineHome {
         try FileManager.default.createDirectory(
             at: hooksFile.deletingLastPathComponent(), withIntermediateDirectories: true)
         HookDispatcher.setHooksHomeDirectoryOverride(directory)
+        // Only the desk's own hooks run. A repo cannot opt project hooks in with a marker file
+        // or environment variable.
+        HookDispatcher.setAllowProjectFileHooksOverride(false)
     }
 
     /// The paths behind the settings surface, with what exists right now.

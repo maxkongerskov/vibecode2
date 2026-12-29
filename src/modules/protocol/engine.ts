@@ -44,3 +44,151 @@ export function mcpTransportLabel(transport: string): string {
 export function skillScopeLabel(scope: string): string {
   return SKILL_SCOPE_LABELS[scope as SkillScope] ?? scope
 }
+
+/* ── Browser allow-list (Phase 9) ───────────────────────────────────────────── */
+
+/** Labels of the sidecar's host rule (`EnginePreferences.isHostName`): [a-z0-9-], ≤63, no edge hyphen. */
+const HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+
+/** A hostname as the allow-list stores it: trimmed, lowercased, valid labels only (or null). */
+export function normalizedBrowserHost(raw: string): string | null {
+  const host = raw.trim().toLowerCase()
+  if (host.length === 0 || host.length > 253) return null
+  return host.split('.').every((label) => HOST_LABEL.test(label)) ? host : null
+}
+
+/**
+ * Mirrors `BrowserPolicy.blocksLocalAddress` (AgentCore's `FetchURLTool.isBlocked`): loopback,
+ * private ranges and numeric IPv4 are refused even when listed — the list is for the wider web.
+ */
+export function isLocalBrowserHost(host: string): boolean {
+  let h = host.toLowerCase()
+  if (h.startsWith('[') && h.endsWith(']')) h = h.slice(1, -1)
+  while (h.endsWith('.')) h = h.slice(0, -1)
+  if (h === '' || h === 'localhost' || h === '0' || h === '::1') return true
+  if (h.startsWith('::ffff:')) return isLocalBrowserHost(h.slice('::ffff:'.length))
+  if (h.startsWith('0:0:0:0:0:ffff:')) return isLocalBrowserHost(h.slice('0:0:0:0:0:ffff:'.length))
+  if (!h.includes('.') && !h.includes(':') && /^\d+$/.test(h)) {
+    const n = Number(h) >>> 0
+    return isLocalBrowserHost(`${(n >>> 24) & 0xff}.${(n >>> 16) & 0xff}.${(n >>> 8) & 0xff}.${n & 0xff}`)
+  }
+  for (const prefix of ['127.', '10.', '192.168.', '169.254.', '0.']) {
+    if (h.startsWith(prefix)) return true
+  }
+  if (h.startsWith('172.')) {
+    const second = Number(h.split('.')[1] ?? '')
+    if (Number.isInteger(second) && second >= 16 && second <= 31) return true
+  }
+  return false
+}
+
+/** At most this many hosts per project (same cap as the sidecar). */
+export const MAX_BROWSER_HOSTS = 60
+
+/* ── Local-only backend endpoint policy (DIRECTION §1) ──────────────────────── */
+
+/**
+ * VibeCode2 never talks to a cloud model host. The desk's named backends all run on
+ * loopback or on the user's own LAN (EXO can be multi-node); the custom endpoint is for
+ * a local OpenAI-compatible server. This is a default-deny list of known model clouds
+ * plus a network-shape rule, not an allow-list of the six named servers.
+ */
+const CLOUD_MODEL_HOST_SUFFIXES: readonly string[] = [
+  'api.openai.com',
+  'api.anthropic.com',
+  'api.x.ai',
+  'openrouter.ai',
+  'generativelanguage.googleapis.com',
+  'api.groq.com',
+  'api.deepseek.com',
+  'api.moonshot.ai',
+  'api.moonshot.cn',
+  'api.mistral.ai',
+  'api.cohere.ai',
+  'api.together.xyz',
+  'api.fireworks.ai',
+  'api.perplexity.ai',
+  'api.nvidia.com',
+  'openai.azure.com',
+  'cognitiveservices.azure.com'
+]
+
+export function isCloudModelHost(host: string): boolean {
+  const h = host.trim().toLowerCase().replace(/\.$/, '')
+  return CLOUD_MODEL_HOST_SUFFIXES.some((suffix) => h === suffix || h.endsWith(`.${suffix}`))
+}
+
+function isIPv4PrivateOrLocal(host: string): boolean {
+  const parts = host.split('.')
+  if (parts.length !== 4) return false
+  const octets = parts.map((part) => (/^\d{1,3}$/.test(part) ? Number(part) : -1))
+  if (octets.some((n) => n < 0 || n > 255)) return false
+  const [a, b] = octets
+  if (a === 127 || a === 10 || a === 0 || a === 169 && b === 254) return true
+  if (a === 192 && b === 168) return true
+  if (a === 172 && b !== undefined && b >= 16 && b <= 31) return true
+  return false
+}
+
+/** True for loopback, RFC1918/ULA/link-local and mDNS names a user can run a model on. */
+export function isLocalBackendHost(host: string): boolean {
+  const h = host.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  if (!h) return false
+  if (isCloudModelHost(h)) return false
+  if (h === 'localhost' || h === '::1' || h === '0.0.0.0' || h === '::') return true
+  if (h.endsWith('.local') || h === 'local') return true
+  if (h.endsWith('.internal') || h.endsWith('.lan')) return true
+  if (h.endsWith('.localhost')) return true
+  if (isIPv4PrivateOrLocal(h)) return true
+  if (h.includes(':')) {
+    // IPv6: loopback, link-local fe80::/10, unique-local fc00::/7 (fd00::/8 too).
+    if (h === '::1' || h === '::') return true
+    if (/^fe[89ab][0-9a-f]:/.test(h)) return true
+    if (/^f[cd][0-9a-f]{2}:/.test(h)) return true
+    // IPv4-mapped IPv6 loopback / private.
+    if (h.startsWith('::ffff:')) return isLocalBackendHost(h.slice('::ffff:'.length))
+    return false
+  }
+  // A numeric dotted IPv4 that is not private is a public endpoint.
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(h)) return false
+  return false
+}
+
+export interface BackendEndpointVerdict {
+  ok: boolean
+  reason?: string
+  /** Normalised URL, including /v1 when the caller left it off. */
+  baseURL?: string
+}
+
+/**
+ * Check a backend base URL the way the desk and sidecar must both accept it:
+ * http(s), exact host preserved, `/v1` appended when missing, and no cloud model host.
+ */
+export function validateLocalBackendURL(raw: string): BackendEndpointVerdict {
+  const trimmed = raw.trim()
+  if (!trimmed) return { ok: false, reason: 'Base URL must be an http(s) URL' }
+  let parsed: URL
+  try {
+    parsed = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`)
+  } catch {
+    return { ok: false, reason: 'Base URL must be an http(s) URL' }
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { ok: false, reason: 'Base URL must be an http(s) URL' }
+  }
+  const host = parsed.hostname.toLowerCase()
+  if (!host) return { ok: false, reason: 'Base URL must be an http(s) URL' }
+  if (isCloudModelHost(host)) {
+    return { ok: false, reason: `${host} is a cloud model API. VibeCode2 only talks to local models.` }
+  }
+  if (!isLocalBackendHost(host)) {
+    return {
+      ok: false,
+      reason: `${host} is not a local or LAN backend. Use a loopback address (127.0.0.1, localhost), a .local/.lan/.internal name, or a private LAN address for your own server.`
+    }
+  }
+  let path = parsed.pathname.replace(/\/+$/, '')
+  if (!/\/v1$/i.test(path)) path = `${path}/v1`
+  return { ok: true, baseURL: `${parsed.protocol}//${parsed.host}${path}` }
+}
