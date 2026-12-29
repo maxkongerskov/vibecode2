@@ -488,11 +488,18 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     const cwd = commandRoot(rawCwd)
     if (!cwd) return { ok: false, error: 'No project is bound.' }
     try {
-      const child = spawn('/bin/zsh', ['-f'], {
-        cwd,
-        env: { ...process.env, TERM: 'dumb', PS1: '', PROMPT: '' },
-        stdio: ['pipe', 'pipe', 'pipe']
-      })
+      // Use macOS `script` to allocate a pseudo-terminal so interactive tools,
+      // prompts and line editing behave like a real terminal without native deps.
+      const usePty = process.platform === 'darwin' && existsSync('/usr/bin/script')
+      const child = spawn(
+        usePty ? '/usr/bin/script' : '/bin/zsh',
+        usePty ? ['-q', '/dev/null', '/bin/zsh', '-f'] : ['-f'],
+        {
+          cwd,
+          env: { ...process.env, TERM: 'xterm-256color', PS1: '', PROMPT: '' },
+          stdio: ['pipe', 'pipe', 'pipe']
+        }
+      )
       const id = randomUUID()
       terminals.set(id, child)
       const send = (data: string): void => {
