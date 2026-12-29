@@ -43,7 +43,23 @@ export const BUILTIN_COMMANDS: readonly SlashCommand[] = [
     args: '<model id or name>',
     source: 'builtin'
   },
-  { name: 'stop', description: 'Stop the active turn', source: 'builtin' }
+  { name: 'stop', description: 'Stop the active turn', source: 'builtin' },
+  {
+    name: 'init',
+    description: 'Draft or improve AGENTS.md for this repository',
+    args: '[extra instructions]',
+    source: 'builtin',
+    template:
+      'Inspect this repository and create or improve AGENTS.md with concise, project-specific guidance: build/lint/test commands, architecture that is not obvious from filenames, conventions, and operational gotchas. Preserve useful existing content and update it in place rather than replacing it blindly. Do not make unrelated changes.\n\n$ARGUMENTS'
+  },
+  {
+    name: 'review',
+    description: 'Review current changes for bugs and risks',
+    args: '[focus]',
+    source: 'builtin',
+    template:
+      'Review the current working-tree changes (including untracked files) for correctness bugs, security issues, regressions and missing tests. Report findings grouped by severity with file and line references, then suggest concrete fixes. Do not modify files yet.\n\n$ARGUMENTS'
+  }
 ]
 
 const COMMAND_RE = /^\/([A-Za-z0-9][A-Za-z0-9_-]*)(?:\s+([\s\S]*))?$/
