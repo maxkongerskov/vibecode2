@@ -17,6 +17,7 @@ import VibeCode2Protocol
 struct EnginePreferences: Sendable {
     /// Tool name → on/off. A missing name keeps AgentCore's own "Recommended" default.
     var tools: [String: Bool] = [:]
+    var pluginTools = Set<String>()
     /// Hooks the desk wrote. The desk runs only these — see `EngineHome`.
     var hooks: [ProtocolV0.HookSpec] = []
     /// Skill name → model-invocable, remembered so a report matches what the desk asked for.
@@ -295,6 +296,7 @@ struct EnginePreferences: Sendable {
         var catalog = ToolOffer.catalogNames
         catalog.insert("execute_code")
         catalog.insert("project_diagnostics")
+        catalog.formUnion(pluginTools)
         for name in catalog.sorted() {
             if EnginePreferences.withheldTools.contains(name) { continue }
             let isBrowserTool = EnginePreferences.browserTools.contains(name)
@@ -312,7 +314,7 @@ struct EnginePreferences: Sendable {
                 recommended: ToolOffer.recommendedNames.contains(name),
                 group: group))
         }
-        for name in tools.keys.sorted() where !ToolOffer.catalogNames.contains(name) {
+        for name in tools.keys.sorted() where !catalog.contains(name) {
             states.append(ProtocolV0.ToolState(
                 name: name,
                 enabled: tools[name] ?? false,
@@ -343,6 +345,7 @@ struct EnginePreferences: Sendable {
     /// `toolEnabled` as the engine reads it: VibeCode2's switches plus the always-on set.
     private var toolOfferExplicit: [String: Bool] {
         var explicit = tools
+        for name in pluginTools where explicit[name] == nil { explicit[name] = true }
         for name in EnginePreferences.alwaysOnTools where explicit[name] == nil {
             explicit[name] = true
         }
@@ -509,7 +512,7 @@ enum EnginePlugins {
         return out
     }
 
-    private static func manifest(_ dir: URL) -> [String: Any]? {
+    static func manifest(_ dir: URL) -> [String: Any]? {
         let file = dir.appendingPathComponent("plugin.json", isDirectory: false)
         let fm = FileManager.default
         guard let attrs = try? fm.attributesOfItem(atPath: file.path),

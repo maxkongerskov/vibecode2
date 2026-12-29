@@ -35,6 +35,7 @@ actor Sidecar {
     private let desk = InteractionDesk()
     private let outbox = Outbox()
     private let toolPolicy = DeskToolPolicy()
+    private var pluginNames = Set<String>()
     /// Installed in `BrowserUseRuntime` only while the open session's project allows browsing.
     private var browserDriver: SessionBrowserDriver?
     /// The turn's emitter while a turn runs — how the browser driver raises `browser.visit` and
@@ -76,6 +77,7 @@ actor Sidecar {
             await desk.cancelAll()
             await task.value
         }
+        await clearPluginTools()
         if let live = session {
             try? FileManager.default.removeItem(at: live.scratchDirectory)
             session = nil
@@ -291,6 +293,8 @@ actor Sidecar {
         // desk's own permissions.set list and nothing from the repo's config files.
         await toolPolicy.setRules(rules)
         await toolPolicy.install()
+        pluginNames = await PluginTool.install(root: rootURL, policy: toolPolicy)
+        session?.engine.pluginTools = pluginNames
         // Phase 9: the browser driver exists only in a session whose project allows browsing.
         await syncBrowserDriver()
         let thinkingSupported = ThinkingModelScanner.detect(modelId: modelId) != nil
@@ -298,6 +302,11 @@ actor Sidecar {
             replyTo: replyTo ?? 0,
             sessionId: request.sessionId,
             thinkingSupported: thinkingSupported))
+    }
+
+    private func clearPluginTools() async {
+        await ToolRegistry.shared.unregisterDynamicTools(names: pluginNames)
+        pluginNames.removeAll()
     }
 
     private func handleSessionClose(_ request: ProtocolV0.SessionCloseRequest, replyTo: Int?) async {
@@ -309,6 +318,7 @@ actor Sidecar {
         }
         activeTask = nil
         activeTurnId = nil
+        await clearPluginTools()
         if let live = session {
             try? FileManager.default.removeItem(at: live.scratchDirectory)
         }
@@ -872,6 +882,7 @@ actor Sidecar {
         await ToolRegistry.shared.registerBuiltins()
 
         var config = prepared.config
+        config.disabledToolNames.formUnion(pluginNames.filter { snapshot.engine.tools[$0] == false })
         let hasCua = snapshot.engine.mcp.contains { $0.id == "cua_driver" && $0.enabled }
         var hostBlocks: [String] = []
         if let existing = config.hostSystemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !existing.isEmpty {

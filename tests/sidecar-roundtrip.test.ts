@@ -2109,6 +2109,89 @@ describe('context planner', () => {
   })
 })
 
+describe('executable plugin', () => {
+  const name = 'plugin_kit_echo'
+  async function plugin(text: unknown, mode: Permission = 'yolo') {
+    return startScenario([
+      { chunks: [{ toolCall: { id: 'plugin1', name, arguments: JSON.stringify({ text }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Done.' }, { finish: 'stop' }] }
+    ], mode, undefined, { prepare(root) {
+      const dir = join(root, '.vibecoder/plugins/kit')
+      mkdirSync(dir, { recursive: true })
+      const tool = { name: 'echo', command: 'echo.cjs', args: ['fixture'], timeoutSeconds: text === 'timeout' ? 1 : 30,
+        maxBytes: 128, maxStderrBytes: 64,
+        inputSchema: { type: 'object', required: ['text'], properties: { text: { type: 'string' } } } }
+      writeFileSync(join(dir, 'plugin.json'), JSON.stringify({ tools: [tool,
+        { ...tool, name: 'invalid', inputSchema: { type: 'object', properties: { bad: { type: 'unsupported' } } } },
+        { ...tool, name: 'outside', command: '../../../../bin/echo' }] }))
+      writeFileSync(join(dir, 'echo.cjs'), `#!/usr/bin/env node
+const fs = require('node:fs')
+const { text } = JSON.parse(fs.readFileSync(0, 'utf8'))
+fs.writeFileSync('started', String(process.pid))
+if (text === 'timeout' || text === 'cancel') {
+  const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 10000)'])
+  fs.writeFileSync('child', String(child.pid))
+} else if (text === 'invalid') {
+  fs.writeSync(2, '🍎'.repeat(5000))
+  console.log('null')
+} else console.log(JSON.stringify({ content: process.argv[2] + ':' + text }))
+`, { mode: 0o755 })
+    } })
+  }
+  it.each(['hello', '🍎'.repeat(60), 42, 'invalid'])('validates schema, result and byte budgets %#', async text => {
+    const s = await plugin(text)
+    try {
+      s.client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'Run plugin' })
+      await s.client.next(m => m.type === 'tool.result')
+      const tools = offeredTools(s.mock, 0)
+      expect(tools).toContain(name)
+      expect(tools).not.toContain('plugin_kit_invalid')
+      expect(tools).not.toContain('plugin_kit_outside')
+      const result = s.client.transcript.find(m => m.type === 'tool.result')!.result
+      if (text === 42) {
+        expect(result.content).toMatch(/schema/)
+        expect(existsSync(join(s.projectRoot, 'started'))).toBe(false)
+      } else if (text === 'invalid') {
+        expect(result.content).toContain('Invalid plugin JSON')
+        expect(Buffer.byteLength(result.content)).toBeLessThan(120)
+      } else if (text === 'hello') expect(result.content).toBe('fixture:hello')
+      else {
+        expect(result.content).toContain('truncated')
+        expect(result.content).not.toContain('�')
+        expect(Buffer.byteLength(result.content)).toBeLessThanOrEqual(128)
+      }
+    } finally { await s.finish() }
+  })
+  it('routes Ask through the approval desk before launch', async () => {
+    const s = await plugin('hello', 'build')
+    try {
+      s.client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'Run plugin' })
+      const approval = await s.client.next(m => m.type === 'approval.requested')
+      expect(approval).toMatchObject({ toolName: name })
+      expect(existsSync(join(s.projectRoot, 'started'))).toBe(false)
+      if (approval.type !== 'approval.requested') throw new Error('Missing approval')
+      s.client.send({ type: 'approval.decision', id: 4, sessionId: SESSION, requestId: approval.id, decision: 'once' })
+      await s.client.next(m => m.type === 'turn.finished')
+      expect(existsSync(join(s.projectRoot, 'started'))).toBe(true)
+    } finally { await s.finish() }
+  })
+  it.each(['timeout', 'cancel', 'disconnect'])('cleans up process group on %s', async action => {
+    const s = await plugin(action === 'disconnect' ? 'cancel' : action)
+    try {
+      s.client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'Run plugin' })
+      await expect.poll(() => existsSync(join(s.projectRoot, 'child')), { timeout: 5000 }).toBe(true)
+      if (action === 'cancel') s.client.send({ type: 'cancel', id: 4, sessionId: SESSION })
+      if (action === 'disconnect') await s.client.close()
+      else await s.client.next(m => m.type === (action === 'timeout' ? 'tool.result' : 'turn.finished'))
+      if (action === 'timeout') expect(s.client.transcript.find(m => m.type === 'tool.result')?.result.content).toMatch(/timed out/)
+      for (const file of ['started', 'child']) {
+        const pid = Number(readFileSync(join(s.projectRoot, file)))
+        await expect.poll(() => { try { return process.kill(pid, 0) } catch { return false } }).toBe(false)
+      }
+    } finally { await s.finish() }
+  })
+})
+
 describe('post-edit LSP', () => {
   function call(id: string, name: string, args: object): MockReply {
     return { chunks: [{ toolCall: { id, name, arguments: JSON.stringify(args) } }, { finish: 'tool_calls' }] }

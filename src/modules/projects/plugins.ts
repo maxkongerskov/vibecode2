@@ -15,6 +15,7 @@ export interface ProjectPlugin {
   skills: number
   hooks: number
   mcp: number
+  tools: number
 }
 
 export const PLUGIN_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/
@@ -130,7 +131,8 @@ export async function listProjectPlugins(projectRoot: string): Promise<ProjectPl
       agents: await countMd(join(dir, 'agents'), dir),
       skills: await countSkills(join(dir, 'skills'), dir),
       hooks: Array.isArray(meta.hooks) ? meta.hooks.length : 0,
-      mcp: Array.isArray(meta.mcp) ? meta.mcp.length : 0
+      mcp: Array.isArray(meta.mcp) ? meta.mcp.length : 0,
+      tools: Array.isArray(meta.tools) ? meta.tools.length : 0
     })
   }
   return out

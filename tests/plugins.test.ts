@@ -28,6 +28,7 @@ describe('declarative plugin bundles', () => {
       id: 'review-kit',
       name: 'Review Kit',
       description: 'Review helpers',
+      tools: [{ name: 'check', command: 'check', inputSchema: { type: 'object', properties: {} } }],
       hooks: [{ id: 'h', name: 'H', event: 'postToolUse', command: 'true', enabled: true }],
       mcp: [{ id: 'm', transport: 'http', url: 'http://127.0.0.1:9/mcp', enabled: true }]
     }))
@@ -47,7 +48,8 @@ describe('declarative plugin bundles', () => {
         agents: 1,
         skills: 1,
         hooks: 1,
-        mcp: 1
+        mcp: 1,
+        tools: 1
       }
     ])
     expect(await listProjectCommands(root)).toEqual([
