@@ -10,6 +10,7 @@ import {
   Card,
   Chip,
   Divider,
+  filterChipItems,
   Icon,
   IconButton,
   Input,
@@ -49,6 +50,18 @@ describe('primitives', () => {
     expect(drop).toContain('aria-haspopup="listbox"')
     expect(drop).toContain('aria-expanded="false"')
     expect(drop).toContain('High')
+  })
+
+  it('filterChipItems matches model label, id and description for searchable dropdowns', () => {
+    const items = [
+      { id: 'qwen4-35b', label: 'Qwen4 35B', description: '128K context · Thinking', onSelect: () => undefined },
+      { id: 'llama-8b', label: 'Llama 8B', description: '8K context · No thinking', onSelect: () => undefined }
+    ]
+    expect(filterChipItems(items, 'qwen').map((item) => item.id)).toEqual(['qwen4-35b'])
+    expect(filterChipItems(items, '35b').map((item) => item.id)).toEqual(['qwen4-35b'])
+    expect(filterChipItems(items, 'No thinking').map((item) => item.id)).toEqual(['llama-8b'])
+    expect(filterChipItems(items, '  ')).toEqual(items)
+    expect(filterChipItems(items, 'missing')).toEqual([])
   })
 
   it('Input wires label, hint and error to the field', () => {

@@ -521,6 +521,9 @@ export function Composer({
               items={modelItems}
               menuTitle="Models from the active provider"
               ariaLabel="Model"
+              searchable
+              searchPlaceholder="Search models…"
+              searchLabel="Search models"
               up
               disabled={models.length === 0}
             />

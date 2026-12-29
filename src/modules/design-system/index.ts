@@ -19,6 +19,7 @@ export {
   Card,
   Chip,
   Divider,
+  filterChipItems,
   IconButton,
   Input,
   Sheet,

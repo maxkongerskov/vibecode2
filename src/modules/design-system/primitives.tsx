@@ -106,7 +106,17 @@ export interface ChipProps {
   disabled?: boolean
   /** Accessible name when no visible label/value is enough. */
   ariaLabel?: string
+  /** Show a type-to-filter field at the top of the dropdown and make the list scroll. */
+  searchable?: boolean
+  searchPlaceholder?: string
+  searchLabel?: string
   onClick?: () => void
+}
+
+export function filterChipItems(items: ChipItem[], rawQuery: string): ChipItem[] {
+  const query = rawQuery.trim().toLowerCase()
+  if (!query) return items
+  return items.filter((item) => `${item.label} ${item.description ?? ''} ${item.id}`.toLowerCase().includes(query))
 }
 
 export function Chip({
@@ -122,15 +132,22 @@ export function Chip({
   className,
   disabled,
   ariaLabel,
+  searchable = false,
+  searchPlaceholder = 'Search…',
+  searchLabel,
   onClick
 }: ChipProps) {
   const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
   const wrapRef = useRef<HTMLSpanElement>(null)
   const menuId = useId()
   const hasMenu = items !== undefined
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      setQuery('')
+      return
+    }
     const onPointer = (event: PointerEvent) => {
       if (!wrapRef.current?.contains(event.target as Node)) setOpen(false)
     }
@@ -160,7 +177,10 @@ export function Chip({
         aria-expanded={hasMenu ? open : undefined}
         aria-controls={hasMenu && open ? menuId : undefined}
         onClick={() => {
-          if (hasMenu) setOpen((v) => !v)
+          if (hasMenu) {
+            setQuery('')
+            setOpen((v) => !v)
+          }
           onClick?.()
         }}
       >
@@ -177,27 +197,58 @@ export function Chip({
           aria-label={menuTitle ?? label}
         >
           {menuTitle ? <div className="vc-menu__title">{menuTitle}</div> : null}
-          {items.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="option"
-              aria-selected={item.selected ?? false}
-              disabled={item.disabled}
-              className="vc-menu__item"
-              onClick={() => {
-                item.onSelect()
-                setOpen(false)
-              }}
-            >
-              <span className="vc-menu__item-body">
-                <span className="vc-menu__item-label">{item.label}</span>
-                {item.description ? <span className="vc-menu__item-desc">{item.description}</span> : null}
-              </span>
-              {item.shortcut ? <span className="vc-menu__shortcut">{item.shortcut}</span> : null}
-              {item.selected ? <Icon name="check" size={15} className="vc-menu__item-check" /> : null}
-            </button>
-          ))}
+          {searchable ? (
+            <div className="vc-menu__search">
+              <input
+                className="vc-input vc-menu__search-input"
+                type="search"
+                value={query}
+                placeholder={searchPlaceholder}
+                aria-label={searchLabel ?? searchPlaceholder}
+                data-testid="chip-menu-search"
+                autoFocus
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    const first = filterChipItems(items, query).find((item) => !item.disabled)
+                    if (first) {
+                      first.onSelect()
+                      setOpen(false)
+                    }
+                  }
+                }}
+              />
+            </div>
+          ) : null}
+          {(() => {
+            const visible = searchable ? filterChipItems(items, query) : items
+            if (visible.length === 0) {
+              return <div className="vc-menu__empty">No matches</div>
+            }
+            const rows = visible.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="option"
+                aria-selected={item.selected ?? false}
+                disabled={item.disabled}
+                className="vc-menu__item"
+                onClick={() => {
+                  item.onSelect()
+                  setOpen(false)
+                }}
+              >
+                <span className="vc-menu__item-body">
+                  <span className="vc-menu__item-label">{item.label}</span>
+                  {item.description ? <span className="vc-menu__item-desc">{item.description}</span> : null}
+                </span>
+                {item.shortcut ? <span className="vc-menu__shortcut">{item.shortcut}</span> : null}
+                {item.selected ? <Icon name="check" size={15} className="vc-menu__item-check" /> : null}
+              </button>
+            ))
+            return searchable ? <div className="vc-menu__scroll">{rows}</div> : rows
+          })()}
         </div>
       ) : null}
     </span>
