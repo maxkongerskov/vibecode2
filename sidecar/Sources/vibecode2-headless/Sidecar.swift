@@ -834,12 +834,18 @@ actor Sidecar {
         await ToolRegistry.shared.registerBuiltins()
 
         var config = prepared.config
+        let hasCua = snapshot.engine.mcp.contains { $0.id == "cua_driver" && $0.enabled }
+        var hostBlocks: [String] = []
+        if let existing = config.hostSystemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !existing.isEmpty {
+            hostBlocks.append(existing)
+        }
+        hostBlocks.append(HarnessPrompt.text(hasCuaDriver: hasCua))
         if let extraSkills = EngineSkills.extraIndex(
             projectRoot: snapshot.projectRoot,
             worktreeRoot: snapshot.conversation.worktreeRootURL) {
-            let existing = config.hostSystemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            config.hostSystemPrompt = existing.isEmpty ? extraSkills : existing + "\n\n" + extraSkills
+            hostBlocks.append(extraSkills)
         }
+        config.hostSystemPrompt = hostBlocks.joined(separator: "\n\n")
         let sampling = prepared.sampling
         let conversation = snapshot.conversation
         // Vision image attachments: AgentCore downscales and encodes only real raster files,

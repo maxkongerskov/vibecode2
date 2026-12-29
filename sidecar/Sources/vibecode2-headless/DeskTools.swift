@@ -44,6 +44,10 @@ actor DeskToolPolicy {
             let task = PolicyGuard.taskDecision(arguments: arguments, context: context)
             if !task.allowed { return task }
         }
+        if tool.name == RunShellTool.name, let command = arguments.stringOptional("command"),
+           let refusal = PolicyGuard.cuaCliRefusal(command) {
+            return refusal
+        }
 
         // Evaluate the desk's own deny/ask rules and remembered grants, never repo `.claude` /
         // `.agentos` files (also hidden by Seatbelt). Allow rules are deliberately left out of
@@ -286,6 +290,9 @@ actor DeskToolPolicy {
 enum DeskShell {
     static func run(arguments: ToolArguments, context: ToolContext) async throws -> ToolResult {
         let command = try arguments.string("command")
+        if let refusal = PolicyGuard.cuaCliRefusal(command) {
+            return ToolResult(content: refusal.reason ?? "Use cua_driver MCP tools instead.", isError: true)
+        }
         if let denied = GitHubPRStatusPolicy.preferGhDenial(forShellCommand: command) {
             return ToolResult(content: denied, isError: true)
         }

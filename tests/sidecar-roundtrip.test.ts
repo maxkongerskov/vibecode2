@@ -1425,4 +1425,28 @@ describe('sidecar execute_code runner', () => {
   })
 })
 
+  it('injects harness guidance and immediately redirects cua-driver CLI shell fallback to MCP', async () => {
+    const script: MockReply[] = [
+      { chunks: [{ toolCall: { id: 'call_cua_cli', name: 'run_shell', arguments: JSON.stringify({ command: 'cua-driver call list_apps' }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Computer Use is disabled for this chat.' }, { finish: 'stop' }] }
+    ]
+    const scenario = await startScenario(script, 'yolo')
+    try {
+      const { client, mock } = scenario
+      await runTurn(client, 3, 'Open Luna with computer use')
+      const body = requestBodyText(mock, 0)
+      expect(body).toContain('VibeCode2 harness rules')
+      expect(body).toContain('cua_driver__apps')
+      expect(body).toContain('Never invoke `cua-driver` through `run_shell`')
+      const result = client.transcript.find((m) => m.type === 'tool.result') as { result?: { content?: string; isError?: boolean } } | undefined
+      expect(result?.result?.isError).toBe(true)
+      expect(result?.result?.content).toContain('Do not use run_shell to invoke cua-driver')
+      expect(result?.result?.content).toContain('cua_driver__apps')
+      expect(mock.requests).toHaveLength(2)
+      await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
 })

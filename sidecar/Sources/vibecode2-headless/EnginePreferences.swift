@@ -624,7 +624,10 @@ Use this when the user asks you to operate or automate a real Mac app through cu
    - unsupported key -> use `menu` with the exact app menu path.
 7. Verify at checkpoints with a fresh read (set `image_only` when you only need the tree or
    `query` to filter rows). Keep context small; do not dump full AX trees repeatedly.
-8. Stay in the GUI for GUI-only tasks; do not try AppleScript in a sandboxed shell unless the
+8. Never run `cua-driver` via `run_shell` (CLI calls hang in the sandbox). Use only the
+   `cua_driver__*` MCP tools. If they are not in your tool list, Computer Use is disabled for
+   this chat — tell the user to enable Settings → Computer.
+9. Stay in the GUI for GUI-only tasks; do not try AppleScript in a sandboxed shell unless the
    user explicitly permits non-GUI automation. Stop when the requested postcondition is verified.
 """,
         fileURL: nil,
@@ -759,7 +762,6 @@ Use this when the user asks you to operate or automate a real Mac app through cu
     /// read-only discoveries.
     static func isManaged(_ fileURL: URL?, projectRoot: URL) -> Bool {
         guard let fileURL else { return false }
-        let fm = FileManager.default
         func canonical(_ url: URL) -> String {
             var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
             if realpath(url.path, &buffer) != nil { return String(cString: buffer) }

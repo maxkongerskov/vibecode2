@@ -53,6 +53,23 @@ struct PolicyGuard {
         EnginePreferences.withheldTools.contains(name)
     }
 
+    /// The cua-driver CLI hangs when called from inside the sandboxed sidecar (daemon
+    /// socket/auth is outside the session). Guide the model to the MCP tools instead.
+    static func cuaCliRefusal(_ command: String) -> Decision? {
+        let tokens = command
+            .lowercased()
+            .split(whereSeparator: { " \t\n;|&()".contains($0) })
+            .map(String.init)
+        for (index, token) in tokens.enumerated() {
+            let isCua = token.hasSuffix("cua-driver") || token.contains("cua-driver.app")
+            guard isCua else { continue }
+            if index + 1 < tokens.count, ["call", "mcp", "serve"].contains(tokens[index + 1]) {
+                return .deny("Do not use run_shell to invoke cua-driver. Use the cua_driver__apps / cua_driver__computer MCP tools directly (follow the cua-driver skill). If those tools are not in your tool list, Computer Use is disabled for this chat — tell the user to enable Settings → Computer.")
+            }
+        }
+        return nil
+    }
+
     static func isPlanOnlyTool(_ name: String) -> Bool {
         name == "create_plan" || name == "update_todo" || name == "revise_plan" || name == "ask_user"
     }
