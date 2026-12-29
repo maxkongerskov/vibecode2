@@ -6,6 +6,7 @@
 import type {
   ApprovalDecision,
   BackendConfig,
+  CheckpointInfo,
   BrowserSettings,
   EngineReport,
   EngineSettings,
@@ -798,11 +799,19 @@ export class DeskController {
     return result.ok
   }
 
-  /** Restore files from the latest per-turn checkpoint (code-aware undo). */
-  async restoreCheckpoint(): Promise<boolean> {
+  /** File checkpoints for this project, newest first, with before/current diffs. */
+  async listCheckpoints(): Promise<CheckpointInfo[]> {
+    if (!this.bridge || this.state.status !== 'ready') return []
+    const result = await this.command({ type: 'checkpoint.list' })
+    if (!result.ok) return []
+    return result.checkpoints ?? []
+  }
+
+  /** Restore files from the latest or a specific per-turn checkpoint (code-aware undo/rewind). */
+  async restoreCheckpoint(turnId?: string): Promise<boolean> {
     if (!this.bridge || this.state.status !== 'ready') return false
     if (isInstrumentActive(this.state.instrument)) return false
-    const result = await this.command({ type: 'checkpoint.restore' })
+    const result = await this.command(turnId ? { type: 'checkpoint.restore', turnId } : { type: 'checkpoint.restore' })
     if (!result.ok) {
       this.set({ lastError: result.message ?? result.code ?? 'Could not restore the checkpoint' })
       return false

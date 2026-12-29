@@ -44,6 +44,8 @@ interface ScenarioOptions {
    * so hook writes never touch the real ~/Library/Application Support/VibeCode2.
    */
   engineHome?: string
+  /** Folder used for persisted file checkpoints in history tests. */
+  checkpointRoot?: string
   /** Makes the mock a keyed backend (401 without it) and hands `session.start` the same key. */
   apiKey?: string
   /** Exact AgentCore ChatMessage JSON restored from a previous launch. */
@@ -59,9 +61,12 @@ async function startScenario(
   const project = makeProject()
   options.prepare?.(project.root)
   const mock = await startMockModel('mock-model', script, options.apiKey ? { apiKey: options.apiKey } : {})
+  const env: Record<string, string> = {}
+  if (options.engineHome) env.VIBECODE2_ENGINE_HOME = options.engineHome
+  if (options.checkpointRoot) env.VIBECODE2_CHECKPOINT_ROOT = options.checkpointRoot
   const client = new SidecarClient(
     sidecarBinary(),
-    options.engineHome ? { VIBECODE2_ENGINE_HOME: options.engineHome } : undefined
+    Object.keys(env).length > 0 ? env : undefined
   )
   let closed = false
   const finish = async (): Promise<void> => {
@@ -1242,4 +1247,74 @@ describe('sidecar security layers', () => {
       await second.finish()
     }
   })
+  it('lists checkpoint history with before/after previews and restores a specific turn', async () => {
+    const checkpointRoot = mkdtempSync(join(tmpdir(), 'vibecode2-checkpoints-'))
+    const conversationId = '11111111-1111-4111-8111-111111111111'
+    const turnId = '22222222-2222-4222-8222-222222222222'
+    const scenario = await startScenario([], 'build', undefined, { checkpointRoot })
+    try {
+      const { client } = scenario
+      const target = join(scenario.projectRoot, 'note.txt')
+      writeFileSync(target, 'after\n')
+      const dir = join(checkpointRoot, conversationId)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(
+        join(dir, `${turnId}.json`),
+        JSON.stringify({
+          id: turnId,
+          conversationID: conversationId,
+          createdAt: '2026-01-02T03:04:05Z',
+          restored: false,
+          files: [
+            {
+              path: target,
+              existed: true,
+              content: 'before\n',
+              isDirectory: false,
+              skipped: false
+            }
+          ]
+        })
+      )
+      const listed = await client.request(
+        { type: 'checkpoint.list', id: 3, sessionId: SESSION },
+        (m) => m.type === 'checkpoints' && m.replyTo === 3
+      )
+      expect(listed).toMatchObject({
+        type: 'checkpoints',
+        checkpoints: [
+          {
+            id: turnId,
+            restored: false,
+            files: [
+              {
+                path: target,
+                existed: true,
+                changed: true,
+                before: 'before\n',
+                after: 'after\n'
+              }
+            ]
+          }
+        ]
+      })
+      client.send({ type: 'checkpoint.restore', id: 4, sessionId: SESSION, turnId })
+      await client.next((m) => m.type === 'info' && m.message.includes('note.txt'))
+      await client.next((m) => m.type === 'ack' && m.replyTo === 4)
+      expect(readFileSync(target, 'utf8')).toBe('before\n')
+      const restored = await client.request(
+        { type: 'checkpoint.list', id: 5, sessionId: SESSION },
+        (m) => m.type === 'checkpoints' && m.replyTo === 5
+      )
+      expect(restored).toMatchObject({
+        type: 'checkpoints',
+        checkpoints: [{ id: turnId, restored: true, files: [{ changed: false }] }]
+      })
+      await closeSession(client, 6)
+    } finally {
+      await scenario.finish()
+      rmSync(checkpointRoot, { recursive: true, force: true })
+    }
+  })
+
 })

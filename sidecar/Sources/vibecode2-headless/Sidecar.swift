@@ -124,6 +124,8 @@ actor Sidecar {
             await handleSettingsUpdate(request, replyTo: replyTo)
         case .contextCompact(let request):
             await handleContextCompact(request, replyTo: replyTo)
+        case .checkpointList(let request):
+            handleCheckpointList(request, replyTo: replyTo)
         case .checkpointRestore(let request):
             await handleCheckpointRestore(request, replyTo: replyTo)
         case .jobsList(let request):
@@ -503,20 +505,49 @@ actor Sidecar {
         ack(replyTo)
     }
 
-    /// Restore files from the latest unrestored turn checkpoint (code-aware undo).
-    private func handleCheckpointRestore(_ request: ProtocolV0.CheckpointRestoreRequest, replyTo: Int?) async {
+    /// List file checkpoints this project has on disk (newest first), with before/current
+    /// previews so the desk can show history and diffs before restoring.
+    private func handleCheckpointList(_ request: ProtocolV0.CheckpointListRequest, replyTo: Int?) {
         guard let live = requireSession(request.sessionId, replyTo: replyTo) else { return }
-        guard activeTask == nil else {
-            sendError(replyTo, .turn_active, "wait for turn.finished before restoring files")
-            return
-        }
-        let report = await CheckpointStore.shared.restoreLatest(conversationID: live.conversation.id)
+        let checkpoints = CheckpointHistory.list(projectRoot: live.projectRoot)
+        outbox.send(ProtocolV0.CheckpointsReply(replyTo: replyTo ?? 0, checkpoints: checkpoints))
+    }
+
+    private func checkpointReportMessage(_ report: CheckpointRestoreReport) -> String {
         var message = report.statusSummary
         if !report.restoredPaths.isEmpty { message += ": " + report.restoredPaths.joined(separator: ", ") }
         if !report.deletedPaths.isEmpty {
             message += (message.isEmpty ? "" : " · ") + "removed " + report.deletedPaths.joined(separator: ", ")
         }
         if let failure = report.failedPaths.first { message += " · failed " + failure.path + " (" + failure.reason + ")" }
+        return message
+    }
+
+    /// Restore files from a specific turn checkpoint, or the latest unrestored per-turn
+    /// checkpoint when no turnId is supplied (code-aware undo/rewind).
+    private func handleCheckpointRestore(_ request: ProtocolV0.CheckpointRestoreRequest, replyTo: Int?) async {
+        guard let live = requireSession(request.sessionId, replyTo: replyTo) else { return }
+        guard activeTask == nil else {
+            sendError(replyTo, .turn_active, "wait for turn.finished before restoring files")
+            return
+        }
+        let report: CheckpointRestoreReport
+        if let rawTurnId = request.turnId?.trimmingCharacters(in: .whitespacesAndNewlines), !rawTurnId.isEmpty {
+            guard let entry = CheckpointHistory.find(turnID: rawTurnId, projectRoot: live.projectRoot) else {
+                sendError(replyTo, .invalid_state, "Unknown checkpoint \(rawTurnId)")
+                return
+            }
+            if entry.turn.conversationID == live.conversation.id {
+                report = await CheckpointStore.shared.restore(
+                    turnID: entry.turn.id,
+                    conversationID: live.conversation.id)
+            } else {
+                report = CheckpointHistory.restore(entry)
+            }
+        } else {
+            report = await CheckpointStore.shared.restoreLatest(conversationID: live.conversation.id)
+        }
+        let message = checkpointReportMessage(report)
         if report.statusSummary == "No file checkpoint for this turn" || report.failedPaths.isEmpty && report.restoredFileCount == 0 {
             sendError(replyTo, .invalid_state, message.isEmpty ? "Nothing to restore" : message)
             return

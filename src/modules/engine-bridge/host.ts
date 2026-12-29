@@ -13,6 +13,7 @@ import type {
   PermissionRule,
   ServerMessage,
   CapabilitiesReply,
+  CheckpointInfo,
   SessionStartedReply,
   ThinkingEffort,
   TurnAcceptedReply
@@ -59,7 +60,8 @@ export type EngineCommand = (
   | { type: 'capabilities.inspect' }
   | { type: 'settings.update'; settings: EngineSettings }
   | { type: 'context.compact' }
-  | { type: 'checkpoint.restore' }
+  | { type: 'checkpoint.list' }
+  | { type: 'checkpoint.restore'; turnId?: string }
   | { type: 'jobs.list' }
   | { type: 'jobs.kill'; taskId: string }
   | { type: 'cancel' }
@@ -75,6 +77,8 @@ export interface EngineCommandResult {
   report?: EngineReport
   /** Running background jobs — answered by jobs.list. */
   jobs?: Array<{ id: string; kind: string; status: string; command: string; outputPreview: string; exitCode?: number; startedAt: string; finishedAt?: string }>
+  /** File checkpoints for this project — answered by checkpoint.list. */
+  checkpoints?: CheckpointInfo[]
 }
 
 export interface EngineHostOptions {
@@ -336,8 +340,23 @@ export class EngineHost {
         const result = await channel.request((id) => ({ type: 'context.compact', id, sessionId }))
         return ackResult(result)
       }
+      case 'checkpoint.list': {
+        const result = await channel.request<{ type: 'checkpoints'; replyTo: number; checkpoints: CheckpointInfo[] }>((id) => ({
+          type: 'checkpoint.list',
+          id,
+          sessionId
+        }))
+        if (!result.ok) return { ok: false, code: result.code, message: result.message }
+        if (result.reply.type !== 'checkpoints') return { ok: false, code: 'protocol', message: `checkpoint.list answered with ${result.reply.type}` }
+        return { ok: true, checkpoints: result.reply.checkpoints }
+      }
       case 'checkpoint.restore': {
-        const result = await channel.request((id) => ({ type: 'checkpoint.restore', id, sessionId }))
+        const result = await channel.request((id) => ({
+          type: 'checkpoint.restore',
+          id,
+          sessionId,
+          ...(command.turnId ? { turnId: command.turnId } : {})
+        }))
         return ackResult(result)
       }
       case 'jobs.list': {

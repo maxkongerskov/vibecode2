@@ -197,6 +197,21 @@
       "exitCode?": "int",
       "startedAt": "string",
       "finishedAt?": "string"
+    },
+    "CheckpointFileInfo": {
+      "path": "string",
+      "existed": "bool",
+      "isDirectory": "bool",
+      "skipped": "bool",
+      "changed": "bool",
+      "before": "string",
+      "after": "string"
+    },
+    "CheckpointInfo": {
+      "id": "string",
+      "createdAt": "string",
+      "restored": "bool",
+      "files": "[CheckpointFileInfo]"
     }
   },
   "client": {
@@ -300,9 +315,10 @@
       }
     },
     "checkpoint.restore": {
-      "note": "Restore files from the latest unrestored per-turn checkpoint for this conversation. Emits an info event with the restored/removed paths, then acks.",
+      "note": "Restore files from a specific turn checkpoint, or the latest unrestored per-turn checkpoint when turnId is omitted. Emits an info event with restored/removed paths, then acks.",
       "fields": {
-        "sessionId": "string"
+        "sessionId": "string",
+        "turnId?": "string"
       }
     },
     "context.compact": {
@@ -322,6 +338,12 @@
       "fields": {
         "sessionId": "string",
         "taskId": "string"
+      }
+    },
+    "checkpoint.list": {
+      "note": "Lists file checkpoints for this project (newest first), with before/current file snapshots for diff previews. Read-only.",
+      "fields": {
+        "sessionId": "string"
       }
     }
   },
@@ -370,6 +392,12 @@
       "fields": {
         "replyTo": "int",
         "jobs": "[BackgroundJobInfo]"
+      }
+    },
+    "checkpoints": {
+      "fields": {
+        "replyTo": "int",
+        "checkpoints": "[CheckpointInfo]"
       }
     }
   },

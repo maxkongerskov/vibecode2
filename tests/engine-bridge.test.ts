@@ -191,7 +191,10 @@ describe('sanitizeCommand', () => {
       answer: 'Blue'
     })
     expect(sanitizeCommand({ type: 'context.compact' })).toEqual({ type: 'context.compact' })
+    expect(sanitizeCommand({ type: 'checkpoint.list' })).toEqual({ type: 'checkpoint.list' })
     expect(sanitizeCommand({ type: 'checkpoint.restore' })).toEqual({ type: 'checkpoint.restore' })
+    expect(sanitizeCommand({ type: 'checkpoint.restore', turnId: 't-1' })).toEqual({ type: 'checkpoint.restore', turnId: 't-1' })
+    expect(sanitizeCommand({ type: 'checkpoint.restore', turnId: '  ' })).toBeNull()
     expect(sanitizeCommand({ type: 'jobs.list' })).toEqual({ type: 'jobs.list' })
     expect(sanitizeCommand({ type: 'jobs.kill', taskId: 't-1' })).toEqual({ type: 'jobs.kill', taskId: 't-1' })
     expect(sanitizeCommand({ type: 'jobs.kill', taskId: '  ' })).toBeNull()

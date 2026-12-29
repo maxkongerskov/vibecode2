@@ -7,6 +7,7 @@ import type {
   BackendConfig,
   BackendKind,
   EngineReport,
+  CheckpointInfo,
   EngineSettings,
   ExecutionMode,
   ModelSpec,
@@ -71,7 +72,8 @@ export type DeskCommand = (
   | { type: 'capabilities.inspect' }
   | { type: 'settings.update'; settings: EngineSettings }
   | { type: 'context.compact' }
-  | { type: 'checkpoint.restore' }
+  | { type: 'checkpoint.list' }
+  | { type: 'checkpoint.restore'; turnId?: string }
   | { type: 'jobs.list' }
   | { type: 'jobs.kill'; taskId: string }
   | { type: 'cancel' }
@@ -86,6 +88,7 @@ export interface DeskCommandResult {
   /** Answered by capabilities.inspect and settings.update. */
   report?: EngineReport
   jobs?: Array<{ id: string; kind: string; status: string; command: string; outputPreview: string; exitCode?: number; startedAt: string; finishedAt?: string }>
+  checkpoints?: CheckpointInfo[]
 }
 
 export interface DeskExitInfo {

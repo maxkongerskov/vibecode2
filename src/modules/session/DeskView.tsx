@@ -27,6 +27,7 @@ import { upsertRule, type BlockedEntry } from '@modules/permissions'
 import { DeskController, activeModel, capabilityOf, modelLabel, type DeskControllerOptions } from './controller'
 import { backendLabel } from './defaults'
 import { windowWorkspace, type DiagnosticsReport, type WorkspaceAttachment } from './workspace-bridge'
+import { CheckpointsPanel } from './CheckpointsPanel'
 
 export interface DeskWorktreeView {
   branch: string
@@ -138,6 +139,7 @@ export function DeskView({
   const [jobs, setJobs] = useState<BackgroundJobView[]>([])
   const [terminalOpen, setTerminalOpen] = useState(false)
   const [problemsOpen, setProblemsOpen] = useState(false)
+  const [checkpointsOpen, setCheckpointsOpen] = useState(false)
   const [diagnostics, setDiagnostics] = useState<DiagnosticsReport | null>(null)
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false)
   const rootRef = useRef<string | null>(null)
@@ -443,6 +445,17 @@ export function DeskView({
         <span className="vc-desk__spacer" />
         <button
           type="button"
+          className={`vc-desk__terminal-toggle${checkpointsOpen ? ' is-active' : ''}`}
+          data-testid="checkpoints-toggle"
+          aria-pressed={checkpointsOpen}
+          title="File checkpoints"
+          onClick={() => setCheckpointsOpen(true)}
+        >
+          <Icon name="clock" size={13} />
+          <span>Checkpoints</span>
+        </button>
+        <button
+          type="button"
           className={`vc-desk__terminal-toggle${problemsOpen ? ' is-active' : ''}`}
           data-testid="problems-toggle"
           aria-pressed={problemsOpen}
@@ -619,6 +632,9 @@ export function DeskView({
           </span>
         </div>
       </div>
+      {checkpointsOpen ? (
+        <CheckpointsPanel open controller={ctrl} onClose={() => setCheckpointsOpen(false)} />
+      ) : null}
     </div>
   )
 }

@@ -332,3 +332,41 @@
 .vc-problems__error {
   color: var(--vc-err);
 }
+
+/* ── Checkpoint history ─────────────────────────────────────────────────────── */
+
+.vc-checkpoints { display: flex; flex-direction: column; gap: 8px; min-height: 200px; }
+.vc-checkpoints__body { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 12px; align-items: start; }
+.vc-checkpoints__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 64vh; overflow-y: auto; }
+.vc-checkpoints__item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 8px;
+  border: var(--vc-hairline-width) solid var(--vc-hairline);
+  border-radius: var(--vc-radius-card);
+  background: var(--vc-surface);
+  color: var(--vc-ink);
+  font-family: var(--vc-font-ui);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.vc-checkpoints__item:hover { border-color: var(--vc-hairline-strong); }
+.vc-checkpoints__item.is-active { border-color: var(--vc-accent); background: var(--vc-accent-soft); }
+.vc-checkpoints__time { font-weight: 550; }
+.vc-checkpoints__summary,
+.vc-checkpoints__meta { color: var(--vc-muted); font-size: 10.5px; }
+.vc-checkpoints__detail { min-width: 0; max-height: 64vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.vc-checkpoints__detail-head { display: flex; flex-direction: column; gap: 2px; }
+.vc-checkpoints__file { display: flex; flex-direction: column; gap: 4px; }
+.vc-checkpoints__file-head { display: flex; align-items: center; gap: 6px; }
+.vc-checkpoints__file-head code { font-family: var(--vc-font-mono); font-size: 11px; }
+.vc-checkpoints__unchanged { color: var(--vc-muted); font-size: 11px; }
+.vc-checkpoints__unchanged ul { margin: 4px 0 0; padding-left: 18px; }
+.vc-checkpoints__empty { padding: 14px 0; color: var(--vc-muted); font-family: var(--vc-font-ui); font-size: 12px; }
+.vc-checkpoints__error { color: var(--vc-err); font-size: 12px; }
+.vc-checkpoints__foot { display: flex; align-items: center; gap: 8px; width: 100%; }
+.vc-checkpoints__spacer { flex: 1 1 auto; }

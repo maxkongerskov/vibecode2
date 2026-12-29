@@ -448,8 +448,13 @@ function parseCommand(value: Record<string, unknown>): EngineCommand | null {
     }
     case 'context.compact':
       return { type: 'context.compact' }
-    case 'checkpoint.restore':
-      return { type: 'checkpoint.restore' }
+    case 'checkpoint.list':
+      return { type: 'checkpoint.list' }
+    case 'checkpoint.restore': {
+      if (value.turnId === undefined) return { type: 'checkpoint.restore' }
+      const turnId = nonEmptyString(value.turnId, 120)
+      return turnId ? { type: 'checkpoint.restore', turnId } : null
+    }
     case 'jobs.list':
       return { type: 'jobs.list' }
     case 'jobs.kill': {

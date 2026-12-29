@@ -373,6 +373,40 @@ public enum ProtocolV0 {
         }
     }
 
+    public struct CheckpointFileInfo: Codable, Sendable, Equatable {
+        public var path: String
+        public var existed: Bool
+        public var isDirectory: Bool
+        public var skipped: Bool
+        public var changed: Bool
+        public var before: String
+        public var after: String
+
+        public init(path: String, existed: Bool, isDirectory: Bool, skipped: Bool, changed: Bool, before: String, after: String) {
+            self.path = path
+            self.existed = existed
+            self.isDirectory = isDirectory
+            self.skipped = skipped
+            self.changed = changed
+            self.before = before
+            self.after = after
+        }
+    }
+
+    public struct CheckpointInfo: Codable, Sendable, Equatable {
+        public var id: String
+        public var createdAt: String
+        public var restored: Bool
+        public var files: [CheckpointFileInfo]
+
+        public init(id: String, createdAt: String, restored: Bool, files: [CheckpointFileInfo]) {
+            self.id = id
+            self.createdAt = createdAt
+            self.restored = restored
+            self.files = files
+        }
+    }
+
     public struct HelloRequest: Codable, Sendable, Equatable {
         public var type: String = "hello"
         public var id: Int?
@@ -570,10 +604,12 @@ public enum ProtocolV0 {
         public var type: String = "checkpoint.restore"
         public var id: Int?
         public var sessionId: String
+        public var turnId: String?
 
-        public init(id: Int? = nil, sessionId: String) {
+        public init(id: Int? = nil, sessionId: String, turnId: String? = nil) {
             self.id = id
             self.sessionId = sessionId
+            self.turnId = turnId
         }
     }
 
@@ -609,6 +645,17 @@ public enum ProtocolV0 {
             self.id = id
             self.sessionId = sessionId
             self.taskId = taskId
+        }
+    }
+
+    public struct CheckpointListRequest: Codable, Sendable, Equatable {
+        public var type: String = "checkpoint.list"
+        public var id: Int?
+        public var sessionId: String
+
+        public init(id: Int? = nil, sessionId: String) {
+            self.id = id
+            self.sessionId = sessionId
         }
     }
 
@@ -694,6 +741,17 @@ public enum ProtocolV0 {
         public init(replyTo: Int, jobs: [BackgroundJobInfo]) {
             self.replyTo = replyTo
             self.jobs = jobs
+        }
+    }
+
+    public struct CheckpointsReply: Codable, Sendable, Equatable {
+        public var type: String = "checkpoints"
+        public var replyTo: Int
+        public var checkpoints: [CheckpointInfo]
+
+        public init(replyTo: Int, checkpoints: [CheckpointInfo]) {
+            self.replyTo = replyTo
+            self.checkpoints = checkpoints
         }
     }
 
@@ -1090,6 +1148,7 @@ public enum ProtocolV0 {
         case contextCompact(ContextCompactRequest)
         case jobsList(JobsListRequest)
         case jobsKill(JobsKillRequest)
+        case checkpointList(CheckpointListRequest)
 
         public static func decode(from data: Data) throws -> ClientMessage {
             struct TypeProbe: Decodable { let type: String }
@@ -1117,6 +1176,7 @@ public enum ProtocolV0 {
             case "context.compact": return .contextCompact(try JSONDecoder().decode(ContextCompactRequest.self, from: data))
             case "jobs.list": return .jobsList(try JSONDecoder().decode(JobsListRequest.self, from: data))
             case "jobs.kill": return .jobsKill(try JSONDecoder().decode(JobsKillRequest.self, from: data))
+            case "checkpoint.list": return .checkpointList(try JSONDecoder().decode(CheckpointListRequest.self, from: data))
             default: throw WireError.unknownMessageType(probe.type)
             }
         }

@@ -149,6 +149,23 @@ export interface BackgroundJobInfo {
   finishedAt?: string
 }
 
+export interface CheckpointFileInfo {
+  path: string
+  existed: boolean
+  isDirectory: boolean
+  skipped: boolean
+  changed: boolean
+  before: string
+  after: string
+}
+
+export interface CheckpointInfo {
+  id: string
+  createdAt: string
+  restored: boolean
+  files: CheckpointFileInfo[]
+}
+
 export interface HelloRequest {
   type: 'hello'
   /** Request correlation id; the reply carries the same value as replyTo. */
@@ -270,6 +287,7 @@ export interface CheckpointRestoreRequest {
   /** Request correlation id; the reply carries the same value as replyTo. */
   id?: number
   sessionId: string
+  turnId?: string
 }
 
 export interface ContextCompactRequest {
@@ -292,6 +310,13 @@ export interface JobsKillRequest {
   id?: number
   sessionId: string
   taskId: string
+}
+
+export interface CheckpointListRequest {
+  type: 'checkpoint.list'
+  /** Request correlation id; the reply carries the same value as replyTo. */
+  id?: number
+  sessionId: string
 }
 
 export interface ReadyReply {
@@ -338,6 +363,12 @@ export interface JobsReply {
   type: 'jobs'
   replyTo: number
   jobs: BackgroundJobInfo[]
+}
+
+export interface CheckpointsReply {
+  type: 'checkpoints'
+  replyTo: number
+  checkpoints: CheckpointInfo[]
 }
 
 export interface TurnStartedEvent {
@@ -562,6 +593,7 @@ export type ClientMessage =
   | ContextCompactRequest
   | JobsListRequest
   | JobsKillRequest
+  | CheckpointListRequest
 
 export type ReplyMessage =
   | ReadyReply
@@ -571,6 +603,7 @@ export type ReplyMessage =
   | ErrorReply
   | CapabilitiesReply
   | JobsReply
+  | CheckpointsReply
 
 export type EventMessage =
   | TurnStartedEvent
@@ -809,6 +842,21 @@ export const PROTOCOL_SCHEMA = {
       "exitCode?": "int",
       "startedAt": "string",
       "finishedAt?": "string"
+    },
+    "CheckpointFileInfo": {
+      "path": "string",
+      "existed": "bool",
+      "isDirectory": "bool",
+      "skipped": "bool",
+      "changed": "bool",
+      "before": "string",
+      "after": "string"
+    },
+    "CheckpointInfo": {
+      "id": "string",
+      "createdAt": "string",
+      "restored": "bool",
+      "files": "[CheckpointFileInfo]"
     }
   },
   "client": {
@@ -912,9 +960,10 @@ export const PROTOCOL_SCHEMA = {
       }
     },
     "checkpoint.restore": {
-      "note": "Restore files from the latest unrestored per-turn checkpoint for this conversation. Emits an info event with the restored/removed paths, then acks.",
+      "note": "Restore files from a specific turn checkpoint, or the latest unrestored per-turn checkpoint when turnId is omitted. Emits an info event with restored/removed paths, then acks.",
       "fields": {
-        "sessionId": "string"
+        "sessionId": "string",
+        "turnId?": "string"
       }
     },
     "context.compact": {
@@ -934,6 +983,12 @@ export const PROTOCOL_SCHEMA = {
       "fields": {
         "sessionId": "string",
         "taskId": "string"
+      }
+    },
+    "checkpoint.list": {
+      "note": "Lists file checkpoints for this project (newest first), with before/current file snapshots for diff previews. Read-only.",
+      "fields": {
+        "sessionId": "string"
       }
     }
   },
@@ -982,6 +1037,12 @@ export const PROTOCOL_SCHEMA = {
       "fields": {
         "replyTo": "int",
         "jobs": "[BackgroundJobInfo]"
+      }
+    },
+    "checkpoints": {
+      "fields": {
+        "replyTo": "int",
+        "checkpoints": "[CheckpointInfo]"
       }
     }
   },

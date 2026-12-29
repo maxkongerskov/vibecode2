@@ -3,6 +3,7 @@
 
 import './session.css'
 
+export { buildCheckpointDiff, diffLines, type DiffLine } from './checkpoint-diff'
 export {
   DeskController,
   activeModel,
