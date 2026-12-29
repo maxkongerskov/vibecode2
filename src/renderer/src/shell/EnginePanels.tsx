@@ -3,7 +3,7 @@
 // the sidecar turns it into AppSettings for the next turn plus the two files it owns (its own
 // hooks file, and the `disable-model-invocation` key in a skill's SKILL.md). Nothing here
 // decides safety on its own — the engine stays the one that enforces tools and permissions.
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { EngineFile, EngineReport, ToolState } from '@modules/protocol'
 import {
   SKILL_SCOPES,
@@ -42,9 +42,11 @@ import {
   withMemory,
   withSkill,
   withTool,
+  windowWorkspace,
   withoutBrowserHost,
   type HookDraft,
   type McpDraft,
+  type ProjectDocKind,
   type WorkspaceBrowserVisit,
   type WorkspaceEngineSettings
 } from '@modules/session'
@@ -682,9 +684,144 @@ export function McpPanel({
 
 /* ── Memory ─────────────────────────────────────────────────────────────────── */
 
+const DOC_TABS: { kind: ProjectDocKind; label: string; file: string }[] = [
+  { kind: 'instructions', label: 'Instructions', file: '.agentos/instructions.md' },
+  { kind: 'agents', label: 'AGENTS.md', file: 'AGENTS.md' },
+  { kind: 'claude', label: 'CLAUDE.md', file: 'CLAUDE.md' },
+  { kind: 'memory', label: 'Memory', file: 'MEMORY.md' },
+  { kind: 'decisions', label: 'Decisions', file: 'DECISIONS.md' }
+]
+
+export function ProjectDocsEditor({ projectRoot }: { projectRoot: string }) {
+  const toast = useToast()
+  const [kind, setKind] = useState<ProjectDocKind>('instructions')
+  const [content, setContent] = useState('')
+  const [saved, setSaved] = useState('')
+  const [exists, setExists] = useState(false)
+  const [path, setPath] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const workspace = windowWorkspace()
+    let live = true
+    if (!workspace?.readDoc) {
+      setContent('')
+      setSaved('')
+      setExists(false)
+      setPath('')
+      return
+    }
+    setBusy(true)
+    void workspace
+      .readDoc(projectRoot, kind)
+      .then((doc) => {
+        if (!live) return
+        setBusy(false)
+        if (!doc.ok) {
+          setError(doc.error ?? 'Could not read the file.')
+          setContent('')
+          setSaved('')
+          return
+        }
+        setError(null)
+        setExists(Boolean(doc.exists))
+        setPath(doc.path ?? '')
+        setContent(doc.content ?? '')
+        setSaved(doc.content ?? '')
+      })
+      .catch(() => {
+        if (!live) return
+        setBusy(false)
+        setError('Could not read the file.')
+      })
+    return () => {
+      live = false
+    }
+  }, [projectRoot, kind])
+
+  const dirty = content !== saved
+
+  const save = (): void => {
+    const workspace = windowWorkspace()
+    if (!workspace?.writeDoc) {
+      setError('Editing is available in the desktop app.')
+      return
+    }
+    setBusy(true)
+    void workspace
+      .writeDoc(projectRoot, kind, content)
+      .then((doc) => {
+        setBusy(false)
+        if (!doc.ok) {
+          setError(doc.error ?? 'Could not save the file.')
+          return
+        }
+        setError(null)
+        setExists(true)
+        setSaved(content)
+        if (doc.path) setPath(doc.path)
+        const tab = DOC_TABS.find((entry) => entry.kind === kind)
+        toast.push(`Saved ${tab?.file ?? kind}`, 'ok')
+      })
+      .catch(() => {
+        setBusy(false)
+        setError('Could not save the file.')
+      })
+  }
+
+  const active = DOC_TABS.find((entry) => entry.kind === kind)
+  return (
+    <div className="vc-docs" data-testid="doc-editor">
+      <h4 className="vc-engine__subheading">Project instructions &amp; memory files</h4>
+      <p className="vc-engine__note">
+        These files shape every turn. AGENTS.md, CLAUDE.md, MEMORY.md and DECISIONS.md are read by
+        the engine; Instructions is the desk&apos;s own project file.
+      </p>
+      <div className="vc-docs__tabs" role="tablist" aria-label="Project documents">
+        {DOC_TABS.map((tab) => (
+          <button
+            key={tab.kind}
+            type="button"
+            role="tab"
+            aria-selected={tab.kind === kind}
+            className={`vc-docs__tab${tab.kind === kind ? ' is-active' : ''}`}
+            data-testid={`doc-tab-${tab.kind}`}
+            onClick={() => setKind(tab.kind)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+      <div className="vc-docs__path" title={path}>
+        {active?.file}
+        {exists ? '' : ' · not created yet'}
+      </div>
+      <textarea
+        className="vc-docs__textarea"
+        data-testid="doc-textarea"
+        aria-label={`${active?.label ?? kind} document`}
+        value={content}
+        spellCheck={false}
+        disabled={busy}
+        placeholder={`Write ${active?.file ?? 'project instructions'}…`}
+        onChange={(event) => setContent(event.target.value)}
+      />
+      {error ? <div className="vc-engine__notice" role="alert">{error}</div> : null}
+      <div className="vc-docs__bar">
+        <span className="vc-docs__state">{dirty ? 'Unsaved changes' : exists ? 'Saved' : 'New file'}</span>
+        <Button size="sm" variant="primary" data-testid="doc-save" disabled={busy || !dirty} onClick={save}>
+          {busy ? 'Saving…' : 'Save document'}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 export function MemoryPanel({
   settings,
   report,
+  projectRoot,
   onChange,
   onRefresh,
   refreshing
@@ -716,6 +853,7 @@ export function MemoryPanel({
         locked="Needs the engine memory store switched on."
         onChange={(next) => onChange(withMemory(settings, { consolidate: next }))}
       />
+      <ProjectDocsEditor projectRoot={projectRoot} />
       {report ? (
         <FilesBlock
           report={report}

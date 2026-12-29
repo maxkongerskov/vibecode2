@@ -126,5 +126,7 @@ export {
   type WorkspaceFontScale,
   type WorkspaceSnapshot,
   type WorkspaceWorktree,
-  type WorkspaceWorktreeResult
+  type WorkspaceWorktreeResult,
+  type ProjectDoc,
+  type ProjectDocKind
 } from './workspace-bridge'

@@ -187,6 +187,17 @@ export interface WorkspaceCommand {
   template?: string
 }
 
+export type ProjectDocKind = 'instructions' | 'agents' | 'claude' | 'memory' | 'decisions'
+
+export interface ProjectDoc {
+  ok: boolean
+  kind?: ProjectDocKind
+  path?: string
+  exists?: boolean
+  content?: string
+  error?: string
+}
+
 export interface WorkspaceAttachment {
   path: string
   name: string
@@ -227,6 +238,8 @@ export interface WorkspaceBridge {
   listFiles?(root: string): Promise<string[]>
   expandContext?(root: string, ref: string): Promise<WorkspaceContextExpansion>
   pickAttachments?(root: string): Promise<WorkspaceAttachment[]>
+  readDoc?(root: string, kind: ProjectDocKind): Promise<ProjectDoc>
+  writeDoc?(root: string, kind: ProjectDocKind, content: string): Promise<ProjectDoc>
 }
 
 /** The preload workspace bridge, or null outside Electron (tests, plain browser). */

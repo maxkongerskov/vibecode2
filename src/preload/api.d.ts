@@ -311,6 +311,19 @@ export interface WorkspaceBridge {
   listFiles(root: string): Promise<string[]>
   expandContext(root: string, ref: string): Promise<ContextExpansionView>
   pickAttachments(root: string): Promise<WorkspaceAttachmentView[]>
+  readDoc(root: string, kind: ProjectDocKindView): Promise<ProjectDocView>
+  writeDoc(root: string, kind: ProjectDocKindView, content: string): Promise<ProjectDocView>
+}
+
+export type ProjectDocKindView = 'instructions' | 'agents' | 'claude' | 'memory' | 'decisions'
+
+export interface ProjectDocView {
+  ok: boolean
+  kind?: ProjectDocKindView
+  path?: string
+  exists?: boolean
+  content?: string
+  error?: string
 }
 
 export interface WorkspaceAttachmentView {

@@ -40,6 +40,15 @@ export {
 } from './types'
 export { WorkspaceStore } from './store'
 export {
+  PROJECT_DOC_KINDS,
+  PROJECT_DOC_PATHS,
+  isProjectDocKind,
+  readProjectDoc,
+  writeProjectDoc,
+  type ProjectDoc,
+  type ProjectDocKind
+} from './docs'
+export {
   MAX_CONTEXT_CHARS,
   MAX_INDEX_FILES,
   expandContextRef,

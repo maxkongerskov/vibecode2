@@ -30,6 +30,9 @@ import {
   sanitizeSessionId,
   canonicalCommandRoot,
   expandContextRef,
+  isProjectDocKind,
+  readProjectDoc,
+  writeProjectDoc,
   listProjectCommands,
   listProjectFiles,
   sanitizeSessionPut,
@@ -84,7 +87,9 @@ const CHANNELS = [
   'workspace:commands',
   'workspace:files',
   'workspace:context',
-  'workspace:pick-attachments'
+  'workspace:pick-attachments',
+  'workspace:doc:read',
+  'workspace:doc:write'
 ] as const
 
 const SYNC_CHANNELS = ['workspace:session:put-sync'] as const
@@ -385,6 +390,20 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     ]
     return canonicalCommandRoot(root, allowed)
   }
+
+  ipcMain.handle('workspace:doc:read', async (_event, rawRoot: unknown, rawKind: unknown) => {
+    const root = commandRoot(rawRoot)
+    if (!root || !isProjectDocKind(rawKind)) return { ok: false, error: 'Unknown project document.' }
+    return readProjectDoc(root, rawKind)
+  })
+
+  ipcMain.handle('workspace:doc:write', async (_event, rawRoot: unknown, rawKind: unknown, rawContent: unknown) => {
+    const root = commandRoot(rawRoot)
+    if (!root || !isProjectDocKind(rawKind) || typeof rawContent !== 'string') {
+      return { ok: false, error: 'Invalid project document write.' }
+    }
+    return writeProjectDoc(root, rawKind, rawContent)
+  })
 
   ipcMain.handle('workspace:pick-attachments', async (_event, rawRoot: unknown) => {
     if (commandRoot(rawRoot) === null) return []
