@@ -1,7 +1,7 @@
 # VibeCode2 harness benchmark
 
-Generated: 2026-12-29T22:42:16.401Z
-Mode: scripted-local · tasks: 33 · duration: 6800ms
+Generated: 2026-12-29T22:57:11.526Z
+Mode: scripted-local · tasks: 33 · duration: 7770ms
 
 ## Score
 
@@ -14,7 +14,7 @@ Mode: scripted-local · tasks: 33 · duration: 6800ms
 | Repeated failed calls | 2 |
 | Premature-stop rate | 0.0% |
 | Context tokens (avg / max, est.) | 4710 / 6409 |
-| Average steps / wall time | 3.88 / 189ms |
+| Average steps / wall time | 3.88 / 210ms |
 
 ## By category
 
