@@ -450,6 +450,34 @@ describe('WorkspaceController', () => {
     expect(bridge.conversations.has(copy.session!.id)).toBe(false)
   })
 
+  it('pins chats above recents and forks a whole chat from the sidebar', async () => {
+    const bridge = new FakeWorkspace()
+    const controller = makeController(bridge)
+    await controller.addProject(ROOT)
+    const first = (await controller.createSession({ title: 'First' })).session!
+    controller.noteDeskState(first.id, {
+      transcript: { ...emptyTranscript(), blocks: textBlocks('Hello', 'Hi') },
+      modes: DEFAULT_MODES,
+      backend: { kind: 'ollama' },
+      activeModelId: null,
+      status: 'ready'
+    })
+    await Promise.resolve()
+    const second = (await controller.createSession({ title: 'Second' })).session!
+    expect(controller.getSnapshot().sessions.map((session) => session.title)).toEqual(['Second', 'First'])
+    expect(await controller.setSessionPinned(first.id, true)).toBe(true)
+    expect(bridge.store.sessions.find((session) => session.id === first.id)?.pinned).toBe(true)
+    expect(controller.getSnapshot().sessions.map((session) => session.id)).toEqual([first.id, second.id])
+    const forked = await controller.forkSession(first.id)
+    expect(forked.ok).toBe(true)
+    expect(forked.session?.title).toBe('First (fork)')
+    expect(forked.session?.pinned).toBe(false)
+    expect(controller.getSnapshot().activeSessionId).toBe(forked.session?.id)
+    expect(bridge.conversations.get(forked.session!.id)?.blocks).toHaveLength(3)
+    expect(await controller.setSessionPinned(first.id, false)).toBe(true)
+    expect(controller.getSnapshot().sessions[0]?.id).toBe(forked.session?.id)
+  })
+
   it('isolates, reviews, merges and discards worktrees; refuses to orphan one on delete', async () => {
     const bridge = new FakeWorkspace()
     const controller = makeController(bridge)

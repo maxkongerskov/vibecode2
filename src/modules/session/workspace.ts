@@ -116,7 +116,13 @@ function newId(): string {
 /* ── Pure helpers (shared with the shell and tests) ─────────────────────────── */
 
 export function sortSessions(sessions: WorkspaceSession[]): WorkspaceSession[] {
-  return [...sessions].sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt || a.id.localeCompare(b.id))
+  return [...sessions].sort(
+    (a, b) =>
+      Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
+      b.updatedAt - a.updatedAt ||
+      b.createdAt - a.createdAt ||
+      a.id.localeCompare(b.id)
+  )
 }
 
 /** The chat title a first message earns ("New chat" → the message, shortened). */
@@ -607,7 +613,8 @@ export class WorkspaceController {
       createdAt: now,
       updatedAt: now,
       preview: '',
-      turns: 0
+      turns: 0,
+      pinned: false
     }
     const saved = await bridge.putSession(session)
     if (!saved) return { ok: false, error: 'Could not save the new chat.' }
@@ -649,6 +656,46 @@ export class WorkspaceController {
     return true
   }
 
+  /** Pin/unpin a chat so it sorts above unpinned recents. */
+  async setSessionPinned(sessionId: string, pinned: boolean): Promise<boolean> {
+    const record = this.state.sessions.find((session) => session.id === sessionId)
+    if (!record) return false
+    if (Boolean(record.pinned) === pinned) return true
+    const next: WorkspaceSession = { ...record, pinned }
+    this.replaceSession(next)
+    if (this.bridge) await this.bridge.putSession(next).catch(() => false)
+    return true
+  }
+
+  /** Fork a full chat (whole stored transcript) into a new untitled fork chat. */
+  async forkSession(sessionId: string): Promise<NewSessionResult> {
+    const bridge = this.bridge
+    const source = this.state.sessions.find((session) => session.id === sessionId)
+    if (!bridge || !source) return { ok: false, error: 'No such chat.' }
+    await this.flush()
+    const newSessionId = this.makeSessionId()
+    const now = this.now()
+    const copy: WorkspaceSession = {
+      ...source,
+      id: newSessionId,
+      title: `${source.title} (fork)`.slice(0, 200),
+      worktree: null,
+      workdir: source.projectRoot,
+      createdAt: now,
+      updatedAt: now,
+      pinned: false
+    }
+    const saved = await bridge.putSession(copy)
+    if (!saved) return { ok: false, error: 'Could not save the fork.' }
+    await bridge.copyConversation(source.id, newSessionId).catch(() => false)
+    this.set({
+      sessions: sortSessions([copy, ...this.state.sessions]),
+      activeSessionId: newSessionId,
+      activeProjectId: copy.projectId
+    })
+    return { ok: true, session: copy }
+  }
+
   async duplicateSession(sessionId: string): Promise<NewSessionResult> {
     const bridge = this.bridge
     const source = this.state.sessions.find((session) => session.id === sessionId)
@@ -663,7 +710,8 @@ export class WorkspaceController {
       worktree: null,
       workdir: source.projectRoot,
       createdAt: now,
-      updatedAt: now
+      updatedAt: now,
+      pinned: false
     }
     const saved = await bridge.putSession(copy)
     if (!saved) return { ok: false, error: 'Could not save the copy.' }
@@ -722,7 +770,8 @@ export class WorkspaceController {
       worktree: null,
       workdir: source.projectRoot,
       createdAt: now,
-      updatedAt: now
+      updatedAt: now,
+      pinned: false
     }
     const saved = await bridge.putSession(copy, {
       version: 1,

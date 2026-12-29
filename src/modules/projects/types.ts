@@ -69,6 +69,8 @@ export interface SessionRecord {
   /** Last message snippet for the sidebar recents row. */
   preview: string
   turns: number
+  /** Pinned chats sort to the top of the sidebar. */
+  pinned?: boolean
 }
 
 export const FONT_SCALES = ['small', 'default', 'large'] as const

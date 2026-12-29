@@ -423,19 +423,56 @@ export function WorkspaceShell() {
     await controller.renameSession(activeSession.id, title)
   }
 
-  const duplicateActive = async (): Promise<void> => {
-    if (!activeSession) return
+  const forkSessionById = async (id: string): Promise<void> => {
     await controller.flush()
-    const result = await controller.duplicateSession(activeSession.id)
+    const result = await controller.forkSession(id)
+    if (result.ok) notify('Forked chat.', 'ok')
+    else notify(result.error ?? 'Could not fork the chat.', 'err')
+  }
+
+  const togglePinById = async (id: string): Promise<void> => {
+    const session = ws.sessions.find((entry) => entry.id === id)
+    if (!session) return
+    const pinned = !session.pinned
+    const ok = await controller.setSessionPinned(id, pinned)
+    if (ok) notify(pinned ? 'Pinned chat.' : 'Unpinned chat.', 'ok')
+  }
+
+  const duplicateSessionById = async (id: string): Promise<void> => {
+    await controller.flush()
+    const result = await controller.duplicateSession(id)
     if (result.ok) notify('Duplicated chat.', 'ok')
     else notify(result.error ?? 'Could not duplicate the chat.', 'err')
   }
 
-  const exportActive = async (): Promise<void> => {
-    if (!activeSession) return
-    const result = await controller.exportSession(activeSession.id)
+  const exportSessionById = async (id: string): Promise<void> => {
+    const result = await controller.exportSession(id)
     if (result.ok) notify(`Exported to ${result.path ?? 'Markdown'}`, 'ok')
     else if (result.error !== 'cancelled') notify(result.error ?? 'Export failed.', 'err')
+  }
+
+  const deleteSessionById = async (id: string): Promise<void> => {
+    const session = ws.sessions.find((entry) => entry.id === id)
+    if (!session) return
+    const title = session.title
+    const cached = desksRef.current.get(id)
+    const ok = await controller.deleteSession(id)
+    if (ok) {
+      if (cached) {
+        desksRef.current.delete(id)
+        await cached.close().catch(() => undefined)
+        cached.dispose()
+      }
+      notify(`Deleted “${title}”.`, 'ok')
+    } else notify('Could not delete this chat — its worktree could not be removed.', 'err')
+  }
+
+  const duplicateActive = async (): Promise<void> => {
+    if (activeSession) await duplicateSessionById(activeSession.id)
+  }
+
+  const exportActive = async (): Promise<void> => {
+    if (activeSession) await exportSessionById(activeSession.id)
   }
 
   const isolateActive = async (): Promise<void> => {
@@ -446,18 +483,7 @@ export function WorkspaceShell() {
   }
 
   const deleteActive = async (): Promise<void> => {
-    if (!activeSession) return
-    const title = activeSession.title
-    const cached = desksRef.current.get(activeSession.id)
-    const ok = await controller.deleteSession(activeSession.id)
-    if (ok) {
-      if (cached) {
-        desksRef.current.delete(activeSession.id)
-        await cached.close().catch(() => undefined)
-        cached.dispose()
-      }
-      notify(`Deleted “${title}”.`, 'ok')
-    } else notify('Could not delete this chat — its worktree could not be removed.', 'err')
+    if (activeSession) await deleteSessionById(activeSession.id)
   }
 
   const removeProject = async (id: string): Promise<void> => {
@@ -624,6 +650,12 @@ export function WorkspaceShell() {
         onSetIsolation={(id, isolate) => void setIsolation(id, isolate)}
         onDefaultBackend={(kind: BackendKind) => void controller.setDefaultBackend(kind)}
         onOpenSettings={() => setSettingsOpen(true)}
+        onForkSession={(id) => void forkSessionById(id)}
+        onTogglePin={(id) => void togglePinById(id)}
+        onRenameSession={(id, next) => void controller.renameSession(id, next)}
+        onDuplicateSession={(id) => void duplicateSessionById(id)}
+        onExportSession={(id) => void exportSessionById(id)}
+        onDeleteSession={(id) => void deleteSessionById(id)}
       />
       <main className="vc-shell__stage">
         {activeSession && restoreReady ? (

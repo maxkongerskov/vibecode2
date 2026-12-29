@@ -2,6 +2,7 @@
 // sections (Chats · Projects · Models), recents, and one account/settings row at the foot.
 // Chats are the recents list; Projects bind folders and own the isolate-in-worktree default;
 // Models picks the default local backend for new chats.
+import { useEffect, useRef, useState } from 'react'
 import { Button, Icon, IconButton } from '@modules/design-system'
 import { isCloudBackendKind, type BackendKind } from '@modules/protocol'
 import {
@@ -35,6 +36,12 @@ export interface SidebarProps {
   onSetIsolation(id: string, isolate: boolean): void
   onDefaultBackend(kind: BackendKind): void
   onOpenSettings(): void
+  onForkSession(id: string): void
+  onTogglePin(id: string): void
+  onRenameSession(id: string, title: string): void
+  onDuplicateSession(id: string): void
+  onExportSession(id: string): void
+  onDeleteSession(id: string): void
   searchResults?: WorkspaceSearchResult[]
 }
 
@@ -56,11 +63,76 @@ function ChatsList({
   query,
   onSelectSession,
   onBindProject,
+  onForkSession,
+  onTogglePin,
+  onRenameSession,
+  onDuplicateSession,
+  onExportSession,
+  onDeleteSession,
   searchResults = []
-}: Pick<SidebarProps, 'state' | 'now' | 'query' | 'onSelectSession' | 'onBindProject' | 'searchResults'>) {
+}: Pick<
+  SidebarProps,
+  | 'state'
+  | 'now'
+  | 'query'
+  | 'onSelectSession'
+  | 'onBindProject'
+  | 'onForkSession'
+  | 'onTogglePin'
+  | 'onRenameSession'
+  | 'onDuplicateSession'
+  | 'onExportSession'
+  | 'onDeleteSession'
+  | 'searchResults'
+>) {
   const sessions = filterSessions(sortSessions(state.sessions), query)
   const projectName = (id: string): string => state.projects.find((project) => project.id === id)?.name ?? ''
   const transcriptResults = query.trim().length >= 2 ? searchResults : []
+  const [menu, setMenu] = useState<{ sessionId: string; x: number; y: number } | null>(null)
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
+  const menuRef = useRef<HTMLDivElement>(null)
+  const menuSession = menu ? state.sessions.find((session) => session.id === menu.sessionId) ?? null : null
+
+  useEffect(() => {
+    if (!menu) return
+    const closeOutside = (event: PointerEvent): void => {
+      if (menuRef.current?.contains(event.target as Node)) return
+      setMenu(null)
+    }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setMenu(null)
+    }
+    const onScroll = (): void => setMenu(null)
+    document.addEventListener('pointerdown', closeOutside)
+    document.addEventListener('keydown', onKey)
+    window.addEventListener('scroll', onScroll, true)
+    window.addEventListener('resize', onScroll)
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside)
+      document.removeEventListener('keydown', onKey)
+      window.removeEventListener('scroll', onScroll, true)
+      window.removeEventListener('resize', onScroll)
+    }
+  }, [menu])
+
+  const beginRename = (session: WorkspaceSession): void => {
+    setRenameDraft(session.title)
+    setRenamingId(session.id)
+    setMenu(null)
+  }
+
+  const commitRename = (sessionId: string): void => {
+    const next = renameDraft.replace(/\s+/g, ' ').trim()
+    setRenamingId(null)
+    if (next) onRenameSession(sessionId, next)
+  }
+
+  const openMenu = (event: React.MouseEvent, sessionId: string): void => {
+    event.preventDefault()
+    event.stopPropagation()
+    setMenu({ sessionId, x: event.clientX, y: event.clientY })
+  }
   return (
     <div className="vc-sidebar__list" data-testid="chats-list">
       <div className="vc-sidebar__list-head">
@@ -131,14 +203,39 @@ function ChatsList({
                   aria-current={active ? 'true' : undefined}
                   data-testid="recent-session"
                   data-session-id={session.id}
+                  data-pinned={session.pinned ? 'true' : 'false'}
                   title={`${session.title} · ${relativeTimeLabel(session.updatedAt, now)}`}
                   onClick={() => onSelectSession(session.id)}
+                  onContextMenu={(event) => openMenu(event, session.id)}
                 >
                   <span className="vc-recent__glyph" aria-hidden="true">
-                    <Icon name={session.worktree ? 'git-branch' : 'chat'} size={15} />
+                    <Icon name={session.pinned ? 'pin' : session.worktree ? 'git-branch' : 'chat'} size={15} />
                   </span>
                   <span className="vc-recent__body">
-                    <span className="vc-recent__title">{session.title}</span>
+                    {renamingId === session.id ? (
+                      <input
+                        className="vc-recent__rename"
+                        data-testid="session-rename-input"
+                        value={renameDraft}
+                        aria-label="Chat title"
+                        maxLength={120}
+                        autoFocus
+                        onClick={(event) => event.stopPropagation()}
+                        onChange={(event) => setRenameDraft(event.target.value)}
+                        onBlur={() => commitRename(session.id)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault()
+                            commitRename(session.id)
+                          } else if (event.key === 'Escape') {
+                            event.preventDefault()
+                            setRenamingId(null)
+                          }
+                        }}
+                      />
+                    ) : (
+                      <span className="vc-recent__title">{session.title}</span>
+                    )}
                     <span className="vc-recent__meta-text">{meta}</span>
                   </span>
                 </button>
@@ -147,6 +244,95 @@ function ChatsList({
           })}
         </ul>
       )}
+      {menu && menuSession ? (
+        <div
+          ref={menuRef}
+          className="vc-menu vc-sidebar__context"
+          role="menu"
+          aria-label="Chat actions"
+          data-testid="session-context-menu"
+          style={{
+            left: Math.max(8, Math.min(menu.x, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 236)),
+            top: Math.max(8, Math.min(menu.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - 270))
+          }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="vc-menu__item"
+            data-testid="session-action-fork"
+            onClick={() => {
+              setMenu(null)
+              onForkSession(menuSession.id)
+            }}
+          >
+            <Icon name="git-branch" size={14} />
+            <span className="vc-menu__item-label">Fork chat</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="vc-menu__item"
+            data-testid="session-action-pin"
+            onClick={() => {
+              setMenu(null)
+              onTogglePin(menuSession.id)
+            }}
+          >
+            <Icon name="pin" size={14} />
+            <span className="vc-menu__item-label">{menuSession.pinned ? 'Unpin chat' : 'Pin chat'}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="vc-menu__item"
+            data-testid="session-action-rename"
+            onClick={() => beginRename(menuSession)}
+          >
+            <Icon name="pencil" size={14} />
+            <span className="vc-menu__item-label">Rename</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="vc-menu__item"
+            data-testid="session-action-duplicate"
+            onClick={() => {
+              setMenu(null)
+              onDuplicateSession(menuSession.id)
+            }}
+          >
+            <Icon name="copy" size={14} />
+            <span className="vc-menu__item-label">Duplicate</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="vc-menu__item"
+            data-testid="session-action-export"
+            onClick={() => {
+              setMenu(null)
+              onExportSession(menuSession.id)
+            }}
+          >
+            <Icon name="download" size={14} />
+            <span className="vc-menu__item-label">Export as Markdown…</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="vc-menu__item vc-sidebar__context-danger"
+            data-testid="session-action-delete"
+            onClick={() => {
+              setMenu(null)
+              onDeleteSession(menuSession.id)
+            }}
+          >
+            <Icon name="trash" size={14} />
+            <span className="vc-menu__item-label">Delete chat</span>
+          </button>
+        </div>
+      ) : null}
     </div>
   )
 }

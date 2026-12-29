@@ -218,6 +218,7 @@ export function sanitizeSessionRecord(raw: unknown): SessionRecord | null {
   if (!isFiniteNumber(raw.createdAt) || !isFiniteNumber(raw.updatedAt)) return null
   if (typeof raw.preview !== 'string' || raw.preview.length > 400) return null
   if (!isFiniteNumber(raw.turns) || raw.turns < 0 || raw.turns > 1_000_000 || !Number.isInteger(raw.turns)) return null
+  if (raw.pinned !== undefined && typeof raw.pinned !== 'boolean') return null
   return {
     id,
     title,
@@ -231,7 +232,8 @@ export function sanitizeSessionRecord(raw: unknown): SessionRecord | null {
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
     preview: raw.preview,
-    turns: raw.turns
+    turns: raw.turns,
+    pinned: raw.pinned === true
   }
 }
 

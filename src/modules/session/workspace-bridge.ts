@@ -57,6 +57,8 @@ export interface WorkspaceSession {
   updatedAt: number
   preview: string
   turns: number
+  /** Pinned chats sort to the top of the sidebar. */
+  pinned?: boolean
 }
 
 export type WorkspaceFontScale = 'small' | 'default' | 'large'

@@ -1750,3 +1750,31 @@
   gap: 6px;
   align-items: center;
 }
+
+.vc-recent__rename {
+  width: 100%;
+  min-width: 0;
+  padding: 1px 4px;
+  border: var(--vc-hairline-width) solid var(--vc-accent);
+  border-radius: 4px;
+  background: var(--vc-surface);
+  color: var(--vc-ink);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.vc-sidebar__context {
+  position: fixed;
+  z-index: 90;
+  min-width: 220px;
+}
+
+.vc-sidebar__context-danger {
+  color: var(--vc-err);
+}
+
+.vc-sidebar__context-danger:hover,
+.vc-sidebar__context-danger:focus-visible {
+  background: var(--vc-err-soft);
+}

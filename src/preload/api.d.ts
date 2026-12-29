@@ -151,6 +151,7 @@ export interface SessionRecordView {
   updatedAt: number
   preview: string
   turns: number
+  pinned?: boolean
 }
 
 export interface AppSettingsView {
