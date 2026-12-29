@@ -43,6 +43,9 @@
   --vc-composer-border-hover: light-dark(#C9C2B2, #4A4740);
   --vc-composer-hover: light-dark(#ECE9E1, #2C2B26);
   --vc-composer-send-disabled: light-dark(#B8B2A5, #6E6A60);
+  --vc-sidebar-bg: light-dark(#F1EFE9, #181715);
+  --vc-sidebar-hover: light-dark(#E8E5DD, #23221E);
+  --vc-sidebar-active: light-dark(#DFDCD2, #2D2B26);
 
   /* Authored syntax colours for code blocks (DIRECTION §4 — not theme defaults) */
   --vc-syn-keyword: light-dark(#6D51C9, #A99BFF);
@@ -86,7 +89,7 @@
   --vc-hairline-width: 1px;
 
   /* Layout anchors (DIRECTION §7) */
-  --vc-sidebar-width: 264px;
+  --vc-sidebar-width: 272px;
   --vc-titlebar-height: 38px;
 
   /* Motion */

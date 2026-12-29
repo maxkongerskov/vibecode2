@@ -1,6 +1,7 @@
-// Sidebar (DIRECTION §7): Chats, Projects, Models — search on top, Settings in the
-// footer, nothing else. Chats are the recents list; Projects bind folders and own the
-// isolate-in-worktree default; Models picks the default local backend for new chats.
+// Sidebar (DIRECTION §7): calm Claude Desktop-style rail — New chat, search, vertical
+// sections (Chats · Projects · Models), recents, and one account/settings row at the foot.
+// Chats are the recents list; Projects bind folders and own the isolate-in-worktree default;
+// Models picks the default local backend for new chats.
 import { Button, Icon, IconButton } from '@modules/design-system'
 import type { BackendKind } from '@modules/protocol'
 import {
@@ -51,27 +52,15 @@ function ChatsList({
   state,
   now,
   query,
-  onNewChat,
   onSelectSession,
   onBindProject
-}: Pick<SidebarProps, 'state' | 'now' | 'query' | 'onNewChat' | 'onSelectSession' | 'onBindProject'>) {
+}: Pick<SidebarProps, 'state' | 'now' | 'query' | 'onSelectSession' | 'onBindProject'>) {
   const sessions = filterSessions(sortSessions(state.sessions), query)
   const projectName = (id: string): string => state.projects.find((project) => project.id === id)?.name ?? ''
   return (
     <div className="vc-sidebar__list" data-testid="chats-list">
       <div className="vc-sidebar__list-head">
         <span className="vc-sidebar__eyebrow">{query.trim() ? 'Search results' : 'Recents'}</span>
-        <Button
-          variant="ghost"
-          size="sm"
-          icon="plus"
-          data-testid="new-chat"
-          disabled={!state.activeProjectId}
-          title={state.activeProjectId ? 'Start a new chat' : 'Bind a project folder first'}
-          onClick={onNewChat}
-        >
-          New chat
-        </Button>
       </div>
       {sessions.length === 0 ? (
         <div className="vc-sidebar__empty">
@@ -85,7 +74,7 @@ function ChatsList({
           ) : query.trim() ? (
             <p className="vc-sidebar__empty-text">No chats match “{query.trim()}”.</p>
           ) : (
-            <p className="vc-sidebar__empty-text">No chats yet. Start one in {state.projects[0]?.name ?? 'your project'}.</p>
+            <p className="vc-sidebar__empty-text">Sessions you start will show up here.</p>
           )}
         </div>
       ) : (
@@ -93,7 +82,11 @@ function ChatsList({
           {sessions.map((session) => {
             const active = session.id === state.activeSessionId
             const tree = worktreeLabel(session)
-            const meta = [projectName(session.projectId) || session.projectRoot, tree ? `worktree ${tree}` : null, session.turns ? `${session.turns} ${session.turns === 1 ? 'turn' : 'turns'}` : null]
+            const meta = [
+              projectName(session.projectId) || session.projectRoot,
+              tree ? `worktree ${tree}` : null,
+              session.turns ? `${session.turns} ${session.turns === 1 ? 'turn' : 'turns'}` : null
+            ]
               .filter(Boolean)
               .join(' · ')
             return (
@@ -104,14 +97,14 @@ function ChatsList({
                   aria-current={active ? 'true' : undefined}
                   data-testid="recent-session"
                   data-session-id={session.id}
+                  title={`${session.title} · ${relativeTimeLabel(session.updatedAt, now)}`}
                   onClick={() => onSelectSession(session.id)}
                 >
-                  <span className="vc-recent__row">
-                    <span className="vc-recent__title">{session.title}</span>
-                    <span className="vc-recent__time vc-num">{relativeTimeLabel(session.updatedAt, now)}</span>
+                  <span className="vc-recent__glyph" aria-hidden="true">
+                    <Icon name={session.worktree ? 'git-branch' : 'chat'} size={15} />
                   </span>
-                  <span className="vc-recent__meta">
-                    {session.worktree ? <Icon name="git-branch" size={11} /> : null}
+                  <span className="vc-recent__body">
+                    <span className="vc-recent__title">{session.title}</span>
                     <span className="vc-recent__meta-text">{meta}</span>
                   </span>
                 </button>
@@ -157,6 +150,9 @@ function ProjectsList({
               <li key={project.id} className={`vc-project${active ? ' is-active' : ''}`} data-testid="project-row" data-project-id={project.id}>
                 <button type="button" className="vc-project__main" onClick={() => onSetActiveProject(project.id)}>
                   <span className="vc-project__row">
+                    <span className="vc-project__glyph" aria-hidden="true">
+                      <Icon name="folder" size={14} />
+                    </span>
                     <span className="vc-project__name">{project.name}</span>
                     {git ? (
                       <span className="vc-project__badge">
@@ -234,8 +230,11 @@ function ModelsList({
                 onClick={() => onDefaultBackend(choice.kind)}
               >
                 <span className="vc-backend__row">
+                  <span className="vc-backend__glyph" aria-hidden="true">
+                    <Icon name="cpu" size={14} />
+                  </span>
                   <span className="vc-backend__label">{choice.label}</span>
-                  {active ? <Icon name="check" size={13} /> : null}
+                  {active ? <Icon name="check" size={14} className="vc-backend__check" /> : null}
                 </span>
                 <span className="vc-backend__url">{url}</span>
               </button>
@@ -249,14 +248,25 @@ function ModelsList({
 }
 
 export function Sidebar(props: SidebarProps) {
-  const { state, section, onSection, query, onQuery, onOpenSettings } = props
+  const { state, section, onSection, query, onQuery, onOpenSettings, onNewChat, binding, onBindProject } = props
   return (
     <aside className="vc-sidebar" data-testid="sidebar" aria-label="Workspace">
-      <div className="vc-sidebar__brand" aria-hidden="true">
-        VibeCode2
-      </div>
+      <div className="vc-sidebar__top" aria-hidden="true" />
+
+      <button
+        type="button"
+        className="vc-sidebar__new"
+        data-testid="new-chat"
+        disabled={!state.activeProjectId}
+        title={state.activeProjectId ? 'Start a new chat' : 'Bind a project folder first'}
+        onClick={onNewChat}
+      >
+        <Icon name="plus" size={16} />
+        <span>New chat</span>
+      </button>
+
       <div className="vc-sidebar__search">
-        <Icon name="search" size={14} />
+        <Icon name="search" size={15} />
         <input
           className="vc-sidebar__search-input"
           type="search"
@@ -272,6 +282,7 @@ export function Sidebar(props: SidebarProps) {
           </button>
         ) : null}
       </div>
+
       <nav className="vc-sidebar__nav" role="tablist" aria-label="Sections">
         {TABS.map((tab) => (
           <button
@@ -287,7 +298,12 @@ export function Sidebar(props: SidebarProps) {
             <span>{tab.label}</span>
           </button>
         ))}
+        <button type="button" className="vc-sidebar__tab vc-sidebar__tab--bind" onClick={onBindProject} disabled={binding}>
+          <Icon name="folder-open" size={15} />
+          <span>{binding ? 'Binding…' : 'Bind folder'}</span>
+        </button>
       </nav>
+
       <div className="vc-sidebar__body" role="tabpanel" aria-label={section}>
         {section === 'chats' ? (
           <ChatsList {...props} />
@@ -297,14 +313,26 @@ export function Sidebar(props: SidebarProps) {
           <ModelsList {...props} />
         )}
       </div>
+
       <footer className="vc-sidebar__foot">
-        <button type="button" className="vc-sidebar__settings" data-testid="open-settings" onClick={onOpenSettings}>
-          <Icon name="settings" size={15} />
-          <span>Settings</span>
+        <button
+          type="button"
+          className="vc-sidebar__account"
+          data-testid="open-settings"
+          title="Open settings"
+          onClick={onOpenSettings}
+        >
+          <span className="vc-sidebar__avatar" aria-hidden="true">
+            V
+          </span>
+          <span className="vc-sidebar__account-text">
+            <span className="vc-sidebar__account-name">VibeCode2</span>
+            <span className="vc-sidebar__store" title={state.storePath}>
+              Settings · {state.persistent ? 'Stored on this Mac' : 'Store unavailable'}
+            </span>
+          </span>
+          <Icon name="chevron-down" size={14} className="vc-sidebar__account-chev" />
         </button>
-        <span className="vc-sidebar__store" title={state.storePath}>
-          {state.persistent ? 'Stored on this Mac' : 'Store unavailable'}
-        </span>
       </footer>
     </aside>
   )
