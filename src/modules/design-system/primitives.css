@@ -216,6 +216,14 @@
   padding-right: 2px;
 }
 
+.vc-menu__more {
+  padding: 8px;
+  color: var(--vc-muted);
+  font-family: var(--vc-font-ui);
+  font-size: 11.5px;
+  text-align: center;
+}
+
 .vc-menu__empty {
   padding: 10px 8px;
   color: var(--vc-muted);

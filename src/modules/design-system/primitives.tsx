@@ -222,11 +222,12 @@ export function Chip({
             </div>
           ) : null}
           {(() => {
-            const visible = searchable ? filterChipItems(items, query) : items
+            const filtered = searchable ? filterChipItems(items, query) : items
+            const visible = searchable ? filtered.slice(0, 60) : filtered
             if (visible.length === 0) {
               return <div className="vc-menu__empty">No matches</div>
             }
-            const rows = visible.map((item) => (
+            const rows: ReactNode[] = visible.map((item) => (
               <button
                 key={item.id}
                 type="button"
@@ -247,6 +248,13 @@ export function Chip({
                 {item.selected ? <Icon name="check" size={15} className="vc-menu__item-check" /> : null}
               </button>
             ))
+            if (searchable && filtered.length > visible.length) {
+              rows.push(
+                <div className="vc-menu__more" key="__more">
+                  {filtered.length - visible.length} more — type to narrow
+                </div>
+              )
+            }
             return searchable ? <div className="vc-menu__scroll">{rows}</div> : rows
           })()}
         </div>

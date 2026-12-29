@@ -1421,3 +1421,59 @@
     transition: none !important;
   }
 }
+
+/* Calmer transcript chrome: quiet footer, hover-only actions, lighter user bubble. */
+.vc-user-bubble {
+  padding: 8px 12px;
+  border-color: transparent;
+  background: var(--vc-surface);
+  border-radius: 16px;
+}
+
+.vc-user-time {
+  display: none;
+}
+
+.vc-turn-footer {
+  gap: 6px;
+  margin-top: 2px;
+  padding-top: 0;
+  font-size: 11px;
+  opacity: 0.72;
+  transition: opacity var(--vc-t-fast) var(--vc-ease);
+}
+
+.vc-turn-footer:hover {
+  opacity: 1;
+}
+
+.vc-turn-footer .vc-badge {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.vc-turn-footer__meta {
+  gap: 6px;
+  font-size: 10.5px;
+}
+
+.vc-turn-footer__meta > span + span::before {
+  margin-right: 6px;
+}
+
+.vc-turn-footer__model {
+  display: none;
+}
+
+.vc-turn-footer__fork {
+  opacity: 0;
+  transition: opacity var(--vc-t-fast) var(--vc-ease);
+}
+
+.vc-turn-footer:hover .vc-turn-footer__fork,
+.vc-turn-footer__fork:focus-visible {
+  opacity: 1;
+}

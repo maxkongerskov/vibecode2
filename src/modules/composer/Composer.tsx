@@ -176,7 +176,7 @@ export function Composer({
   onCommand,
   onAttach,
   onMention,
-  placeholder = 'Message your model — plan, edit, or paste a diff…',
+  placeholder = 'Message VibeCode2…',
   disabled = false,
   showModel = true,
   className
@@ -185,6 +185,7 @@ export function Composer({
   const [slashIndex, setSlashIndex] = useState(0)
   const [slashDismissed, setSlashDismissed] = useState<string | null>(null)
   const [mentionIndex, setMentionIndex] = useState(0)
+  const [moreOpen, setMoreOpen] = useState(false)
   const [mentionDismissed, setMentionDismissed] = useState<string | null>(null)
   const trimmed = value.trim()
   const activeModel = models.find((model) => model.id === activeModelId) ?? null
@@ -524,10 +525,25 @@ export function Composer({
               searchable
               searchPlaceholder="Search models…"
               searchLabel="Search models"
+              className="vc-chip--model"
               up
               disabled={models.length === 0}
             />
           ) : null}
+          <button
+            type="button"
+            className="vc-composer__more-toggle"
+            data-testid="composer-more"
+            aria-label="More controls"
+            aria-expanded={moreOpen}
+            title="More controls"
+            onClick={() => setMoreOpen((value) => !value)}
+          >
+            <Icon name="more" size={15} />
+          </button>
+          <JobsButton jobs={jobs} {...(onKillJob ? { onKill: onKillJob } : {})} />
+        </div>
+        <div className="vc-composer__more" hidden={!moreOpen}>
           {capability && thinkLevels.length > 0 ? (
             <Chip
               label="Think"
@@ -564,7 +580,6 @@ export function Composer({
               ariaLabel="Rules"
             />
           ) : null}
-          <JobsButton jobs={jobs} {...(onKillJob ? { onKill: onKillJob } : {})} />
         </div>
         <div className="vc-composer__meta-permission">
           {context ? (
