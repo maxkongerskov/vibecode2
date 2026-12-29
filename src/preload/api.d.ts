@@ -337,6 +337,7 @@ export interface WorkspaceBridge {
   remoteConfigure(patch: Record<string, unknown>): Promise<RemoteStatusView>
   remoteReply(id: string, text: string): Promise<boolean>
   onRemoteMessage?(listener: (message: RemoteMessageView) => void): () => void
+  listPlugins(root: string): Promise<ProjectPluginView[]>
 }
 
 export type ProjectDocKindView = 'instructions' | 'agents' | 'claude' | 'memory' | 'decisions'
@@ -348,6 +349,15 @@ export interface ProjectDocView {
   exists?: boolean
   content?: string
   error?: string
+}
+
+export interface ProjectPluginView {
+  id: string
+  name: string
+  description: string
+  path: string
+  commands: number
+  agents: number
 }
 
 export interface RemoteStatusView {

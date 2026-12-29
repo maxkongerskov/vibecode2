@@ -27,6 +27,7 @@ import {
   BrowserPanel,
   ComputerUsePanel,
   HooksPanel,
+  PluginsPanel,
   RemotePanel,
   McpPanel,
   MemoryPanel,
@@ -44,6 +45,7 @@ export type SettingsGroup =
   | 'agents'
   | 'automations'
   | 'remote'
+  | 'plugins'
   | 'memory'
   | 'browser'
   | 'computer'
@@ -125,6 +127,7 @@ const GROUPS: GroupMeta[] = [
   { id: 'agents', label: 'Agents', icon: 'bolt', needsProject: true },
   { id: 'automations', label: 'Automations', icon: 'bolt' },
   { id: 'remote', label: 'Remote', icon: 'external' },
+  { id: 'plugins', label: 'Plugins', icon: 'external', needsProject: true },
   { id: 'memory', label: 'Memory', icon: 'focus', needsProject: true },
   { id: 'browser', label: 'Browser', icon: 'external', needsProject: true },
   { id: 'computer', label: 'Computer', icon: 'eye', needsProject: true },
@@ -564,6 +567,8 @@ export function SettingsSheet({
         )
       case 'remote':
         return <RemotePanel />
+      case 'plugins':
+        return <PluginsPanel projectRoot={projectRoot} />
       case 'memory':
         return <MemoryPanel {...panelProps} />
       case 'browser':

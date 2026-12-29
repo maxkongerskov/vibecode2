@@ -200,6 +200,15 @@ export interface ProjectDoc {
   error?: string
 }
 
+export interface ProjectPlugin {
+  id: string
+  name: string
+  description: string
+  path: string
+  commands: number
+  agents: number
+}
+
 export interface RemoteStatus {
   enabled: boolean
   running: boolean
@@ -319,6 +328,7 @@ export interface WorkspaceBridge {
   remoteConfigure?(patch: Record<string, unknown>): Promise<RemoteStatus>
   remoteReply?(id: string, text: string): Promise<boolean>
   onRemoteMessage?(listener: (message: RemoteMessage) => void): () => void
+  listPlugins?(root: string): Promise<ProjectPlugin[]>
 }
 
 /** The preload workspace bridge, or null outside Electron (tests, plain browser). */

@@ -129,6 +129,7 @@ export {
   type WorkspaceWorktreeResult,
   type DiagnosticsReport,
   type McpProbeResult,
+  type ProjectPlugin,
   type RemoteMessage,
   type RemoteStatus,
   type ProjectAgent,

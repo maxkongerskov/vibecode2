@@ -42,6 +42,7 @@ import {
   writeProjectAgent,
   isProjectDocKind,
   readProjectDoc,
+  listProjectPlugins,
   runProjectDiagnostics,
   saveImageAttachment,
   searchConversations,
@@ -117,7 +118,8 @@ const CHANNELS = [
   'workspace:computer-use:probe',
   'workspace:diagnostics',
   'workspace:mcp:probe',
-  'workspace:computer-use:open'
+  'workspace:computer-use:open',
+  'workspace:plugins:list'
 ] as const
 
 const SYNC_CHANNELS = ['workspace:session:put-sync'] as const
@@ -454,6 +456,11 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     const root = commandRoot(rawRoot)
     if (!root) return { ok: false, command: null, diagnostics: [], error: 'No project is bound.', durationMs: 0 }
     return runProjectDiagnostics(root)
+  })
+
+  ipcMain.handle('workspace:plugins:list', async (_event, rawRoot: unknown) => {
+    const root = commandRoot(rawRoot)
+    return root ? listProjectPlugins(root) : []
   })
 
   ipcMain.handle('workspace:computer-use:open', async () => {

@@ -4,6 +4,7 @@
 // their templates before sending a normal user turn.
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
+import { pluginBundleDirs } from './plugins'
 
 export type CustomCommandSource = 'project' | 'user'
 
@@ -103,6 +104,9 @@ export async function listProjectCommands(projectRoot: string, storeDir?: string
   const byName = new Map<string, CustomCommand>()
   for (const dir of roots) {
     for (const command of await readCommandDir(dir, 'project')) byName.set(command.name, command)
+  }
+  for (const pluginDir of await pluginBundleDirs(projectRoot)) {
+    for (const command of await readCommandDir(join(pluginDir, 'commands'), 'project')) byName.set(command.name, command)
   }
   if (storeDir) {
     for (const command of await readCommandDir(join(storeDir, 'commands'), 'user')) byName.set(command.name, command)

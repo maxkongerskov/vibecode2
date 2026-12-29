@@ -90,6 +90,7 @@ const workspace: WorkspaceBridge = {
   runDiagnostics: (root) => ipcRenderer.invoke('workspace:diagnostics', root),
   probeMcp: (server) => ipcRenderer.invoke('workspace:mcp:probe', server),
   remoteStatus: () => ipcRenderer.invoke('remote:status'),
+  listPlugins: (root) => ipcRenderer.invoke('workspace:plugins:list', root),
   remoteConfigure: (patch) => ipcRenderer.invoke('remote:configure', patch),
   remoteReply: (id, text) => ipcRenderer.invoke('remote:reply', id, text),
   onRemoteMessage: (listener) => {

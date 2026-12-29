@@ -52,6 +52,7 @@ import {
   type McpDraft,
   type McpProbeResult,
   type ProjectAgent,
+  type ProjectPlugin,
   type ProjectDocKind,
   type WorkspaceBrowserVisit,
   type WorkspaceEngineSettings
@@ -556,6 +557,51 @@ export function SkillsPanel({
       ))}
       <RefreshRow onRefresh={onRefresh} refreshing={refreshing} />
         </>
+      )}
+    </>
+  )
+}
+
+export function PluginsPanel({ projectRoot }: { projectRoot: string }) {
+  const [plugins, setPlugins] = useState<ProjectPlugin[]>([])
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    const workspace = windowWorkspace()
+    if (!workspace?.listPlugins) return
+    let live = true
+    void workspace.listPlugins(projectRoot).then((list) => {
+      if (live) setPlugins(list)
+    }).catch(() => {
+      if (live) setError('Could not load plugin bundles.')
+    })
+    return () => {
+      live = false
+    }
+  }, [projectRoot])
+  return (
+    <>
+      <p className="vc-engine__note">
+        Declarative plugin bundles live in <code>.vibecoder/plugins/&lt;id&gt;/plugin.json</code> with{' '}
+        <code>commands/*.md</code> and <code>agents/*.md</code>. Their commands and subagents appear in the
+        composer and task tool automatically; plugin hooks/MCP loading is still managed in their own panels.
+      </p>
+      {error ? <div className="vc-engine__notice" role="alert">{error}</div> : null}
+      {plugins.length === 0 ? (
+        <p className="vc-engine__empty" data-testid="plugins-empty">No plugin bundles installed in this project.</p>
+      ) : (
+        <div className="vc-engine__files" data-testid="plugins-list">
+          {plugins.map((plugin) => (
+            <div className="vc-engine__row" key={plugin.id} data-testid="plugin-row" data-plugin={plugin.id}>
+              <div>
+                <strong>{plugin.name}</strong>
+                <div className="vc-docs__state">{plugin.description || 'Declarative plugin bundle'}</div>
+                <div className="vc-docs__state">
+                  {plugin.commands} command{plugin.commands === 1 ? '' : 's'} · {plugin.agents} agent{plugin.agents === 1 ? '' : 's'}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
       )}
     </>
   )

@@ -3,6 +3,7 @@
 // AgentDefinitionDiscovery reads these for the `task` tool.
 import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { pluginBundleDirs } from './plugins'
 
 export type ProjectAgentSource = 'project' | 'claude' | 'user'
 
@@ -80,6 +81,9 @@ export async function listProjectAgents(projectRoot: string, storeDir?: string):
   }
   for (const agent of await readAgentDir(join(projectRoot, '.vibecoder', 'agents'), 'project', MAX_AGENTS)) {
     byName.set(agent.name, agent)
+  }
+  for (const pluginDir of await pluginBundleDirs(projectRoot)) {
+    for (const agent of await readAgentDir(join(pluginDir, 'agents'), 'project', MAX_AGENTS)) byName.set(agent.name, agent)
   }
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name))
 }
