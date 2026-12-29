@@ -535,6 +535,17 @@ public enum ProtocolV0 {
         }
     }
 
+    public struct CheckpointRestoreRequest: Codable, Sendable, Equatable {
+        public var type: String = "checkpoint.restore"
+        public var id: Int?
+        public var sessionId: String
+
+        public init(id: Int? = nil, sessionId: String) {
+            self.id = id
+            self.sessionId = sessionId
+        }
+    }
+
     public struct ContextCompactRequest: Codable, Sendable, Equatable {
         public var type: String = "context.compact"
         public var id: Int?
@@ -1009,6 +1020,7 @@ public enum ProtocolV0 {
         case sessionClose(SessionCloseRequest)
         case capabilitiesInspect(CapabilitiesInspectRequest)
         case settingsUpdate(SettingsUpdateRequest)
+        case checkpointRestore(CheckpointRestoreRequest)
         case contextCompact(ContextCompactRequest)
 
         public static func decode(from data: Data) throws -> ClientMessage {
@@ -1033,6 +1045,7 @@ public enum ProtocolV0 {
             case "session.close": return .sessionClose(try JSONDecoder().decode(SessionCloseRequest.self, from: data))
             case "capabilities.inspect": return .capabilitiesInspect(try JSONDecoder().decode(CapabilitiesInspectRequest.self, from: data))
             case "settings.update": return .settingsUpdate(try JSONDecoder().decode(SettingsUpdateRequest.self, from: data))
+            case "checkpoint.restore": return .checkpointRestore(try JSONDecoder().decode(CheckpointRestoreRequest.self, from: data))
             case "context.compact": return .contextCompact(try JSONDecoder().decode(ContextCompactRequest.self, from: data))
             default: throw WireError.unknownMessageType(probe.type)
             }

@@ -784,6 +784,18 @@ export class DeskController {
     return true
   }
 
+  /** Restore files from the latest per-turn checkpoint (code-aware undo). */
+  async restoreCheckpoint(): Promise<boolean> {
+    if (!this.bridge || this.state.status !== 'ready') return false
+    if (isInstrumentActive(this.state.instrument)) return false
+    const result = await this.command({ type: 'checkpoint.restore' })
+    if (!result.ok) {
+      this.set({ lastError: result.message ?? result.code ?? 'Could not restore the checkpoint' })
+      return false
+    }
+    return true
+  }
+
   /** Accept or reject a pending Ask-mode patch review. */
   async approvePatch(requestId: string, decision: PatchDecision): Promise<void> {
     if (!this.bridge || this.state.status !== 'ready') return

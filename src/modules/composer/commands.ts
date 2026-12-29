@@ -18,6 +18,8 @@ export interface SlashCommand {
 
 export const BUILTIN_COMMANDS: readonly SlashCommand[] = [
   { name: 'compact', description: 'Compact older context, keeping recent turns', source: 'builtin' },
+  { name: 'undo', description: 'Restore files from the last turn checkpoint', source: 'builtin' },
+  { name: 'rewind', description: 'Alias of /undo — restore the last turn checkpoint', source: 'builtin' },
   { name: 'plan', description: 'Switch to Plan only (read-only)', source: 'builtin' },
   { name: 'build', description: 'Switch to Ask first', source: 'builtin' },
   { name: 'edit', description: 'Switch to Auto-edit', source: 'builtin' },

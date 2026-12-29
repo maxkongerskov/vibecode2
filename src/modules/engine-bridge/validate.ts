@@ -447,6 +447,8 @@ function parseCommand(value: Record<string, unknown>): EngineCommand | null {
     }
     case 'context.compact':
       return { type: 'context.compact' }
+    case 'checkpoint.restore':
+      return { type: 'checkpoint.restore' }
     case 'cancel':
       return { type: 'cancel' }
     case 'close':

@@ -53,6 +53,8 @@ describe('slash command helpers', () => {
     expect(matchingCommands(BUILTIN_COMMANDS, 'co').map((command) => command.name)).toEqual(['compact'])
     expect(matchingCommands(BUILTIN_COMMANDS, '').length).toBe(BUILTIN_COMMANDS.length)
     expect(findCommand(BUILTIN_COMMANDS, 'PLAN')?.name).toBe('plan')
+    expect(findCommand(BUILTIN_COMMANDS, 'undo')?.source).toBe('builtin')
+    expect(findCommand(BUILTIN_COMMANDS, 'rewind')?.source).toBe('builtin')
     expect(findCommand(BUILTIN_COMMANDS, 'missing')).toBeNull()
   })
 

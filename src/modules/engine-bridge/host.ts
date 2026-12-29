@@ -58,6 +58,7 @@ export type EngineCommand = (
   | { type: 'capabilities.inspect' }
   | { type: 'settings.update'; settings: EngineSettings }
   | { type: 'context.compact' }
+  | { type: 'checkpoint.restore' }
   | { type: 'cancel' }
   | { type: 'close' }
 ) & { chatKey?: string }
@@ -311,6 +312,10 @@ export class EngineHost {
       }
       case 'context.compact': {
         const result = await channel.request((id) => ({ type: 'context.compact', id, sessionId }))
+        return ackResult(result)
+      }
+      case 'checkpoint.restore': {
+        const result = await channel.request((id) => ({ type: 'checkpoint.restore', id, sessionId }))
         return ackResult(result)
       }
       case 'cancel': {

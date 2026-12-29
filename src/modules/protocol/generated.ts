@@ -254,6 +254,13 @@ export interface SettingsUpdateRequest {
   settings: EngineSettings
 }
 
+export interface CheckpointRestoreRequest {
+  type: 'checkpoint.restore'
+  /** Request correlation id; the reply carries the same value as replyTo. */
+  id?: number
+  sessionId: string
+}
+
 export interface ContextCompactRequest {
   type: 'context.compact'
   /** Request correlation id; the reply carries the same value as replyTo. */
@@ -519,6 +526,7 @@ export type ClientMessage =
   | SessionCloseRequest
   | CapabilitiesInspectRequest
   | SettingsUpdateRequest
+  | CheckpointRestoreRequest
   | ContextCompactRequest
 
 export type ReplyMessage =
@@ -847,6 +855,12 @@ export const PROTOCOL_SCHEMA = {
       "fields": {
         "sessionId": "string",
         "settings": "EngineSettings"
+      }
+    },
+    "checkpoint.restore": {
+      "note": "Restore files from the latest unrestored per-turn checkpoint for this conversation. Emits an info event with the restored/removed paths, then acks.",
+      "fields": {
+        "sessionId": "string"
       }
     },
     "context.compact": {

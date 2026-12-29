@@ -124,6 +124,8 @@ actor Sidecar {
             await handleSettingsUpdate(request, replyTo: replyTo)
         case .contextCompact(let request):
             await handleContextCompact(request, replyTo: replyTo)
+        case .checkpointRestore(let request):
+            await handleCheckpointRestore(request, replyTo: replyTo)
         case .patchDecision(let request):
             await handlePatchDecision(request, replyTo: replyTo)
         case .cancel(let request):
@@ -461,6 +463,28 @@ actor Sidecar {
         outbox.send(ProtocolV0.CapabilitiesReply(
             replyTo: replyTo ?? 0,
             report: engine.report(projectRoot: live.projectRoot)))
+    }
+
+    /// Restore files from the latest unrestored turn checkpoint (code-aware undo).
+    private func handleCheckpointRestore(_ request: ProtocolV0.CheckpointRestoreRequest, replyTo: Int?) async {
+        guard let live = requireSession(request.sessionId, replyTo: replyTo) else { return }
+        guard activeTask == nil else {
+            sendError(replyTo, .turn_active, "wait for turn.finished before restoring files")
+            return
+        }
+        let report = await CheckpointStore.shared.restoreLatest(conversationID: live.conversation.id)
+        var message = report.statusSummary
+        if !report.restoredPaths.isEmpty { message += ": " + report.restoredPaths.joined(separator: ", ") }
+        if !report.deletedPaths.isEmpty {
+            message += (message.isEmpty ? "" : " · ") + "removed " + report.deletedPaths.joined(separator: ", ")
+        }
+        if let failure = report.failedPaths.first { message += " · failed " + failure.path + " (" + failure.reason + ")" }
+        if report.statusSummary == "No file checkpoint for this turn" || report.failedPaths.isEmpty && report.restoredFileCount == 0 {
+            sendError(replyTo, .invalid_state, message.isEmpty ? "Nothing to restore" : message)
+            return
+        }
+        outbox.send(ProtocolV0.InfoEvent(message: message))
+        ack(replyTo)
     }
 
     /// Manual "Compact now" between turns: summarize older active messages, keep the recent

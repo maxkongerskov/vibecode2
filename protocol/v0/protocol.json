@@ -280,6 +280,12 @@
         "settings": "EngineSettings"
       }
     },
+    "checkpoint.restore": {
+      "note": "Restore files from the latest unrestored per-turn checkpoint for this conversation. Emits an info event with the restored/removed paths, then acks.",
+      "fields": {
+        "sessionId": "string"
+      }
+    },
     "context.compact": {
       "note": "Manual compaction between turns. Summarizes older messages, keeps recent turns, emits context.compacted and session.history, then acks. Refused while a turn is active or when there is too little history to compact.",
       "fields": {

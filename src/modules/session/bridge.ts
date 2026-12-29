@@ -71,6 +71,7 @@ export type DeskCommand = (
   | { type: 'capabilities.inspect' }
   | { type: 'settings.update'; settings: EngineSettings }
   | { type: 'context.compact' }
+  | { type: 'checkpoint.restore' }
   | { type: 'cancel' }
   | { type: 'close' }
 ) & { chatKey?: string }

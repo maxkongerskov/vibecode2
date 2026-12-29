@@ -328,6 +328,10 @@ export function DeskView({
       void ctrl.stop()
       return
     }
+    if (name === 'undo' || name === 'rewind') {
+      void ctrl.restoreCheckpoint()
+      return
+    }
     if (name === 'plan' || name === 'build' || name === 'edit' || name === 'yolo') {
       ctrl.updateModes(setPermission(state.modes, name as PermissionMode))
       return
