@@ -706,6 +706,59 @@ const DiffView = memo(function DiffView({ block }: { block: Extract<TranscriptBl
 
 /* ── Transcript ─────────────────────────────────────────────────────────────── */
 
+function isComputerTool(block: TranscriptBlock): block is ToolBlock {
+  return block.kind === 'tool' && block.name.startsWith('cua_driver__')
+}
+
+/** Codex-style grouped computer activity: one quiet summary row per consecutive CUA batch. */
+const ComputerActivityView = memo(function ComputerActivityView({
+  blocks,
+  verbosity,
+  actions,
+  modelName
+}: {
+  blocks: ToolBlock[]
+  verbosity: Verbosity
+  actions: TranscriptActions
+  modelName?: string
+}) {
+  const active = blocks.some((block) => block.state === 'running')
+  const failures = blocks.filter((block) => block.state === 'error').length
+  const [open, setOpen] = useState(active)
+  const latest = blocks[blocks.length - 1]
+  const latestLabel = latest?.label || latest?.name.replace(/^cua_driver__/, '') || 'computer'
+  const unit = blocks.length === 1 ? 'action' : 'actions'
+  return (
+    <div
+      className={`vc-computer-group${active ? ' is-active' : ''}${failures > 0 ? ' has-failure' : ''}`}
+      data-testid="computer-activity"
+      data-block="computer"
+      data-state={active ? 'active' : failures > 0 ? 'failed' : 'done'}
+      data-count={blocks.length}
+      data-failures={failures}
+    >
+      <button
+        type="button"
+        className="vc-computer-group__head"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="vc-computer-group__dot" aria-hidden="true" />
+        <span className="vc-computer-group__title">{active ? 'Using computer' : 'Used computer'}</span>
+        <span className="vc-computer-group__meta">· {blocks.length} {unit}</span>
+        {failures > 0 ? <span className="vc-computer-group__failed">· {failures} failed</span> : null}
+        <span className="vc-computer-group__latest">{latestLabel}</span>
+        <Icon name="chevron-down" size={13} className={`vc-computer-group__chev${open ? ' is-open' : ''}`} />
+      </button>
+      {open ? (
+        <div className="vc-computer-group__rows">
+          {blocks.map((block) => renderBlock(block, verbosity, actions, modelName))}
+        </div>
+      ) : null}
+    </div>
+  )
+})
+
 function renderBlock(
   block: TranscriptBlock,
   verbosity: Verbosity,
@@ -805,7 +858,32 @@ export function Transcript({
       onScroll={follow ? onScroll : undefined}
     >
       <div className="vc-transcript__inner">
-        {state.blocks.map((block) => (isBlockHidden(block, view) ? null : renderBlock(block, verbosity, actions, modelName)))}
+        {(() => {
+          const visible = state.blocks.filter((block) => !isBlockHidden(block, view))
+          const rows: ReactNode[] = []
+          for (let index = 0; index < visible.length; index += 1) {
+            const block = visible[index]!
+            if (isComputerTool(block)) {
+              const run: ToolBlock[] = [block]
+              while (index + 1 < visible.length && isComputerTool(visible[index + 1]!)) {
+                index += 1
+                run.push(visible[index] as ToolBlock)
+              }
+              rows.push(
+                <ComputerActivityView
+                  key={`computer-${run[0]!.id}`}
+                  blocks={run}
+                  verbosity={verbosity}
+                  actions={actions}
+                  modelName={modelName}
+                />
+              )
+            } else {
+              rows.push(renderBlock(block, verbosity, actions, modelName))
+            }
+          }
+          return rows
+        })()}
       </div>
     </div>
   )

@@ -1477,3 +1477,100 @@
 .vc-turn-footer__fork:focus-visible {
   opacity: 1;
 }
+
+/* Codex-style grouped computer activity */
+.vc-computer-group {
+  max-width: 100%;
+  overflow: hidden;
+  border: var(--vc-hairline-width) solid var(--vc-hairline);
+  border-radius: var(--vc-radius-card);
+  background: var(--vc-surface);
+}
+
+.vc-computer-group__head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--vc-ink);
+  font-family: var(--vc-font-ui);
+  font-size: var(--vc-text-ui);
+  line-height: var(--vc-leading-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.vc-computer-group__head:hover {
+  background: var(--vc-surface-hover);
+}
+
+.vc-computer-group__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--vc-ok);
+}
+
+.vc-computer-group.is-active .vc-computer-group__dot {
+  background: var(--vc-accent);
+  animation: vc-state-pulse 1.1s ease-in-out infinite;
+}
+
+.vc-computer-group.has-failure .vc-computer-group__dot {
+  background: var(--vc-err);
+}
+
+.vc-computer-group__title {
+  flex: none;
+  font-weight: 550;
+}
+
+.vc-computer-group__meta {
+  flex: none;
+  color: var(--vc-muted);
+  font-size: 12px;
+}
+
+.vc-computer-group__failed {
+  flex: none;
+  color: var(--vc-err);
+  font-size: 12px;
+}
+
+.vc-computer-group__latest {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vc-muted);
+  font-family: var(--vc-font-mono);
+  font-size: 11px;
+}
+
+.vc-computer-group__chev {
+  flex: none;
+  color: var(--vc-muted);
+  transition: transform var(--vc-t-fast) var(--vc-ease);
+}
+
+.vc-computer-group__chev.is-open {
+  transform: rotate(180deg);
+}
+
+.vc-computer-group__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border-top: var(--vc-hairline-width) solid var(--vc-hairline);
+  background: color-mix(in srgb, var(--vc-canvas) 55%, var(--vc-surface));
+}
+
+.vc-computer-group__rows .vc-tool {
+  animation: none;
+}

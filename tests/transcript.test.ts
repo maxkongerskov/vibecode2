@@ -409,3 +409,46 @@ describe('transcript renderer (SSR)', () => {
     expect(failed).toContain('mock upstream said no')
   })
 })
+
+describe('computer activity grouping', () => {
+  const tool = (id: string, name: string, state: ToolBlock['state'], start = 0, end = 100): ToolBlock => ({
+    id,
+    kind: 'tool',
+    turnId: 't1',
+    callId: id,
+    name,
+    label: name.replace('cua_driver__', ''),
+    state,
+    startedAtMs: start,
+    finishedAtMs: end,
+    durationMs: end - start,
+    ...(state === 'error' ? { isError: true, resultContent: 'element_disabled' } : {})
+  })
+
+  it('groups consecutive cua_driver tools into one quiet summary with failure count', () => {
+    const done = {
+      ...emptyTranscript(),
+      blocks: [
+        tool('c1', 'cua_driver__apps', 'ok', 0, 20),
+        tool('c2', 'cua_driver__computer', 'error', 20, 50),
+        tool('c3', 'cua_driver__computer', 'ok', 60, 120)
+      ]
+    } as TranscriptState
+    const html = render(done, { verbose: 'standard', focus: false })
+    expect(html).toContain('data-testid="computer-activity"')
+    expect(html).toContain('Used computer')
+    expect(html).toContain('3 actions')
+    expect(html).toContain('1 failed')
+    expect(html).toContain('data-count="3"')
+    expect(html).not.toContain('data-block="tool"')
+
+    const active = {
+      ...emptyTranscript(),
+      blocks: [tool('c4', 'cua_driver__computer', 'running', 0, 0)]
+    } as TranscriptState
+    const live = render(active, { verbose: 'standard', focus: false })
+    expect(live).toContain('Using computer')
+    expect(live).toContain('1 action')
+    expect(live).toContain('data-block="tool"')
+  })
+})
