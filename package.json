@@ -2,10 +2,10 @@
   "name": "vibecode2",
   "productName": "VibeCode2",
   "version": "0.0.1",
-  "description": "A calm desktop coding agent for local models — Electron + TypeScript shell over VibeCoder's AgentCore sidecar.",
+  "description": "A calm desktop coding agent for local models \u2014 Electron + TypeScript shell over VibeCoder's AgentCore sidecar.",
   "private": true,
   "main": "./out/main/index.js",
-  "author": "Max Køngerskov",
+  "author": "Max K\u00f8ngerskov",
   "license": "MIT",
   "engines": {
     "node": ">=22"
@@ -27,7 +27,8 @@
     "smoke:instrument": "electron-vite build && VIBECODE2_SMOKE=instrument electron .",
     "smoke:modes": "electron-vite build && VIBECODE2_SMOKE=modes electron .",
     "smoke:sessions": "electron-vite build && node scripts/smoke-sessions.mjs",
-    "smoke:permissions": "electron-vite build && node scripts/smoke-permissions.mjs"
+    "smoke:permissions": "electron-vite build && node scripts/smoke-permissions.mjs",
+    "smoke:settings": "electron-vite build && node scripts/smoke-settings.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

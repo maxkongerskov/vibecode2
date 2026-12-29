@@ -1,7 +1,17 @@
 // Workspace record shapes shared by the main-side store, the git worktree operations
 // and the IPC surface. Plain data only — the renderer mirrors these structurally in the
 // preload contract (`src/preload/api.d.ts`) so preload never imports main code.
-import type { BackendConfig, PermissionRule as ProtocolPermissionRule, RuleKind } from '@modules/protocol'
+import { HOOK_EVENTS, MCP_TRANSPORTS as PROTOCOL_MCP_TRANSPORTS } from '@modules/protocol'
+import type {
+  BackendConfig,
+  HookEventName,
+  HookSpec as ProtocolHookSpec,
+  MCPServerSpec as ProtocolMCPServerSpec,
+  MCPServerTransport,
+  MemorySettings as ProtocolMemorySettings,
+  PermissionRule as ProtocolPermissionRule,
+  RuleKind
+  } from '@modules/protocol'
 
 export const WORKSPACE_MODES_THINK = ['off', 'low', 'medium', 'high', 'max'] as const
 export const WORKSPACE_MODES_VERBOSE = ['quiet', 'standard', 'verbose'] as const
@@ -60,10 +70,17 @@ export interface SessionRecord {
   turns: number
 }
 
+export const FONT_SCALES = ['small', 'default', 'large'] as const
+export type FontScale = (typeof FONT_SCALES)[number]
+
 export interface AppSettings {
   /** Default local backend for new chats (the Sidebar → Models choice). */
   backend: BackendConfig
   theme: 'system' | 'light' | 'dark'
+  /** Transcript and UI text size (Phase 8); scales the three text tokens. */
+  fontScale: FontScale
+  /** Context window the user vouches for, per model id — the HUD never guesses one. */
+  modelContext: Record<string, number>
 }
 
 export interface ConversationFile {
@@ -99,6 +116,59 @@ export interface BlockedEntry {
   sessionId?: string
 }
 
+/* ── Engine settings per project (Phase 8) ─────────────────────────────────────── */
+
+/** A hook VibeCode2 wrote; the sidecar materialises these into its own hooks file. */
+export type EngineHookSpec = ProtocolHookSpec
+export type EngineMcpServer = ProtocolMCPServerSpec
+export type EngineMemorySettings = ProtocolMemorySettings
+
+/** Ordered vocabularies, taken from the protocol enums so store and desk cannot drift apart. */
+export const ENGINE_HOOK_EVENTS = HOOK_EVENTS
+export type EngineHookEvent = HookEventName
+export const MCP_TRANSPORTS = PROTOCOL_MCP_TRANSPORTS
+export type EngineMcpTransport = MCPServerTransport
+
+/**
+ * What one project's sessions run with, in the shape the settings surface edits.
+ * Maps rather than wire arrays — the store keeps state, not protocol patches.
+ */
+export interface ProjectEngineSettings {
+  tools: Record<string, boolean>
+  hooks: EngineHookSpec[]
+  skills: Record<string, boolean>
+  mcp: EngineMcpServer[]
+  memory: EngineMemorySettings
+}
+
+/**
+ * VibeCode2's defaults, not AgentCore's. The engine's own default enables its memory store
+ * and consolidation, which would write this desk's turns into VibeCoder's memory folder;
+ * both stay off until the user asks. The project's own MEMORY.md is the project's file.
+ */
+export const DEFAULT_ENGINE_MEMORY: EngineMemorySettings = {
+  enabled: false,
+  injectProjectMemory: true,
+  consolidate: false
+}
+
+export function defaultEngineSettings(): ProjectEngineSettings {
+  return { tools: {}, hooks: [], skills: {}, mcp: [], memory: { ...DEFAULT_ENGINE_MEMORY } }
+}
+
+/** True when a project asks for nothing beyond the defaults — then the store keeps no entry. */
+export function isDefaultEngineSettings(settings: ProjectEngineSettings): boolean {
+  return (
+    Object.keys(settings.tools).length === 0 &&
+    Object.keys(settings.skills).length === 0 &&
+    settings.hooks.length === 0 &&
+    settings.mcp.length === 0 &&
+    settings.memory.enabled === DEFAULT_ENGINE_MEMORY.enabled &&
+    settings.memory.injectProjectMemory === DEFAULT_ENGINE_MEMORY.injectProjectMemory &&
+    settings.memory.consolidate === DEFAULT_ENGINE_MEMORY.consolidate
+  )
+}
+
 export interface WorkspaceSnapshot {
   ok: boolean
   storePath: string
@@ -111,6 +181,8 @@ export interface WorkspaceSnapshot {
   permissionRules: Record<string, PermissionRule[]>
   /** Newest-first recently-blocked log, capped in the store (Phase 7). */
   blocked: BlockedEntry[]
+  /** Per-project engine settings — tools, hooks, skills, MCP, memory (Phase 8). */
+  engineSettings: Record<string, ProjectEngineSettings>
 }
 
 export interface WorktreeFileChange {
@@ -141,5 +213,7 @@ export interface WorktreeActionResult {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   backend: { kind: 'ollama' },
-  theme: 'system'
+  theme: 'system',
+  fontScale: 'default',
+  modelContext: {}
 }

@@ -5,7 +5,7 @@
 // persist to VibeCode2's store), a session-title node, the worktree chip and a restored
 // transcript; the legacy #/desk gate route still builds its own controller.
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import type { BackendConfig, PermissionRule } from '@modules/protocol'
+import type { BackendConfig, EngineReport, EngineSettings, PermissionRule } from '@modules/protocol'
 import { Badge, Icon } from '@modules/design-system'
 import { Composer } from '@modules/composer'
 import { HudPill, StateLine, isInstrumentActive } from '@modules/instrument'
@@ -47,6 +47,10 @@ export interface DeskViewProps {
   worktree?: DeskWorktreeView | null
   /** Permission rules for this project (Phase 7); pushed to the engine on change. */
   rules?: PermissionRule[]
+  /** Tools, hooks, skills, MCP and memory for this project (Phase 8); pushed on change. */
+  engine?: EngineSettings
+  /** Handed the desk's capabilities inspector so the shell can ask on demand. */
+  onCapabilitiesReady?(inspect: () => Promise<EngineReport | null>): void
   /** A rule was added from an approval row (the shell persists the full list). */
   onRulesChange?(rules: PermissionRule[]): void
   /** Opens the permissions sheet (rules + recently blocked). */
@@ -83,6 +87,8 @@ export function DeskView({
   title = 'New session',
   worktree = null,
   rules,
+  engine,
+  onCapabilitiesReady,
   onRulesChange,
   onOpenPermissions,
   onBlocked,
@@ -124,7 +130,8 @@ export function DeskView({
         modelId,
         resetModes,
         preserveTranscript: true,
-        ...(rules ? { rules } : {})
+        ...(rules ? { rules } : {}),
+        ...(engine ? { engine } : {})
       })
       return
     }
@@ -135,7 +142,8 @@ export function DeskView({
       modelId,
       resetModes,
       ...(pendingRestore ? { restoreBlocks: pendingRestore } : {}),
-      ...(rules ? { rules } : {})
+      ...(rules ? { rules } : {}),
+      ...(engine ? { engine } : {})
     })
     // Primitives only: callers may rebuild the backend object (and rules array) every render.
   }, [ctrl, projectRoot, modesKey, backend.kind, backend.baseURL, modelId, resetModes])
@@ -156,6 +164,25 @@ export function DeskView({
     rulesRef.current = serializedRules
     void ctrl.setRules(JSON.parse(serializedRules) as PermissionRule[])
   }, [ctrl, serializedRules])
+
+  // Engine settings edited while the session runs: settings.update, never a reconnect.
+  const engineRef = useRef<string | null>(null)
+  const serializedEngine = JSON.stringify(engine ?? null)
+  useEffect(() => {
+    if (engine === undefined) return
+    if (engineRef.current === null) {
+      engineRef.current = serializedEngine
+      return
+    }
+    if (engineRef.current === serializedEngine) return
+    engineRef.current = serializedEngine
+    void ctrl.updateEngine(JSON.parse(serializedEngine) as EngineSettings)
+  }, [ctrl, engine, serializedEngine])
+
+  // The shell reads capabilities through the desk that owns the session.
+  useEffect(() => {
+    onCapabilitiesReady?.(() => ctrl.inspectCapabilities())
+  }, [ctrl, onCapabilitiesReady])
 
   const addRule = (rule: PermissionRule): void => {
     const next = upsertRule(state.rules.length > 0 ? state.rules : (rules ?? []), rule)

@@ -7,10 +7,12 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { dirname, join } from 'node:path'
 import {
   DEFAULT_SETTINGS,
+  isDefaultEngineSettings,
   type AppSettings,
   type BlockedEntry,
   type ConversationFile,
   type PermissionRule,
+  type ProjectEngineSettings,
   type ProjectRecord,
   type SessionRecord,
   type WorkspaceSnapshot
@@ -19,6 +21,7 @@ import {
   sanitizeBlockedEntry,
   sanitizeBlockedLog,
   sanitizeConversation,
+  sanitizeEngineSettingsMap,
   sanitizeModesMap,
   sanitizePermissionRulesMap,
   sanitizeProjectRecord,
@@ -85,6 +88,10 @@ export class WorkspaceStore {
 
   get blockedFile(): string {
     return join(this.dir, 'blocked.json')
+  }
+
+  get engineFile(): string {
+    return join(this.dir, 'engine.json')
   }
 
   conversationFile(id: string): string | null {
@@ -193,6 +200,24 @@ export class WorkspaceStore {
     return true
   }
 
+  readEngineSettings(): Record<string, ProjectEngineSettings> {
+    const file = asRecord(readJson(this.engineFile))
+    return sanitizeEngineSettingsMap(file?.projects)
+  }
+
+  writeEngineSettings(projects: Record<string, ProjectEngineSettings>): void {
+    writeJson(this.engineFile, { version: STORE_VERSION, projects })
+  }
+
+  /** Replace one project's engine settings (defaults remove the key). Already sanitised by IPC. */
+  setEngineSettings(projectRoot: string, settings: ProjectEngineSettings): boolean {
+    const map = this.readEngineSettings()
+    if (isDefaultEngineSettings(settings)) delete map[projectRoot]
+    else map[projectRoot] = settings
+    this.writeEngineSettings(map)
+    return true
+  }
+
   readBlocked(): BlockedEntry[] {
     const file = asRecord(readJson(this.blockedFile))
     return sanitizeBlockedLog(file?.entries)
@@ -225,7 +250,8 @@ export class WorkspaceStore {
       modes: this.readModes(),
       settings: this.readSettings(),
       permissionRules: this.readPermissionRules(),
-      blocked: this.readBlocked()
+      blocked: this.readBlocked(),
+      engineSettings: this.readEngineSettings()
     }
   }
 }

@@ -2,7 +2,13 @@
 // VibeCode2 store (projects, chats, per-project modes, settings) and the git worktree
 // operations. Structural contract only — main code is never imported here, so tests
 // inject a fake bridge and the renderer degrades cleanly outside Electron.
-import type { BackendConfig, PermissionRule } from '@modules/protocol'
+import type {
+  BackendConfig,
+  HookSpec,
+  MCPServerSpec,
+  MemorySettings,
+  PermissionRule
+} from '@modules/protocol'
 import type { ModesState } from '@modules/modes'
 import type { TranscriptBlock } from '@modules/transcript'
 
@@ -52,9 +58,38 @@ export interface WorkspaceSession {
   turns: number
 }
 
+export type WorkspaceFontScale = 'small' | 'default' | 'large'
+
 export interface WorkspaceSettings {
   backend: BackendConfig
   theme: 'system' | 'light' | 'dark'
+  /** Transcript and UI text size; scales the three text tokens. */
+  fontScale: WorkspaceFontScale
+  /** Context window the user vouches for, per model id. Never guessed. */
+  modelContext: Record<string, number>
+}
+
+/**
+ * One project's engine settings — the shape VibeCode2 stores and the settings surface edits.
+ * Maps rather than wire arrays: the store keeps state, `EngineSettings` is the patch the
+ * sidecar receives. Mirrors `ProjectEngineSettings` on the main side.
+ */
+export interface WorkspaceEngineSettings {
+  tools: Record<string, boolean>
+  hooks: HookSpec[]
+  skills: Record<string, boolean>
+  mcp: MCPServerSpec[]
+  memory: MemorySettings
+}
+
+export const DEFAULT_ENGINE_MEMORY: MemorySettings = {
+  enabled: false,
+  injectProjectMemory: true,
+  consolidate: false
+}
+
+export function defaultEngineSettings(): WorkspaceEngineSettings {
+  return { tools: {}, hooks: [], skills: {}, mcp: [], memory: { ...DEFAULT_ENGINE_MEMORY } }
 }
 
 export interface WorkspaceSnapshot {
@@ -68,6 +103,8 @@ export interface WorkspaceSnapshot {
   permissionRules: Record<string, PermissionRule[]>
   /** Recently blocked actions, newest first (capped at 200). */
   blocked: BlockedEntry[]
+  /** Engine settings per bound project root (tools, hooks, skills, MCP, memory). */
+  engineSettings: Record<string, WorkspaceEngineSettings>
 }
 
 export interface WorkspaceConversation {
@@ -139,6 +176,7 @@ export interface WorkspaceBridge {
   mergeWorktree(sessionId: string, message?: string): Promise<WorkspaceActionResult>
   discardWorktree(sessionId: string): Promise<WorkspaceActionResult>
   setPermissionRules(projectRoot: string, rules: PermissionRule[]): Promise<boolean>
+  setEngineSettings(projectRoot: string, settings: WorkspaceEngineSettings): Promise<boolean>
   recordBlocked(entry: BlockedEntry): Promise<boolean>
   clearBlocked(): Promise<boolean>
 }

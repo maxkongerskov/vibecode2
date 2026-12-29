@@ -5,6 +5,8 @@
 import type {
   ApprovalDecision,
   BackendConfig,
+  EngineReport,
+  EngineSettings,
   ExecutionMode,
   ModelSpec,
   PatchDecision,
@@ -39,6 +41,8 @@ export interface DeskStartInput {
   effort?: ThinkingEffort
   /** Permission rules for this project (permissions.json grammar). */
   rules?: PermissionRule[]
+  /** Tools, hooks, skills, MCP and memory for this session. */
+  engine?: EngineSettings
 }
 
 export interface DeskStartResult {
@@ -57,6 +61,8 @@ export type DeskCommand =
   | { type: 'question.answer'; requestId: string; answer: string }
   | { type: 'patch.decision'; requestId: string; decision: PatchDecision }
   | { type: 'permissions.set'; rules: PermissionRule[] }
+  | { type: 'capabilities.inspect' }
+  | { type: 'settings.update'; settings: EngineSettings }
   | { type: 'cancel' }
   | { type: 'close' }
 
@@ -65,6 +71,8 @@ export interface DeskCommandResult {
   code?: string
   message?: string
   turnId?: string
+  /** Answered by capabilities.inspect and settings.update. */
+  report?: EngineReport
 }
 
 export interface DeskExitInfo {

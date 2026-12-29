@@ -116,8 +116,19 @@ describe('projects validation', () => {
   it('sanitizes settings and export paths', () => {
     expect(sanitizeSettings({ backend: { kind: 'ollama' }, theme: 'dark' })).toEqual({
       backend: { kind: 'ollama' },
-      theme: 'dark'
+      theme: 'dark',
+      fontScale: 'default',
+      modelContext: {}
     })
+    expect(sanitizeSettings({ backend: { kind: 'ollama' }, theme: 'dark', fontScale: 'large' })).toMatchObject({
+      fontScale: 'large'
+    })
+    expect(sanitizeSettings({ backend: { kind: 'ollama' }, theme: 'dark', fontScale: 'huge' })).toBeNull()
+    // A stated context window is kept; an absent or absurd one is not.
+    expect(
+      sanitizeSettings({ backend: { kind: 'ollama' }, theme: 'dark', modelContext: { 'glm-4.7': 200_000 } })
+    ).toMatchObject({ modelContext: { 'glm-4.7': 200_000 } })
+    expect(sanitizeSettings({ backend: { kind: 'ollama' }, theme: 'dark', modelContext: { 'glm-4.7': 7 } })).toBeNull()
     expect(sanitizeSettings({ backend: { kind: 'cloud' }, theme: 'dark' })).toBeNull()
     expect(sanitizeSettings({ backend: { kind: 'ollama' }, theme: 'sepia' })).toBeNull()
     expect(sanitizeExportPath(undefined)).toBeUndefined()
@@ -145,7 +156,7 @@ describe('WorkspaceStore', () => {
     store.writeProjects([sampleProject()])
     store.writeSessions([sampleSession()])
     store.writeModes({ '/Users/max/Projects/alpha': '{"think":"low"}' })
-    store.writeSettings({ backend: { kind: 'lmStudio', baseURL: 'http://127.0.0.1:1234/v1' }, theme: 'light' })
+    store.writeSettings({ backend: { kind: 'lmStudio', baseURL: 'http://127.0.0.1:1234/v1' }, theme: 'light', fontScale: 'large', modelContext: { 'glm-4.7': 200_000 } })
     store.writeConversation({
       version: 1,
       id: 's-1',
@@ -180,7 +191,7 @@ describe('WorkspaceStore', () => {
     const after = new WorkspaceStore(dir).load()
     expect(after.sessions).toEqual([])
     expect(after.projects).toEqual([])
-    expect(after.settings).toEqual({ backend: { kind: 'ollama' }, theme: 'system' })
+    expect(after.settings).toEqual({ backend: { kind: 'ollama' }, theme: 'system', fontScale: 'default', modelContext: {} })
   })
 })
 

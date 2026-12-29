@@ -6,7 +6,12 @@
 import type {
   ApprovalDecision,
   BackendConfig,
+  EngineReport,
+  EngineSettings,
   EventMessage,
+  HookSpec,
+  MCPServerSpec,
+  MemorySettings,
   ModelSpec,
   PatchDecision,
   PermissionRule,
@@ -42,6 +47,7 @@ import {
   type BlockedDraft,
   type BlockedEntry
 } from '@modules/permissions'
+import { withSkillRetractions } from './engine-edit'
 import {
   DEFAULT_MODES,
   applyModePatch,
@@ -102,6 +108,13 @@ export interface DeskState {
   instrument: InstrumentState
   /** The permission rules the engine is running with (permissions.json grammar). */
   rules: PermissionRule[]
+  /** What this desk asked the engine to run with (Phase 8). */
+  engine: DeskEngineState
+  /**
+   * The engine's own catalog — tools, hooks, skills, MCP, memory, files. Asked once as soon as a
+   * session is ready, then re-answered by every `settings.update` and by Refresh in the panels.
+   */
+  capabilities: EngineReport | null
   /** A follow-up typed while a turn is running. */
   queued: string | null
   /** Last rejected command (send/cancel/approval); cleared by the next send. */
@@ -120,6 +133,8 @@ export interface DeskConnectInput {
   modes?: ModesState
   /** Permission rules for this project (Phase 7); sent with session.start. */
   rules?: PermissionRule[]
+  /** Tools, hooks, skills, MCP and memory for this session (Phase 8); sent with session.start. */
+  engine?: EngineSettings
   /** Stored transcript blocks to restore instead of starting empty (Phase 6 relaunch). */
   restoreBlocks?: unknown[]
   /** Keep the current transcript across a reconnect (e.g. switching into a worktree). */
@@ -159,8 +174,80 @@ export function initialDeskState(): DeskState {
     transcript: emptyTranscript(),
     instrument: createInstrument(),
     rules: [],
+    engine: defaultDeskEngineState(),
+    capabilities: null,
     queued: null,
     lastError: null
+  }
+}
+
+/** The desk's own wish list for one session, in the shape the UI edits. */
+export interface DeskEngineState {
+  tools: Record<string, boolean>
+  hooks: HookSpec[]
+  skills: Record<string, boolean>
+  mcp: MCPServerSpec[]
+  memory: MemorySettings
+}
+
+/**
+ * Engine defaults this desk starts from. AgentCore's own default turns memory and
+ * consolidation on, which writes this desk's turns into VibeCoder's memory folder under
+ * Application Support — so both stay off until the user asks. The project's own MEMORY.md
+ * belongs to the project, so that stays on.
+ */
+export function defaultDeskEngineState(): DeskEngineState {
+  return {
+    tools: {},
+    hooks: [],
+    skills: {},
+    mcp: [],
+    memory: { enabled: false, injectProjectMemory: true, consolidate: false }
+  }
+}
+
+export function deskEngineStateFrom(settings: EngineSettings | undefined): DeskEngineState {
+  const base = defaultDeskEngineState()
+  if (!settings) return base
+  for (const toggle of settings.tools ?? []) base.tools[toggle.name] = toggle.enabled
+  for (const toggle of settings.skills ?? []) base.skills[toggle.id] = toggle.enabled
+  if (settings.hooks) base.hooks = settings.hooks
+  if (settings.mcp) base.mcp = settings.mcp
+  if (settings.memory) base.memory = settings.memory
+  return base
+}
+
+/** The wire patch for the desk's wish list: every tool/skill switch, plus the lists. */
+export function engineSettingsFrom(state: DeskEngineState): EngineSettings {
+  return {
+    tools: Object.entries(state.tools)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([name, enabled]) => ({ name, enabled })),
+    skills: Object.entries(state.skills)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([id, enabled]) => ({ id, enabled })),
+    hooks: state.hooks,
+    mcp: state.mcp,
+    memory: state.memory
+  }
+}
+
+/**
+ * Fold one outgoing patch into the desk's wish list. A field that arrives carries the desk's *whole*
+ * list and replaces what we had — the same rule the sidecar applies. The desk stops sending a switch
+ * once it matches the engine's own default, so merging would pin the old value for the session.
+ */
+function patchToState(patch: EngineSettings, current: DeskEngineState): DeskEngineState {
+  return {
+    tools: patch.tools
+      ? Object.fromEntries(patch.tools.map((toggle) => [toggle.name, toggle.enabled]))
+      : current.tools,
+    skills: patch.skills
+      ? Object.fromEntries(patch.skills.map((toggle) => [toggle.id, toggle.enabled]))
+      : current.skills,
+    hooks: patch.hooks ?? current.hooks,
+    mcp: patch.mcp ?? current.mcp,
+    memory: patch.memory ?? current.memory
   }
 }
 
@@ -308,7 +395,8 @@ export class DeskController {
       input.modelId ?? null,
       input.resetModes === true,
       input.modes ?? null,
-      input.rules ?? null
+      input.rules ?? null,
+      input.engine ?? null
     ])
     if (this.connectKey === key && this.connectPromise && (this.state.status === 'ready' || this.state.status === 'connecting')) {
       return this.connectPromise
@@ -353,6 +441,8 @@ export class DeskController {
       modes: stored,
       appliedModes: { permission: stored.permission, effort: null },
       rules: input.rules ?? [],
+      engine: deskEngineStateFrom(input.engine),
+      capabilities: null,
       transcript: restored,
       instrument: createInstrument(),
       queued: null,
@@ -393,7 +483,8 @@ export class DeskController {
       model: modelSpec(model),
       permission: modeFields.permission,
       ...(modeFields.effort !== undefined ? { effort: modeFields.effort } : {}),
-      ...((input.rules ?? []).length > 0 ? { rules: input.rules } : {})
+      ...((input.rules ?? []).length > 0 ? { rules: input.rules } : {}),
+      ...(input.engine ? { engine: input.engine } : {})
     }
     const started: DeskStartResult = await bridge.start(startInput)
     if (!started.ok) {
@@ -413,6 +504,9 @@ export class DeskController {
       instrument,
       appliedModes: { permission: modeFields.permission, effort: modeFields.effort ?? null }
     })
+    // The engine has a real catalog now: ask once, so the settings panels have rows to show and a
+    // report to write against. Later changes answer through `settings.update` itself.
+    void this.inspectCapabilities()
     return true
   }
 
@@ -565,6 +659,39 @@ export class DeskController {
     const result = await this.command({ type: 'permissions.set', rules })
     if (!result.ok) this.set({ lastError: result.message ?? result.code ?? 'Could not update the permission rules' })
     return result.ok
+  }
+
+  /* ── Engine settings (Phase 8) ─────────────────────────────────────────────── */
+
+  /** Ask the engine what this session can see, and remember the answer. */
+  async inspectCapabilities(): Promise<EngineReport | null> {
+    if (!this.bridge || this.state.status !== 'ready') return this.state.capabilities
+    const result = await this.command({ type: 'capabilities.inspect' })
+    if (!result.ok || !result.report) {
+      this.set({ lastError: result.message ?? result.code ?? 'Could not read the session capabilities' })
+      return this.state.capabilities
+    }
+    this.set({ capabilities: result.report })
+    return result.report
+  }
+
+  /**
+   * Change what the session runs with — tools, hooks, skills, MCP or memory — and take the
+   * refreshed capabilities the sidecar answers with. Local state takes the list wholesale so the
+   * surface stays in step even before the next turn.
+   */
+  async updateEngine(patch: EngineSettings): Promise<boolean> {
+    const previous = this.state.engine
+    const outgoing = withSkillRetractions(patch, previous.skills)
+    this.set({ engine: patchToState(patch, previous) })
+    if (!this.bridge || this.state.status !== 'ready') return true
+    const result = await this.command({ type: 'settings.update', settings: outgoing })
+    if (!result.ok || !result.report) {
+      this.set({ lastError: result.message ?? result.code ?? 'Could not update the engine settings' })
+      return false
+    }
+    this.set({ capabilities: result.report })
+    return true
   }
 
   /** Accept or reject a pending Ask-mode patch review. */

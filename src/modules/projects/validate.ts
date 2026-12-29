@@ -5,6 +5,10 @@
 import { isAbsolute, normalize } from 'node:path'
 import type { BackendConfig, BackendKind } from '@modules/protocol'
 import {
+  ENGINE_HOOK_EVENTS,
+  FONT_SCALES,
+  type FontScale,
+  MCP_TRANSPORTS,
   PERMISSION_RULE_KINDS,
   WORKSPACE_MODES_PERMISSION,
   WORKSPACE_MODES_THINK,
@@ -12,7 +16,11 @@ import {
   type AppSettings,
   type BlockedEntry,
   type ConversationFile,
+  type EngineHookSpec,
+  type EngineMcpServer,
+  type EngineMemorySettings,
   type PermissionRule,
+  type ProjectEngineSettings,
   type ProjectRecord,
   type SessionRecord,
   type WorktreeRef,
@@ -209,7 +217,28 @@ export function sanitizeSettings(raw: unknown): AppSettings | null {
   const backend = sanitizeBackend(raw.backend)
   if (!backend) return null
   if (raw.theme !== 'system' && raw.theme !== 'light' && raw.theme !== 'dark') return null
-  return { backend, theme: raw.theme }
+  if (raw.fontScale !== undefined && !FONT_SCALES.includes(raw.fontScale as FontScale)) return null
+  const modelContext = sanitizeModelContext(raw.modelContext)
+  if (modelContext === null) return null
+  return {
+    backend,
+    theme: raw.theme as AppSettings['theme'],
+    fontScale: (raw.fontScale as FontScale | undefined) ?? 'default',
+    modelContext
+  }
+}
+
+/** Model id → a context window the user stated. Absent means "the desk does not know". */
+export function sanitizeModelContext(raw: unknown): Record<string, number> | null {
+  if (raw === undefined) return {}
+  if (!isRecord(raw) || Object.keys(raw).length > 200) return null
+  const out: Record<string, number> = {}
+  for (const [key, value] of Object.entries(raw)) {
+    if (!key || key.length > 300) return null
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1024 || value > 100_000_000) return null
+    out[key] = value
+  }
+  return out
 }
 
 /** Validate a raw modes string (JSON object with the four fields). */
@@ -258,6 +287,143 @@ export function sanitizeIdPair(raw: unknown): { projectId: string; sessionId: st
 
 export function sanitizeTheme(raw: unknown): AppSettings['theme'] | null {
   return raw === 'system' || raw === 'light' || raw === 'dark' ? raw : null
+}
+
+/* ── Engine settings (Phase 8) ─────────────────────────────────────────────────── */
+
+const SERVER_NAME = /^[A-Za-z_][a-zA-Z0-9_-]{0,63}$/
+const MAX_ENGINE_HOOKS = 40
+const MAX_ENGINE_SERVERS = 50
+
+function booleanMap(value: unknown, maxKeys: number): Record<string, boolean> | null {
+  if (!isRecord(value) || Object.keys(value).length > maxKeys) return null
+  const out: Record<string, boolean> = {}
+  for (const [key, raw] of Object.entries(value)) {
+    if (!/^[A-Za-z0-9_.-]{1,120}$/.test(key)) return null
+    if (typeof raw !== 'boolean') return null
+    out[key] = raw
+  }
+  return out
+}
+
+/** One hook the desk wrote: an id, an event, a command to run, and whether it is on. */
+export function sanitizeEngineHook(raw: unknown): EngineHookSpec | null {
+  if (!isRecord(raw)) return null
+  const id = trimmedString(raw.id, 120)
+  const name = trimmedString(raw.name, 120)
+  const command = trimmedString(raw.command, 4000)
+  if (!id || !name || !command || id.includes(':')) return null
+  if (typeof raw.event !== 'string' || !(ENGINE_HOOK_EVENTS as readonly string[]).includes(raw.event)) return null
+  if (typeof raw.enabled !== 'boolean') return null
+  const hook = {
+    id,
+    name,
+    event: raw.event as EngineHookSpec['event'],
+    command,
+    enabled: raw.enabled
+  } as EngineHookSpec
+  if (raw.matcher !== undefined) {
+    const matcher = trimmedString(raw.matcher, 200)
+    if (!matcher) return null
+    hook.matcher = matcher
+  }
+  if (raw.timeoutSeconds !== undefined) {
+    const seconds = raw.timeoutSeconds
+    if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < 1 || seconds > 300) return null
+    hook.timeoutSeconds = seconds
+  }
+  return hook
+}
+
+export function sanitizeMcpServer(raw: unknown): EngineMcpServer | null {
+  if (!isRecord(raw)) return null
+  const id = trimmedString(raw.id, 64)
+  if (!id || !SERVER_NAME.test(id)) return null
+  if (typeof raw.transport !== 'string' || !(MCP_TRANSPORTS as readonly string[]).includes(raw.transport)) return null
+  if (typeof raw.enabled !== 'boolean') return null
+  const command = raw.command === undefined ? null : trimmedString(raw.command, 1000)
+  const url = raw.url === undefined ? null : trimmedString(raw.url, 1000)
+  if (command === null && url === null) return null
+  const transport = raw.transport as EngineMcpServer['transport']
+  if (transport === 'stdio' && !command) return null
+  if (transport !== 'stdio' && !(url ?? '').startsWith('http')) return null
+  const server = { id, transport, enabled: raw.enabled } as EngineMcpServer
+  if (command) server.command = command
+  if (url) server.url = url
+  if (raw.args !== undefined) {
+    if (!Array.isArray(raw.args) || raw.args.length > 64) return null
+    const args: string[] = []
+    for (const arg of raw.args) {
+      const text = typeof arg === 'string' ? arg.trim() : ''
+      if (!text || text.length > 500) return null
+      args.push(text)
+    }
+    server.args = args
+  }
+  if (raw.env !== undefined) {
+    if (!Array.isArray(raw.env) || raw.env.length > 40) return null
+    const pairs: { name: string; value: string }[] = []
+    for (const entry of raw.env) {
+      if (!isRecord(entry)) return null
+      const name = trimmedString(entry.name, 200)
+      if (!name || typeof entry.value !== 'string' || entry.value.length > 2000) return null
+      pairs.push({ name, value: entry.value })
+    }
+    server.env = pairs
+  }
+  return server
+}
+
+export function sanitizeEngineMemory(raw: unknown): EngineMemorySettings | null {
+  if (!isRecord(raw)) return null
+  const { enabled, injectProjectMemory, consolidate } = raw
+  if (typeof enabled !== 'boolean' || typeof injectProjectMemory !== 'boolean' || typeof consolidate !== 'boolean') {
+    return null
+  }
+  return { enabled, injectProjectMemory, consolidate }
+}
+
+/** One project's engine settings; anything malformed drops the whole entry. */
+export function sanitizeEngineSettings(raw: unknown): ProjectEngineSettings | null {
+  if (!isRecord(raw)) return null
+  const tools = raw.tools === undefined ? {} : booleanMap(raw.tools, 200)
+  const skills = raw.skills === undefined ? {} : booleanMap(raw.skills, 400)
+  if (!tools || !skills) return null
+  const memory = raw.memory === undefined ? null : sanitizeEngineMemory(raw.memory)
+  if (raw.memory !== undefined && !memory) return null
+  if (raw.hooks !== undefined && (!Array.isArray(raw.hooks) || raw.hooks.length > MAX_ENGINE_HOOKS)) return null
+  if (raw.mcp !== undefined && (!Array.isArray(raw.mcp) || raw.mcp.length > MAX_ENGINE_SERVERS)) return null
+  const hooks: EngineHookSpec[] = []
+  for (const entry of raw.hooks ?? []) {
+    const hook = sanitizeEngineHook(entry)
+    if (!hook) return null
+    hooks.push(hook)
+  }
+  const mcp: EngineMcpServer[] = []
+  for (const entry of raw.mcp ?? []) {
+    const server = sanitizeMcpServer(entry)
+    if (!server) return null
+    mcp.push(server)
+  }
+  return {
+    tools,
+    skills,
+    hooks,
+    mcp,
+    memory: memory ?? { enabled: false, injectProjectMemory: true, consolidate: false }
+  }
+}
+
+export function sanitizeEngineSettingsMap(raw: unknown): Record<string, ProjectEngineSettings> {
+  const out: Record<string, ProjectEngineSettings> = {}
+  if (!isRecord(raw)) return out
+  for (const [key, value] of Object.entries(raw)) {
+    const root = sanitizeAbsolutePath(key, 1000)
+    if (!root) continue
+    const settings = sanitizeEngineSettings(value)
+    if (settings) out[root] = settings
+  }
+  return out
 }
 
 const RULE_CRITERIA = ['tool', 'commandContains', 'ruleContent', 'commandPrefix', 'host', 'domain'] as const

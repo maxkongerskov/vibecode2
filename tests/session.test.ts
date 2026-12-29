@@ -5,7 +5,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import type { BackendConfig, EventMessage, ServerMessage } from '@modules/protocol'
+import type { BackendConfig, EngineReport, EventMessage, ServerMessage } from '@modules/protocol'
 import {
   CUSTOM_BASE_URL_DEFAULT,
   DeskController,
@@ -52,8 +52,24 @@ class FakeBridge implements DeskBridge {
   commands: DeskCommand[] = []
   probeResult: (url: string) => DeskProbe = (url) => ({ ok: true, baseURL: url, models: [QWEN, PLAIN], latencyMs: 9, probedAt: 0 })
   startResult: (input: DeskStartInput) => DeskStartResult = (input) => ({ ok: true, sessionId: input.sessionId, thinkingSupported: input.model.id !== PLAIN.id })
+  /** The catalog the sidecar would answer with; `capabilities.inspect` is asked once per session. */
+  capabilitiesReport: EngineReport = {
+    tools: [
+      { name: 'read_file', enabled: true, recommended: true, group: 'core' },
+      { name: 'grep_code', enabled: true, recommended: true, group: 'core' }
+    ],
+    hooks: [],
+    skills: [],
+    mcp: [],
+    memory: { enabled: false, injectProjectMemory: true, consolidate: false },
+    files: [{ kind: 'hooks', path: '/tmp/engine/.vibecoder/hooks/hooks.json', exists: false }]
+  }
   commandResult: (command: DeskCommand) => DeskCommandResult = (command) =>
-    command.type === 'user.message' ? { ok: true, turnId: 'turn-1' } : { ok: true }
+    command.type === 'user.message'
+      ? { ok: true, turnId: 'turn-1' }
+      : command.type === 'capabilities.inspect'
+        ? { ok: true, report: this.capabilitiesReport }
+        : { ok: true }
   private readonly eventListeners = new Set<(message: ServerMessage) => void>()
   private readonly exitListeners = new Set<(info: DeskExitInfo) => void>()
 
@@ -271,7 +287,9 @@ describe('DeskController modes', () => {
     controller.updateModes({ ...before, verbose: 'verbose' })
     controller.updateModes({ ...controller.getSnapshot().modes, focus: true })
     await flush()
-    expect(bridge.commands).toHaveLength(0)
+    // Session start asks the engine once; Verbose and Focus add nothing of their own.
+    expect(bridge.ofType('capabilities.inspect')).toHaveLength(1)
+    expect(bridge.commands.filter((command) => command.type !== 'capabilities.inspect')).toHaveLength(0)
     expect(controller.getSnapshot().modes).toMatchObject({ verbose: 'verbose', focus: true })
     expect(JSON.parse(storage.data.get(`vibecode2.modes:${PROJECT}`) ?? '{}')).toMatchObject({
       verbose: 'verbose',
@@ -360,7 +378,9 @@ describe('DeskController turns', () => {
     await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
 
     expect(await controller.send('  hello  ')).toEqual({ ok: true })
-    expect(bridge.commands).toEqual([{ type: 'user.message', text: 'hello' }])
+    expect(bridge.ofType('user.message')).toEqual([{ type: 'user.message', text: 'hello' }])
+    expect(bridge.ofType('capabilities.inspect')).toHaveLength(1)
+    expect(controller.getSnapshot().capabilities?.tools.map((tool) => tool.name)).toEqual(['read_file', 'grep_code'])
     expect(controller.getSnapshot().instrument.phase).toBe('sending')
 
     bridge.emit(
@@ -496,7 +516,7 @@ describe('DeskController model picker', () => {
     await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
     // Switch qwen3-8b (effort medium) → glm-5: Think clamps to high and is pushed.
     await controller.chooseModel('glm-5')
-    expect(bridge.commands).toEqual([
+    expect(bridge.commands.filter((command) => command.type !== 'capabilities.inspect')).toEqual([
       { type: 'model.set', model: { id: 'glm-5', contextLength: 256_000 } },
       { type: 'mode.set', effort: 'high' }
     ])

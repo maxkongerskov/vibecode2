@@ -2,16 +2,20 @@
 // Models), the live desk for the active chat, and the sheets/overlays that hang off it
 // (title menu, ⌘K palette, Settings, worktree review). It owns the WorkspaceController;
 // each chat's DeskHost owns one DeskController and checkpoints it into the store.
-import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Button, useToast } from '@modules/design-system'
 import { shortWorktreeBranch } from '@modules/composer'
-import type { BackendKind, PermissionRule } from '@modules/protocol'
+import type { BackendKind, EngineReport, EngineSettings, PermissionRule } from '@modules/protocol'
 import type { BlockedEntry } from '@modules/permissions'
 import {
   DeskController,
   DeskView,
   WorkspaceController,
+  defaultEngineSettings,
+  engineSettingsFrom,
+  pruneSkillSwitches,
   type ThemeChoice,
+  type WorkspaceEngineSettings,
   type WorkspaceSession
 } from '@modules/session'
 import { Palette, type PaletteAction } from './Palette'
@@ -47,6 +51,11 @@ interface DeskHostProps {
   onReviewWorktree(): void
   rules: PermissionRule[]
   onRulesChange(rules: PermissionRule[]): void
+  /** This project's engine settings, pushed to the sidecar on change (Phase 8). */
+  engine: EngineSettings
+  onCapabilitiesReady(inspect: () => Promise<EngineReport | null>): void
+  /** The desk answers with its catalog at session start and after every settings.update. */
+  onCapabilities(report: EngineReport | null): void
   onOpenPermissions(): void
   onBlocked(entry: BlockedEntry): void
 }
@@ -61,6 +70,9 @@ function DeskHost({
   onReviewWorktree,
   rules,
   onRulesChange,
+  engine,
+  onCapabilitiesReady,
+  onCapabilities,
   onOpenPermissions,
   onBlocked
 }: DeskHostProps) {
@@ -71,8 +83,15 @@ function DeskHost({
   const [opened] = useState(() => ({ backend: session.backend, modelId: session.modelId ?? undefined }))
 
   useEffect(() => {
+    let lastReport: EngineReport | null = null
     const sync = (): void => {
       const state = desk.getSnapshot()
+      // Capabilities live with the session, not with the sheet: hand every new report up so
+      // Settings shows the engine's real catalog without the user asking for it.
+      if (state.capabilities !== lastReport) {
+        lastReport = state.capabilities
+        onCapabilities(state.capabilities)
+      }
       controller.noteDeskState(session.id, {
         transcript: state.transcript,
         modes: state.modes,
@@ -84,7 +103,7 @@ function DeskHost({
     const unsubscribe = desk.subscribe(sync)
     sync()
     return unsubscribe
-  }, [controller, desk, session.id])
+  }, [controller, desk, session.id, onCapabilities])
 
   return (
     <DeskView
@@ -103,6 +122,8 @@ function DeskHost({
       onFirstMessage={onFirstMessage}
       rules={rules}
       onRulesChange={onRulesChange}
+      engine={engine}
+      onCapabilitiesReady={onCapabilitiesReady}
       onOpenPermissions={onOpenPermissions}
       onBlocked={onBlocked}
       hint="Local models only · this chat is saved on this Mac"
@@ -123,6 +144,11 @@ export function WorkspaceShell() {
   const [permissionsOpen, setPermissionsOpen] = useState(false)
   const [restore, setRestore] = useState<Restore | null>(null)
   const [binding, setBinding] = useState(false)
+  // Phase 8: the desk that owns the active chat answers `capabilities.inspect`; Settings reads
+  // through this ref, so the sheet never talks to the engine on its own.
+  const inspectRef = useRef<(() => Promise<EngineReport | null>) | null>(null)
+  const [report, setReport] = useState<EngineReport | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
 
   useEffect(() => {
     void controller.load()
@@ -159,6 +185,8 @@ export function WorkspaceShell() {
   useEffect(() => {
     if (!ws.loaded) return
     const id = ws.activeSessionId
+    inspectRef.current = null
+    setReport(null)
     if (!id) {
       setRestore(null)
       return
@@ -281,6 +309,16 @@ export function WorkspaceShell() {
     [controller, notify]
   )
 
+  const engineSettings = (rulesRoot ? ws.engineSettings[rulesRoot] : null) ?? defaultEngineSettings()
+
+  const saveEngineSettings = useCallback(
+    async (root: string, next: WorkspaceEngineSettings): Promise<void> => {
+      const ok = await controller.setEngineSettings(root, next)
+      if (!ok) notify('Could not save the engine settings to this Mac.', 'err')
+    },
+    [controller, notify]
+  )
+
   const recordBlocked = useCallback(
     (entry: BlockedEntry): void => {
       controller.recordBlocked(entry)
@@ -288,10 +326,38 @@ export function WorkspaceShell() {
     [controller]
   )
 
+  const handleCapabilitiesReady = useCallback((inspect: () => Promise<EngineReport | null>): void => {
+    inspectRef.current = inspect
+    void inspect().then(setReport)
+  }, [])
+
+  const refreshCapabilities = useCallback(async (): Promise<void> => {
+    const inspect = inspectRef.current
+    if (!inspect) {
+      setReport(null)
+      notify('No engine is running in this project yet — start a chat.', 'warn')
+      return
+    }
+    setRefreshing(true)
+    const next = await inspect()
+    setRefreshing(false)
+    setReport(next)
+    if (!next) notify('The engine did not answer.', 'err')
+  }, [notify])
+
   const clearBlocked = async (): Promise<void> => {
     const ok = await controller.clearBlocked()
     notify(ok ? 'Cleared the blocked log.' : 'The blocked log is already empty.', ok ? 'ok' : 'warn')
   }
+
+  // A capabilities report is also the truth about which skills still have a file to write. A switch
+  // for a skill that is gone would go out with every later change and be answered by nothing, so the
+  // store sheds it here, where the catalog is known.
+  useEffect(() => {
+    if (!report || !rulesRoot) return
+    const pruned = pruneSkillSwitches(engineSettings, report)
+    if (pruned !== engineSettings) void saveEngineSettings(rulesRoot, pruned)
+  }, [report, rulesRoot, engineSettings, saveEngineSettings])
 
   if (!ws.loaded) {
     return (
@@ -395,6 +461,9 @@ export function WorkspaceShell() {
             }}
             onReviewWorktree={() => setReviewSessionId(activeSession.id)}
             rules={projectRules}
+            engine={engineSettingsFrom(engineSettings)}
+            onCapabilitiesReady={handleCapabilitiesReady}
+            onCapabilities={setReport}
             onRulesChange={(next) => void saveRules(rulesRoot, next)}
             onOpenPermissions={() => setPermissionsOpen(true)}
             onBlocked={recordBlocked}
@@ -458,8 +527,22 @@ export function WorkspaceShell() {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         state={ws}
+        projectName={activeProject?.name ?? null}
+        projectRoot={rulesRoot}
+        engine={engineSettings}
+        report={report}
+        refreshing={refreshing}
+        onEngineChange={(next) => void saveEngineSettings(rulesRoot, next)}
+        onRefreshCapabilities={() => void refreshCapabilities()}
         onDefaultBackend={(kind: BackendKind) => void controller.setDefaultBackend(kind)}
+        onBackendURL={(url: string) => void controller.setBackendURL(url)}
         onTheme={(theme: ThemeChoice) => void controller.setTheme(theme)}
+        onFontScale={(scale) => void controller.setFontScale(scale)}
+        onModelContext={(modelId, tokens) => void controller.setModelContext(modelId, tokens)}
+        onOpenPermissions={() => {
+          setSettingsOpen(false)
+          setPermissionsOpen(true)
+        }}
       />
       {activeProject ? (
         <PermissionsSheet

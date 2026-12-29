@@ -32,6 +32,7 @@ import {
   type WorkspaceReview,
   type WorkspaceSession,
   type WorkspaceSettings,
+  type WorkspaceEngineSettings,
   type WorkspaceSnapshot,
   type WorkspaceWorktree
 } from '@modules/session'
@@ -64,9 +65,10 @@ class FakeWorkspace implements WorkspaceBridge {
       projects: [],
       sessions: [],
       modes: {},
-      settings: { backend: { kind: 'ollama' }, theme: 'system' },
+      settings: { backend: { kind: 'ollama' }, theme: 'system', fontScale: 'default', modelContext: {} },
       permissionRules: {},
       blocked: [],
+      engineSettings: {},
       ...initial
     }
   }
@@ -200,6 +202,11 @@ class FakeWorkspace implements WorkspaceBridge {
     this.store.blocked = []
     return true
   }
+  async setEngineSettings(projectRoot: string, settings: WorkspaceEngineSettings): Promise<boolean> {
+    this.calls.push(`setEngineSettings ${projectRoot}`)
+    this.store.engineSettings[projectRoot] = settings
+    return true
+  }
 }
 
 function makeController(bridge: FakeWorkspace): WorkspaceController {
@@ -282,7 +289,7 @@ describe('WorkspaceController', () => {
         { id: 's-new', title: 'New', projectId: 'p-1', projectRoot: ROOT, workdir: ROOT, worktree: null, backend: { kind: 'ollama' }, modelId: null, modes: DEFAULT_MODES, createdAt: 2, updatedAt: 9, preview: '', turns: 0 }
       ],
       modes: { [ROOT]: serializeModes({ think: 'high', verbose: 'verbose', focus: true, permission: 'plan' }) },
-      settings: { backend: { kind: 'lmStudio', baseURL: 'http://127.0.0.1:1234/v1' }, theme: 'system' }
+      settings: { backend: { kind: 'lmStudio', baseURL: 'http://127.0.0.1:1234/v1' }, theme: 'system', fontScale: 'default', modelContext: {} }
     })
     const controller = makeController(bridge)
     await controller.load()

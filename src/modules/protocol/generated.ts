@@ -10,6 +10,9 @@ export type PatchDecision = 'acceptAll' | 'rejectAll'
 export type RuleKind = 'deny' | 'ask' | 'allow'
 export type BackendKind = 'ollama' | 'unslothStudio' | 'lmStudio' | 'exo' | 'omlx' | 'custom'
 export type ErrorCode = 'bad_json' | 'unknown_type' | 'wrong_version' | 'bad_request' | 'session_required' | 'session_active' | 'session_mismatch' | 'turn_active' | 'no_turn' | 'unsupported_backend' | 'invalid_state' | 'internal'
+export type HookEventName = 'sessionStart' | 'userPromptSubmit' | 'preToolUse' | 'postToolUse' | 'stop'
+export type SkillScope = 'project' | 'user' | 'bundled'
+export type MCPServerTransport = 'stdio' | 'http' | 'sse'
 
 export interface BackendConfig {
   kind: BackendKind
@@ -46,6 +49,87 @@ export interface PermissionRule {
   domain?: string
 }
 
+export interface NameValue {
+  name: string
+  value: string
+}
+
+export interface ToolToggle {
+  name: string
+  enabled: boolean
+}
+
+export interface ToolState {
+  name: string
+  enabled: boolean
+  recommended: boolean
+  group?: string
+}
+
+export interface HookSpec {
+  id: string
+  name: string
+  event: HookEventName
+  command: string
+  matcher?: string
+  timeoutSeconds?: number
+  enabled: boolean
+}
+
+export interface SkillToggle {
+  id: string
+  enabled: boolean
+}
+
+export interface SkillState {
+  id: string
+  name: string
+  description?: string
+  scope: SkillScope
+  modelInvocable: boolean
+  path: string
+  managed: boolean
+}
+
+export interface MCPServerSpec {
+  id: string
+  transport: MCPServerTransport
+  command?: string
+  args?: string[]
+  url?: string
+  env?: NameValue[]
+  enabled: boolean
+}
+
+export interface MemorySettings {
+  enabled: boolean
+  injectProjectMemory: boolean
+  consolidate: boolean
+}
+
+export interface EngineSettings {
+  tools?: ToolToggle[]
+  hooks?: HookSpec[]
+  skills?: SkillToggle[]
+  mcp?: MCPServerSpec[]
+  memory?: MemorySettings
+}
+
+export interface EngineFile {
+  kind: string
+  path: string
+  exists: boolean
+}
+
+export interface EngineReport {
+  tools: ToolState[]
+  hooks: HookSpec[]
+  skills: SkillState[]
+  mcp: MCPServerSpec[]
+  memory: MemorySettings
+  files: EngineFile[]
+}
+
 export interface HelloRequest {
   type: 'hello'
   /** Request correlation id; the reply carries the same value as replyTo. */
@@ -66,6 +150,7 @@ export interface SessionStartRequest {
   permission: ExecutionMode
   effort?: ThinkingEffort
   rules?: PermissionRule[]
+  engine?: EngineSettings
 }
 
 export interface PermissionsSetRequest {
@@ -143,6 +228,21 @@ export interface SessionCloseRequest {
   sessionId: string
 }
 
+export interface CapabilitiesInspectRequest {
+  type: 'capabilities.inspect'
+  /** Request correlation id; the reply carries the same value as replyTo. */
+  id?: number
+  sessionId: string
+}
+
+export interface SettingsUpdateRequest {
+  type: 'settings.update'
+  /** Request correlation id; the reply carries the same value as replyTo. */
+  id?: number
+  sessionId: string
+  settings: EngineSettings
+}
+
 export interface ReadyReply {
   type: 'ready'
   replyTo: number
@@ -175,6 +275,12 @@ export interface ErrorReply {
   replyTo?: number
   code: ErrorCode
   message: string
+}
+
+export interface CapabilitiesReply {
+  type: 'capabilities'
+  replyTo: number
+  report: EngineReport
 }
 
 export interface TurnStartedEvent {
@@ -378,6 +484,8 @@ export type ClientMessage =
   | ModeSetRequest
   | ModelSetRequest
   | SessionCloseRequest
+  | CapabilitiesInspectRequest
+  | SettingsUpdateRequest
 
 export type ReplyMessage =
   | ReadyReply
@@ -385,6 +493,7 @@ export type ReplyMessage =
   | TurnAcceptedReply
   | AckReply
   | ErrorReply
+  | CapabilitiesReply
 
 export type EventMessage =
   | TurnStartedEvent
@@ -476,6 +585,23 @@ export const PROTOCOL_SCHEMA = {
       "unsupported_backend",
       "invalid_state",
       "internal"
+    ],
+    "HookEventName": [
+      "sessionStart",
+      "userPromptSubmit",
+      "preToolUse",
+      "postToolUse",
+      "stop"
+    ],
+    "SkillScope": [
+      "project",
+      "user",
+      "bundled"
+    ],
+    "MCPServerTransport": [
+      "stdio",
+      "http",
+      "sse"
     ]
   },
   "records": {
@@ -508,6 +634,76 @@ export const PROTOCOL_SCHEMA = {
       "commandPrefix?": "string",
       "host?": "string",
       "domain?": "string"
+    },
+    "NameValue": {
+      "name": "string",
+      "value": "string"
+    },
+    "ToolToggle": {
+      "name": "string",
+      "enabled": "bool"
+    },
+    "ToolState": {
+      "name": "string",
+      "enabled": "bool",
+      "recommended": "bool",
+      "group?": "string"
+    },
+    "HookSpec": {
+      "id": "string",
+      "name": "string",
+      "event": "HookEventName",
+      "command": "string",
+      "matcher?": "string",
+      "timeoutSeconds?": "int",
+      "enabled": "bool"
+    },
+    "SkillToggle": {
+      "id": "string",
+      "enabled": "bool"
+    },
+    "SkillState": {
+      "id": "string",
+      "name": "string",
+      "description?": "string",
+      "scope": "SkillScope",
+      "modelInvocable": "bool",
+      "path": "string",
+      "managed": "bool"
+    },
+    "MCPServerSpec": {
+      "id": "string",
+      "transport": "MCPServerTransport",
+      "command?": "string",
+      "args?": "[string]",
+      "url?": "string",
+      "env?": "[NameValue]",
+      "enabled": "bool"
+    },
+    "MemorySettings": {
+      "enabled": "bool",
+      "injectProjectMemory": "bool",
+      "consolidate": "bool"
+    },
+    "EngineSettings": {
+      "tools?": "[ToolToggle]",
+      "hooks?": "[HookSpec]",
+      "skills?": "[SkillToggle]",
+      "mcp?": "[MCPServerSpec]",
+      "memory?": "MemorySettings"
+    },
+    "EngineFile": {
+      "kind": "string",
+      "path": "string",
+      "exists": "bool"
+    },
+    "EngineReport": {
+      "tools": "[ToolState]",
+      "hooks": "[HookSpec]",
+      "skills": "[SkillState]",
+      "mcp": "[MCPServerSpec]",
+      "memory": "MemorySettings",
+      "files": "[EngineFile]"
     }
   },
   "client": {
@@ -528,7 +724,8 @@ export const PROTOCOL_SCHEMA = {
         "model": "ModelSpec",
         "permission": "ExecutionMode",
         "effort?": "ThinkingEffort",
-        "rules?": "[PermissionRule]"
+        "rules?": "[PermissionRule]",
+        "engine?": "EngineSettings"
       }
     },
     "permissions.set": {
@@ -592,6 +789,19 @@ export const PROTOCOL_SCHEMA = {
       "fields": {
         "sessionId": "string"
       }
+    },
+    "capabilities.inspect": {
+      "note": "What this session can actually see: the tool list the engine offers, the hooks VibeCode2 wrote, the skills discovered for the project, the MCP servers, and the memory switches. Read-only.",
+      "fields": {
+        "sessionId": "string"
+      }
+    },
+    "settings.update": {
+      "note": "Applies to the next turn. Tools and MCP update the session AppSettings the sidecar hands the engine; hooks are rewritten into the sidecar-owned hooks file; skills write the disable-model-invocation frontmatter key on the winning SKILL.md.",
+      "fields": {
+        "sessionId": "string",
+        "settings": "EngineSettings"
+      }
     }
   },
   "replies": {
@@ -627,6 +837,12 @@ export const PROTOCOL_SCHEMA = {
         "replyTo?": "int",
         "code": "ErrorCode",
         "message": "string"
+      }
+    },
+    "capabilities": {
+      "fields": {
+        "replyTo": "int",
+        "report": "EngineReport"
       }
     }
   },

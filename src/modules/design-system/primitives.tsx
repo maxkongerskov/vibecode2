@@ -356,6 +356,54 @@ export function Badge({ tone = 'neutral', children }: { tone?: BadgeTone; childr
   return <span className={cx('vc-badge', tone !== 'neutral' && `vc-badge--${tone}`)}>{children}</span>
 }
 
+/* ── Switch ───────────────────────────────────────────────────────────── */
+
+export interface SwitchProps {
+  checked: boolean
+  onChange: (checked: boolean) => void
+  label: ReactNode
+  hint?: ReactNode
+  disabled?: boolean
+  /** Short reason shown instead of the hint when the switch cannot be moved. */
+  locked?: ReactNode
+  id?: string
+}
+
+/**
+ * A named on/off control — one per row, never a bare checkbox. The label is the control's
+ * accessible name, so the row reads correctly to a screen reader and to keyboard users.
+ */
+export function Switch({ checked, onChange, label, hint, disabled = false, locked, id }: SwitchProps) {
+  const generated = useId()
+  const inputId = id ?? generated
+  const describedBy = hint || locked ? `${inputId}-hint` : undefined
+  return (
+    <div className={cx('vc-switch-row', disabled && 'is-disabled')}>
+      <label className="vc-switch-row__text" htmlFor={inputId}>
+        <span className="vc-switch-row__label">{label}</span>
+        {(hint || locked) && (
+          <span className="vc-switch-row__hint" id={`${inputId}-hint`}>
+            {disabled && locked ? locked : hint}
+          </span>
+        )}
+      </label>
+      <button
+        type="button"
+        id={inputId}
+        role="switch"
+        className="vc-switch"
+        aria-checked={checked}
+        aria-describedby={describedBy}
+        aria-label={typeof label === 'string' ? label : undefined}
+        disabled={disabled}
+        onClick={() => onChange(!checked)}
+      >
+        <span className="vc-switch__thumb" />
+      </button>
+    </div>
+  )
+}
+
 /* ── Sheet ──────────────────────────────────────────────────────────────── */
 
 export interface SheetProps {

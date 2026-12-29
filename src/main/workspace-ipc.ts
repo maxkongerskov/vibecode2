@@ -22,6 +22,7 @@ import {
   sanitizeIsolatePatch,
   sanitizeMergeMessage,
   sanitizeModesRaw,
+  sanitizeEngineSettings,
   sanitizePermissionRules,
   sanitizeProjectId,
   sanitizeProjectRoot,
@@ -68,7 +69,8 @@ const CHANNELS = [
   'workspace:worktree:discard',
   'workspace:permissions:set',
   'workspace:blocked:record',
-  'workspace:blocked:clear'
+  'workspace:blocked:clear',
+  'workspace:engine:set'
 ] as const
 
 function projectIdFor(root: string): string {
@@ -299,6 +301,13 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     const rules = sanitizePermissionRules(rawRules)
     if (!root || !rules) return false
     return store.setPermissionRules(root, rules)
+  })
+
+  ipcMain.handle('workspace:engine:set', (_event, rawRoot: unknown, rawSettings: unknown) => {
+    const root = sanitizeProjectRoot(rawRoot)
+    const settings = sanitizeEngineSettings(rawSettings)
+    if (!root || !settings) return false
+    return store.setEngineSettings(root, settings)
   })
 
   ipcMain.handle('workspace:blocked:record', (_event, rawEntry: unknown) => {

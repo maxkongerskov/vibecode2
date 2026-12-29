@@ -5,6 +5,8 @@
 import type {
   ApprovalDecision,
   BackendConfig,
+  EngineReport,
+  EngineSettings,
   ExecutionMode,
   ModelSpec,
   PatchDecision,
@@ -21,6 +23,7 @@ export interface EngineStartInputView {
   permission: ExecutionMode
   effort?: ThinkingEffort
   rules?: PermissionRule[]
+  engine?: EngineSettings
 }
 
 export interface EngineStartResultView {
@@ -39,6 +42,8 @@ export type EngineCommandView =
   | { type: 'question.answer'; requestId: string; answer: string }
   | { type: 'patch.decision'; requestId: string; decision: PatchDecision }
   | { type: 'permissions.set'; rules: PermissionRule[] }
+  | { type: 'capabilities.inspect' }
+  | { type: 'settings.update'; settings: EngineSettings }
   | { type: 'cancel' }
   | { type: 'close' }
 
@@ -47,6 +52,7 @@ export interface EngineCommandResultView {
   code?: string
   message?: string
   turnId?: string
+  report?: EngineReport
 }
 
 export interface ProbedModelView {
@@ -129,6 +135,8 @@ export interface SessionRecordView {
 export interface AppSettingsView {
   backend: BackendConfig
   theme: 'system' | 'light' | 'dark'
+  fontScale?: 'small' | 'default' | 'large'
+  modelContext?: Record<string, number>
 }
 
 export interface ConversationView {
@@ -149,6 +157,41 @@ export interface BlockedEntryView {
   sessionId?: string
 }
 
+/** One project's engine settings (mirrors the session module's structural type). */
+export interface EngineSettingsView {
+  tools: Record<string, boolean>
+  hooks: HookSpecView[]
+  skills: Record<string, boolean>
+  mcp: MCPServerSpecView[]
+  memory: MemorySettingsView
+}
+
+export interface HookSpecView {
+  id: string
+  name: string
+  event: 'sessionStart' | 'userPromptSubmit' | 'preToolUse' | 'postToolUse' | 'stop'
+  command: string
+  matcher?: string
+  timeoutSeconds?: number
+  enabled: boolean
+}
+
+export interface MCPServerSpecView {
+  id: string
+  transport: 'stdio' | 'http' | 'sse'
+  command?: string
+  args?: string[]
+  url?: string
+  env?: { name: string; value: string }[]
+  enabled: boolean
+}
+
+export interface MemorySettingsView {
+  enabled: boolean
+  injectProjectMemory: boolean
+  consolidate: boolean
+}
+
 export interface WorkspaceSnapshotView {
   ok: boolean
   storePath: string
@@ -158,6 +201,7 @@ export interface WorkspaceSnapshotView {
   settings: AppSettingsView
   permissionRules?: Record<string, PermissionRule[]>
   blocked?: BlockedEntryView[]
+  engineSettings?: Record<string, EngineSettingsView>
 }
 
 export interface WorkspaceProjectResultView {
@@ -225,6 +269,7 @@ export interface WorkspaceBridge {
   setPermissionRules(projectRoot: string, rules: PermissionRule[]): Promise<boolean>
   recordBlocked(entry: BlockedEntryView): Promise<boolean>
   clearBlocked(): Promise<boolean>
+  setEngineSettings(projectRoot: string, settings: EngineSettingsView): Promise<boolean>
 }
 
 export interface VibeBridge {

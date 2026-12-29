@@ -21,6 +21,7 @@ actor Sidecar {
         var permission: ProtocolV0.ExecutionMode
         var effort: ProtocolV0.ThinkingEffort?
         var rules: [ProtocolV0.PermissionRule]
+        var engine: EnginePreferences
         var conversation: Conversation
     }
 
@@ -110,6 +111,10 @@ actor Sidecar {
             await handleQuestionAnswer(request, replyTo: replyTo)
         case .permissionsSet(let request):
             handlePermissionsSet(request, replyTo: replyTo)
+        case .capabilitiesInspect(let request):
+            handleCapabilitiesInspect(request, replyTo: replyTo)
+        case .settingsUpdate(let request):
+            await handleSettingsUpdate(request, replyTo: replyTo)
         case .patchDecision(let request):
             await handlePatchDecision(request, replyTo: replyTo)
         case .cancel(let request):
@@ -206,19 +211,25 @@ actor Sidecar {
         // Defaults only: the sidecar never reads VibeCoder's persisted AppSettings.
         var settings = AppSettings()
         settings.backend = Self.agentBackend(request.backend.kind)
-        // AgentCore's "Recommended" tool offer leaves ask_user off by default.
-        // Protocol/v0 exposes question.asked / question.answer, so the sidecar
-        // turns it on for every session.
-        settings.toolEnabled["ask_user"] = true
 
         let rules = request.rules ?? []
+        var engine = EnginePreferences()
         do {
             try Self.materializeRules(rules, in: rootURL)
+            try engine.apply(
+                request.engine ?? ProtocolV0.EngineSettings(),
+                projectRoot: rootURL,
+                skillFiles: EnginePreferences.editableSkillFiles(projectRoot: rootURL))
+        } catch let error as EngineSettingError {
+            try? FileManager.default.removeItem(at: scratch)
+            sendError(replyTo, .bad_request, error.message)
+            return
         } catch {
             try? FileManager.default.removeItem(at: scratch)
-            sendError(replyTo, .internal, "could not write permission rules: \(error.localizedDescription)")
+            sendError(replyTo, .internal, "could not write engine settings: \(error.localizedDescription)")
             return
         }
+        settings = engine.applying(to: settings)
 
         var model = request.model
         model.id = modelId
@@ -239,6 +250,7 @@ actor Sidecar {
             permission: request.permission,
             effort: request.effort,
             rules: rules,
+            engine: engine,
             conversation: conversation)
 
         let thinkingSupported = ThinkingModelScanner.detect(modelId: modelId) != nil
@@ -380,6 +392,44 @@ actor Sidecar {
         }
         session?.rules = request.rules
         ack(replyTo)
+    }
+
+    private func handleCapabilitiesInspect(_ request: ProtocolV0.CapabilitiesInspectRequest, replyTo: Int?) {
+        guard let live = requireSession(request.sessionId, replyTo: replyTo) else { return }
+        outbox.send(ProtocolV0.CapabilitiesReply(
+            replyTo: replyTo ?? 0,
+            report: live.engine.report(projectRoot: live.projectRoot)))
+    }
+
+    /// Tools and MCP land on the `AppSettings` the next turn gets; hooks are rewritten into
+    /// the desk's own hooks file (the engine re-reads it per tool call); a skill switch writes
+    /// the one frontmatter key AgentCore honours. Nothing here restarts the session.
+    private func handleSettingsUpdate(_ request: ProtocolV0.SettingsUpdateRequest, replyTo: Int?) async {
+        guard let live = requireSession(request.sessionId, replyTo: replyTo) else { return }
+        if activeTurnId != nil {
+            sendError(replyTo, .turn_active, "wait for turn.finished before changing engine settings")
+            return
+        }
+        var engine = live.engine
+        do {
+            try engine.apply(
+                request.settings,
+                projectRoot: live.projectRoot,
+                skillFiles: EnginePreferences.editableSkillFiles(projectRoot: live.projectRoot))
+        } catch let error as EngineSettingError {
+            sendError(replyTo, .bad_request, error.message)
+            return
+        } catch {
+            sendError(replyTo, .internal, "could not apply engine settings: \(error.localizedDescription)")
+            return
+        }
+        guard var updated = session else { return }
+        updated.engine = engine
+        updated.settings = engine.applying(to: updated.settings)
+        session = updated
+        outbox.send(ProtocolV0.CapabilitiesReply(
+            replyTo: replyTo ?? 0,
+            report: engine.report(projectRoot: live.projectRoot)))
     }
 
     private func handlePatchDecision(_ request: ProtocolV0.PatchDecisionRequest, replyTo: Int?) async {

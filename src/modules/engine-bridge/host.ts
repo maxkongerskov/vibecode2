@@ -4,11 +4,14 @@
 import type {
   ApprovalDecision,
   BackendConfig,
+  EngineReport,
+  EngineSettings,
   ExecutionMode,
   ModelSpec,
   PatchDecision,
   PermissionRule,
   ServerMessage,
+  CapabilitiesReply,
   SessionStartedReply,
   ThinkingEffort,
   TurnAcceptedReply
@@ -25,6 +28,8 @@ export interface EngineStartInput {
   effort?: ThinkingEffort
   /** Project permission rules materialised by the sidecar for this session (Phase 7). */
   rules?: PermissionRule[]
+  /** Tools, hooks, skills, MCP and memory the desk wants this session to run with (Phase 8). */
+  engine?: EngineSettings
 }
 
 export interface EngineStartResult {
@@ -43,6 +48,8 @@ export type EngineCommand =
   | { type: 'question.answer'; requestId: string; answer: string }
   | { type: 'patch.decision'; requestId: string; decision: PatchDecision }
   | { type: 'permissions.set'; rules: PermissionRule[] }
+  | { type: 'capabilities.inspect' }
+  | { type: 'settings.update'; settings: EngineSettings }
   | { type: 'cancel' }
   | { type: 'close' }
 
@@ -51,6 +58,8 @@ export interface EngineCommandResult {
   code?: string
   message?: string
   turnId?: string
+  /** What the session can see now — answered by capabilities.inspect and settings.update. */
+  report?: EngineReport
 }
 
 export interface EngineHostOptions {
@@ -119,7 +128,8 @@ export class EngineHost {
       model: input.model,
       permission: input.permission,
       ...(input.effort !== undefined ? { effort: input.effort } : {}),
-      ...(input.rules !== undefined ? { rules: input.rules } : {})
+      ...(input.rules !== undefined ? { rules: input.rules } : {}),
+      ...(input.engine !== undefined ? { engine: input.engine } : {})
     }))
     if (!started.ok) return { ok: false, code: started.code, message: started.message }
     if (started.reply.type !== 'session.started') {
@@ -236,6 +246,15 @@ export class EngineHost {
         }))
         return ackResult(result)
       }
+      case 'capabilities.inspect': {
+        const result = await channel.request<CapabilitiesReply>((id) => ({ type: 'capabilities.inspect', id, sessionId }))
+        return capabilitiesResult('capabilities.inspect', result)
+      }
+      case 'settings.update': {
+        const settings = command.settings
+        const result = await channel.request<CapabilitiesReply>((id) => ({ type: 'settings.update', id, sessionId, settings }))
+        return capabilitiesResult('settings.update', result)
+      }
       case 'cancel': {
         const result = await channel.request((id) => ({ type: 'cancel', id, sessionId }))
         return ackResult(result)
@@ -252,6 +271,17 @@ export class EngineHost {
     this.channel = null
     this.sessionId = null
   }
+}
+
+function capabilitiesResult(
+  type: string,
+  result: { ok: true; reply: ServerMessage } | { ok: false; code: string; message: string }
+): EngineCommandResult {
+  if (!result.ok) return { ok: false, code: result.code, message: result.message }
+  if (result.reply.type !== 'capabilities') {
+    return { ok: false, code: 'protocol', message: `${type} answered with ${result.reply.type}` }
+  }
+  return { ok: true, report: (result.reply as CapabilitiesReply).report }
 }
 
 function ackResult(result: { ok: true; reply: ServerMessage } | { ok: false; code: string; message: string }): EngineCommandResult {

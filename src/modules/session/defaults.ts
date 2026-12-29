@@ -2,6 +2,7 @@
 // (`src/modules/engine-bridge/models.ts`): the renderer never imports main code, so the
 // small table is repeated here; a test asserts the two stay in step.
 import type { BackendConfig, BackendKind } from '@modules/protocol'
+import { windowBridge, type DeskProbe } from './bridge'
 
 export interface BackendChoice {
   kind: BackendKind
@@ -75,5 +76,20 @@ export function parseDeskQuery(params: URLSearchParams): DeskRouteConfig | null 
     projectRoot,
     ...(modelId ? { modelId } : {}),
     resetModes: params.get('reset') === '1'
+  }
+}
+
+/**
+ * Probe a local backend from anywhere in the renderer (Settings → Connection and Models).
+ * The engine bridge owns the probe; this only reaches for the preload bridge and reports
+ * null when there is none (plain browser, tests).
+ */
+export async function probeBackend(baseURL: string): Promise<DeskProbe | null> {
+  const bridge = windowBridge()
+  if (!bridge) return null
+  try {
+    return await bridge.probe(baseURL)
+  } catch {
+    return null
   }
 }

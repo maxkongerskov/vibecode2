@@ -1,0 +1,720 @@
+// The Phase-8 engine panels inside Settings: tools, hooks, skills, MCP and memory. Every
+// change is written to VibeCode2's own store and pushed to the sidecar on `settings.update`
+// the sidecar turns it into AppSettings for the next turn plus the two files it owns (its own
+// hooks file, and the `disable-model-invocation` key in a skill's SKILL.md). Nothing here
+// decides safety on its own — the engine stays the one that enforces tools and permissions.
+import { useMemo, useState } from 'react'
+import type { EngineFile, EngineReport, ToolState } from '@modules/protocol'
+import {
+  SKILL_SCOPES,
+  hookEventLabel,
+  mcpTransportLabel,
+  skillScopeLabel
+} from '@modules/protocol'
+import {
+  Badge,
+  Button,
+  IconButton,
+  Switch,
+  useToast
+} from '@modules/design-system'
+import {
+  EMPTY_HOOK_DRAFT,
+  EMPTY_MCP_DRAFT,
+  HOOK_EVENT_CHOICES,
+  MCP_TRANSPORT_CHOICES,
+  hookDraftError,
+  hookId,
+  hookSpecFromDraft,
+  hookSummary,
+  mcpDraftError,
+  mcpSpecFromDraft,
+  mcpTarget,
+  removeHook,
+  removeMcp,
+  upsertHook,
+  upsertMcp,
+  withHookEnabled,
+  withMcpEnabled,
+  withMemory,
+  withSkill,
+  withTool,
+  type HookDraft,
+  type McpDraft,
+  type WorkspaceEngineSettings
+} from '@modules/session'
+
+export interface EnginePanelProps {
+  /** This project's settings — the value the store keeps, not a wire patch. */
+  settings: WorkspaceEngineSettings
+  /** What the running engine reported; null until the desk answers `capabilities.inspect`. */
+  report: EngineReport | null
+  /** The bound project folder (hooks and skills are shown against it). */
+  projectRoot: string
+  onChange(next: WorkspaceEngineSettings): void
+  onRefresh(): void
+  refreshing: boolean
+}
+
+const TOOL_GROUPS: Record<string, string> = {
+  core: 'Core tools',
+  extra: 'Extra tools'
+}
+
+function NoReport({
+  onRefresh,
+  refreshing
+}: {
+  onRefresh(): void
+  refreshing: boolean
+}) {
+  return (
+    <div className="vc-engine__notice" data-testid="engine-no-report">
+      <p className="vc-engine__note">
+        Nothing is running for this project yet, so the desk has no capability
+        list to show. Start a chat in this project — the engine answers its
+        catalog as soon as the session opens.
+      </p>
+      <Button
+        size="sm"
+        icon="refresh"
+        disabled={refreshing}
+        onClick={onRefresh}
+        data-testid="engine-refresh"
+      >
+        {refreshing ? 'Asking the engine…' : 'Ask the engine'}
+      </Button>
+    </div>
+  )
+}
+
+function RefreshRow({
+  onRefresh,
+  refreshing
+}: {
+  onRefresh(): void
+  refreshing: boolean
+}) {
+  return (
+    <div className="vc-engine__toprow">
+      <Button
+        size="sm"
+        variant="quiet"
+        icon="refresh"
+        disabled={refreshing}
+        onClick={onRefresh}
+        data-testid="engine-refresh"
+      >
+        {refreshing ? 'Asking the engine…' : 'Refresh from engine'}
+      </Button>
+    </div>
+  )
+}
+
+function FilePath({ file }: { file: EngineFile }) {
+  return (
+    <div className="vc-engine__path">
+      <code title={file.path}>{file.path}</code>
+      <Badge tone={file.exists ? 'ok' : 'neutral'}>
+        {file.exists ? 'exists' : 'not yet'}
+      </Badge>
+    </div>
+  )
+}
+
+function FilesBlock({
+  report,
+  kinds,
+  title
+}: {
+  report: EngineReport
+  kinds: string[]
+  title: string
+}) {
+  const files = kinds
+    .map((kind) => report.files.find((file) => file.kind === kind))
+    .filter((file): file is EngineFile => file !== undefined)
+  if (files.length === 0) return null
+  return (
+    <div className="vc-engine__files">
+      <h4 className="vc-engine__subheading">{title}</h4>
+      {files.map((file) => (
+        <FilePath key={file.kind} file={file} />
+      ))}
+    </div>
+  )
+}
+
+function findFile(
+  report: EngineReport | null,
+  kind: string
+): EngineFile | null {
+  return report?.files.find((file) => file.kind === kind) ?? null
+}
+
+/* ── Tools ──────────────────────────────────────────────────────────────────── */
+
+export function ToolsPanel({
+  settings,
+  report,
+  onChange,
+  onRefresh,
+  refreshing
+}: EnginePanelProps) {
+  const tools = report?.tools ?? []
+  const groups = useMemo(() => {
+    const map = new Map<string, ToolState[]>()
+    for (const tool of tools) {
+      const key = tool.group ?? 'extra'
+      const list = map.get(key) ?? []
+      list.push(tool)
+      map.set(key, list)
+    }
+    return [...map.entries()].sort(([a], [b]) =>
+      a === 'core' ? -1 : b === 'core' ? 1 : a < b ? -1 : 1
+    )
+  }, [tools])
+  const edits = Object.keys(settings.tools).length
+
+  if (report === null)
+    return <NoReport onRefresh={onRefresh} refreshing={refreshing} />
+
+  return (
+    <>
+      <p className="vc-engine__note">
+        A tool you switch off is taken out of the model&apos;s tool list on the{' '}
+        <em>next request</em> — the engine never sees it, so it cannot try to
+        use it. Anything you leave alone keeps the engine&apos;s own default.
+      </p>
+      {edits > 0 ? (
+        <div className="vc-engine__toprow">
+          <span className="vc-engine__count">{edits} changed here</span>
+          <Button
+            size="sm"
+            variant="quiet"
+            onClick={() => onChange({ ...settings, tools: {} })}
+            data-testid="tools-reset"
+          >
+            Back to engine defaults
+          </Button>
+        </div>
+      ) : null}
+      {groups.map(([group, list]) => (
+        <div className="vc-engine__group" key={group}>
+          <h4 className="vc-engine__subheading">
+            {TOOL_GROUPS[group] ?? group}
+          </h4>
+          {list.map((tool) => {
+            const enabled = settings.tools[tool.name] ?? tool.enabled
+            return (
+              <Switch
+                key={tool.name}
+                label={<code className="vc-engine__name">{tool.name}</code>}
+                hint={
+                  tool.recommended
+                    ? 'Recommended by the engine'
+                    : 'Off unless you switch it on'
+                }
+                checked={enabled}
+                onChange={(next) =>
+                  onChange(withTool(settings, tool.name, next, tool.recommended))
+                }
+              />
+            )
+          })}
+        </div>
+      ))}
+      <RefreshRow onRefresh={onRefresh} refreshing={refreshing} />
+    </>
+  )
+}
+
+/* ── Hooks ──────────────────────────────────────────────────────────────────── */
+
+export function HooksPanel({
+  settings,
+  report,
+  onChange,
+  onRefresh,
+  refreshing
+}: EnginePanelProps) {
+  const toast = useToast()
+  const [draft, setDraft] = useState<HookDraft>(EMPTY_HOOK_DRAFT)
+  const [adding, setAdding] = useState(false)
+  const hooksFile = findFile(report, 'hooks')
+  const error = adding ? hookDraftError(draft) : null
+
+  const add = (): void => {
+    if (error) return
+    const spec = hookSpecFromDraft(draft, hookId(draft.name, settings.hooks))
+    onChange({ ...settings, hooks: upsertHook(settings.hooks, spec) })
+    setDraft(EMPTY_HOOK_DRAFT)
+    setAdding(false)
+    toast.push(`Hook “${spec.name}” runs from the next turn.`, 'ok')
+  }
+
+  return (
+    <>
+      <p className="vc-engine__note">
+        Hooks are commands the engine runs around a turn. This desk keeps its
+        own hooks file and points the engine at it, so{' '}
+        <em>only the hooks listed here run</em> — hooks written for VibeCoder
+        stay untouched.
+      </p>
+      {settings.hooks.length === 0 && !adding ? (
+        <p className="vc-engine__empty" data-testid="hooks-empty">
+          No hooks yet. A hook is one shell command with an event — for example
+          a formatter after every edit.
+        </p>
+      ) : null}
+      {settings.hooks.map((hook) => (
+        <div
+          className="vc-engine__row"
+          key={hook.id}
+          data-testid="hook-row"
+          data-enabled={String(hook.enabled)}
+        >
+          <Switch
+            label={hook.name}
+            hint={
+              <>
+                <span>{hookSummary(hook)}</span>
+                <code className="vc-engine__cmd">{hook.command}</code>
+              </>
+            }
+            checked={hook.enabled}
+            onChange={(next) => onChange(withHookEnabled(settings, hook.id, next))}
+          />
+          <IconButton
+            icon="trash"
+            label={`Remove ${hook.name}`}
+            size="sm"
+            onClick={() => {
+              onChange({
+                ...settings,
+                hooks: removeHook(settings.hooks, hook.id)
+              })
+              toast.push(`Removed hook “${hook.name}”.`, 'ok')
+            }}
+          />
+        </div>
+      ))}
+      {adding ? (
+        <div className="vc-engine__form" data-testid="hook-form">
+          <label className="vc-engine__field">
+            <span>Name</span>
+            <input
+              data-testid="hook-name"
+              value={draft.name}
+              placeholder="Format after edit"
+              onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+            />
+          </label>
+          <label className="vc-engine__field">
+            <span>Event</span>
+            <select
+              data-testid="hook-event"
+              value={draft.event}
+              onChange={(event) =>
+                setDraft({
+                  ...draft,
+                  event: event.target.value as HookDraft['event']
+                })
+              }
+            >
+              {HOOK_EVENT_CHOICES.map((event) => (
+                <option key={event} value={event}>
+                  {hookEventLabel(event)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="vc-engine__field vc-engine__field--wide">
+            <span>Command</span>
+            <input
+              data-testid="hook-command"
+              value={draft.command}
+              placeholder="npx prettier --write <file>"
+              onChange={(event) => setDraft({ ...draft, command: event.target.value })}
+            />
+          </label>
+          <label className="vc-engine__field">
+            <span>Tool matcher</span>
+            <input
+              data-testid="hook-matcher"
+              value={draft.matcher}
+              placeholder="write_file, edit_file"
+              onChange={(event) => setDraft({ ...draft, matcher: event.target.value })}
+            />
+          </label>
+          <label className="vc-engine__field">
+            <span>Timeout (s)</span>
+            <input
+              data-testid="hook-timeout"
+              value={draft.timeoutSeconds}
+              inputMode="numeric"
+              placeholder="30"
+              onChange={(event) => setDraft({ ...draft, timeoutSeconds: event.target.value })}
+            />
+          </label>
+          {error ? <p className="vc-engine__error">{error}</p> : null}
+          <div className="vc-engine__form-actions">
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={error !== null}
+              onClick={add}
+              data-testid="hook-add"
+            >
+              Add hook
+            </Button>
+            <Button size="sm" variant="quiet" onClick={() => setAdding(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="vc-engine__toprow">
+          <Button
+            size="sm"
+            icon="plus"
+            onClick={() => setAdding(true)}
+            data-testid="hook-add-open"
+          >
+            Add hook
+          </Button>
+          <Button
+            size="sm"
+            variant="quiet"
+            icon="refresh"
+            disabled={refreshing}
+            onClick={onRefresh}
+          >
+            Refresh
+          </Button>
+        </div>
+      )}
+      {hooksFile ? (
+        <div className="vc-engine__files">
+          <h4 className="vc-engine__subheading">Written to</h4>
+          <FilePath file={hooksFile} />
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+/* ── Skills ─────────────────────────────────────────────────────────────────── */
+
+export function SkillsPanel({
+  settings,
+  report,
+  onChange,
+  onRefresh,
+  refreshing
+}: EnginePanelProps) {
+  const skills = report?.skills ?? []
+  const byScope = useMemo(() => {
+    const map = new Map<string, typeof skills>()
+    for (const scope of SKILL_SCOPES) map.set(scope, [])
+    for (const skill of skills) {
+      const list = map.get(skill.scope) ?? []
+      list.push(skill)
+      map.set(skill.scope, list)
+    }
+    return [...map.entries()].filter(([, list]) => list.length > 0)
+  }, [skills])
+
+  if (report === null)
+    return <NoReport onRefresh={onRefresh} refreshing={refreshing} />
+  if (skills.length === 0) {
+    return (
+      <p className="vc-engine__empty">
+        The engine found no skills for this folder. Skills live in{' '}
+        <code>.vibecoder/skills/</code> in the project, or in{" "}
+        <code>~/.vibecoder/skills/</code> on this Mac.
+      </p>
+    )
+  }
+
+  return (
+    <>
+      <p className="vc-engine__note">
+        Switching a skill off writes <code>disable-model-invocation: true</code>{' '}
+        into that skill&apos;s own <code>SKILL.md</code> — the engine re-reads
+        it on the next turn, and the file stays yours to edit. Nothing else
+        about the skill is touched: not its instructions, not its other
+        frontmatter, not its folder.
+      </p>
+      {byScope.map(([scope, list]) => (
+        <div className="vc-engine__group" key={scope}>
+          <h4 className="vc-engine__subheading">{skillScopeLabel(scope)}</h4>
+          {list.map((skill) => {
+            const enabled = settings.skills[skill.id] ?? skill.modelInvocable
+            return (
+              <Switch
+                key={`${scope}:${skill.id}`}
+                label={skill.name}
+                hint={
+                  <>
+                    {skill.description ? (
+                      <span>{skill.description}</span>
+                    ) : null}
+                    {skill.path ? (
+                      <code className="vc-engine__cmd">{skill.path}</code>
+                    ) : null}
+                  </>
+                }
+                checked={enabled}
+                disabled={!skill.managed}
+                locked="No editable SKILL.md for this skill, so this desk will not touch it."
+                onChange={(next) =>
+                  // The desk only ever writes `disable-model-invocation: true`,
+                  // so "on" is always the engine's own default — switching back
+                  // on clears the edit instead of storing a second one.
+                  onChange(withSkill(settings, skill.id, next, true))
+                }
+              />
+            )
+          })}
+        </div>
+      ))}
+      <RefreshRow onRefresh={onRefresh} refreshing={refreshing} />
+    </>
+  )
+}
+
+/* ── MCP ────────────────────────────────────────────────────────────────────── */
+
+export function McpPanel({
+  settings,
+  report,
+  onChange,
+  onRefresh,
+  refreshing
+}: EnginePanelProps) {
+  const toast = useToast()
+  const [draft, setDraft] = useState<McpDraft>(EMPTY_MCP_DRAFT)
+  const [adding, setAdding] = useState(false)
+  const error = adding ? mcpDraftError(draft) : null
+  const stdio = draft.transport === 'stdio'
+
+  const add = (): void => {
+    if (error) return
+    const spec = mcpSpecFromDraft(draft)
+    onChange({ ...settings, mcp: upsertMcp(settings.mcp, spec) })
+    setDraft(EMPTY_MCP_DRAFT)
+    setAdding(false)
+    toast.push(`MCP server “${spec.id}” connects on the next turn.`, 'ok')
+  }
+
+  return (
+    <>
+      <p className="vc-engine__note">
+        Servers added here are handed to the engine for this project&apos;s
+        sessions. Servers you already keep for VibeCoder are not touched — they
+        are listed below so you can see what else the engine will load.
+      </p>
+      {settings.mcp.length === 0 && !adding ? (
+        <p className="vc-engine__empty" data-testid="mcp-empty">
+          No MCP servers added by this desk.
+        </p>
+      ) : null}
+      {settings.mcp.map((server) => (
+        <div
+          className="vc-engine__row"
+          key={server.id}
+          data-testid="mcp-row"
+          data-enabled={String(server.enabled)}
+        >
+          <Switch
+            label={<code className="vc-engine__name">{server.id}</code>}
+            hint={
+              <>
+                <span>{mcpTransportLabel(server.transport)}</span>
+                <code className="vc-engine__cmd">{mcpTarget(server)}</code>
+              </>
+            }
+            checked={server.enabled}
+            onChange={(next) => onChange(withMcpEnabled(settings, server.id, next))}
+          />
+          <IconButton
+            icon="trash"
+            label={`Remove ${server.id}`}
+            size="sm"
+            onClick={() => {
+              onChange({
+                ...settings,
+                mcp: removeMcp(settings.mcp, server.id)
+              })
+              toast.push(`Removed MCP server “${server.id}”.`, 'ok')
+            }}
+          />
+        </div>
+      ))}
+      {adding ? (
+        <div className="vc-engine__form" data-testid="mcp-form">
+          <label className="vc-engine__field">
+            <span>Name</span>
+            <input
+              data-testid="mcp-id"
+              value={draft.id}
+              placeholder="filesystem"
+              onChange={(event) => setDraft({ ...draft, id: event.target.value })}
+            />
+          </label>
+          <label className="vc-engine__field">
+            <span>Transport</span>
+            <select
+              data-testid="mcp-transport"
+              value={draft.transport}
+              onChange={(event) =>
+                setDraft({
+                  ...draft,
+                  transport: event.target.value as McpDraft['transport']
+                })
+              }
+            >
+              {MCP_TRANSPORT_CHOICES.map((transport) => (
+                <option key={transport} value={transport}>
+                  {mcpTransportLabel(transport)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {stdio ? (
+            <>
+              <label className="vc-engine__field vc-engine__field--wide">
+                <span>Command</span>
+                <input
+                  data-testid="mcp-command"
+                  value={draft.command}
+                  placeholder="npx"
+                  onChange={(event) => setDraft({ ...draft, command: event.target.value })}
+                />
+              </label>
+              <label className="vc-engine__field vc-engine__field--wide">
+                <span>Arguments</span>
+                <input
+                  data-testid="mcp-args"
+                  value={draft.args}
+                  placeholder="-y @modelcontextprotocol/server-filesystem /tmp"
+                  onChange={(event) => setDraft({ ...draft, args: event.target.value })}
+                />
+              </label>
+            </>
+          ) : (
+            <label className="vc-engine__field vc-engine__field--wide">
+              <span>URL</span>
+              <input
+                data-testid="mcp-url"
+                value={draft.url}
+                placeholder="http://127.0.0.1:3000/mcp"
+                onChange={(event) => setDraft({ ...draft, url: event.target.value })}
+              />
+            </label>
+          )}
+          <label className="vc-engine__field vc-engine__field--wide">
+            <span>Environment (NAME=value, one per line)</span>
+            <textarea
+              data-testid="mcp-env"
+              rows={3}
+              value={draft.env}
+              onChange={(event) => setDraft({ ...draft, env: event.target.value })}
+            />
+          </label>
+          {error ? <p className="vc-engine__error">{error}</p> : null}
+          <div className="vc-engine__form-actions">
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={error !== null}
+              onClick={add}
+              data-testid="mcp-add"
+            >
+              Add server
+            </Button>
+            <Button size="sm" variant="quiet" onClick={() => setAdding(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="vc-engine__toprow">
+          <Button
+            size="sm"
+            icon="plus"
+            onClick={() => setAdding(true)}
+            data-testid="mcp-add-open"
+          >
+            Add server
+          </Button>
+          <Button
+            size="sm"
+            variant="quiet"
+            icon="refresh"
+            disabled={refreshing}
+            onClick={onRefresh}
+          >
+            Refresh
+          </Button>
+        </div>
+      )}
+      {report ? (
+        <FilesBlock
+          report={report}
+          kinds={['project-mcp', 'user-mcp']}
+          title="Also loaded from"
+        />
+      ) : null}
+    </>
+  )
+}
+
+/* ── Memory ─────────────────────────────────────────────────────────────────── */
+
+export function MemoryPanel({
+  settings,
+  report,
+  onChange,
+  onRefresh,
+  refreshing
+}: EnginePanelProps) {
+  return (
+    <>
+      <p className="vc-engine__note">
+        AgentCore keeps its own cross-chat memory inside VibeCoder&apos;s
+        Application Support folder. This desk leaves it off by default: your
+        notes stay in your project&apos;s own files.
+      </p>
+      <Switch
+        label="Engine memory store"
+        hint="Lets the engine save what it learns about this project between chats, in VibeCoder's folder."
+        checked={settings.memory.enabled}
+        onChange={(next) => onChange(withMemory(settings, { enabled: next }))}
+      />
+      <Switch
+        label="Read the project's MEMORY.md"
+        hint="Puts the project's own memory file in front of the model each turn. Reads the file, never writes it."
+        checked={settings.memory.injectProjectMemory}
+        onChange={(next) => onChange(withMemory(settings, { injectProjectMemory: next }))}
+      />
+      <Switch
+        label="Consolidate after a turn"
+        hint="The engine's own digest pass over its memory store. Only does anything while the store is on."
+        checked={settings.memory.consolidate}
+        disabled={!settings.memory.enabled}
+        locked="Needs the engine memory store switched on."
+        onChange={(next) => onChange(withMemory(settings, { consolidate: next }))}
+      />
+      {report ? (
+        <FilesBlock
+          report={report}
+          kinds={['memory', 'decisions', 'instructions']}
+          title="Project files the engine reads"
+        />
+      ) : null}
+      <RefreshRow onRefresh={onRefresh} refreshing={refreshing} />
+    </>
+  )
+}

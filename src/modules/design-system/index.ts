@@ -22,6 +22,7 @@ export {
   IconButton,
   Input,
   Sheet,
+  Switch,
   ToastProvider,
   Tooltip,
   useToast,
@@ -33,6 +34,7 @@ export {
   type IconButtonProps,
   type InputProps,
   type SheetProps,
+  type SwitchProps,
   type TooltipProps,
   type TooltipSide
 } from './primitives'

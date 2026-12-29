@@ -14,12 +14,15 @@ import {
 import type { TranscriptBlock, TranscriptState } from '@modules/transcript'
 import { BACKEND_CHOICES, CUSTOM_BASE_URL_DEFAULT, defaultBaseURL } from './defaults'
 import {
+  defaultEngineSettings,
   windowWorkspace,
   type BlockedEntry,
+  type WorkspaceEngineSettings,
   type WorkspaceActionResult,
   type WorkspaceBridge,
   type WorkspaceConversation,
   type WorkspaceExportResult,
+  type WorkspaceFontScale,
   type WorkspaceProject,
   type WorkspaceReview,
   type WorkspaceSession,
@@ -42,6 +45,7 @@ export interface WorkspaceState {
   modes: Record<string, string>
   settings: WorkspaceSettings
   permissionRules: Record<string, PermissionRule[]>
+  engineSettings: Record<string, WorkspaceEngineSettings>
   blocked: BlockedEntry[]
   activeSessionId: string | null
   activeProjectId: string | null
@@ -87,7 +91,9 @@ export interface SendToDeskNote {
 
 const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = {
   backend: { kind: 'ollama' },
-  theme: 'system'
+  theme: 'system',
+  fontScale: 'default',
+  modelContext: {}
 }
 
 function errorText(error: unknown, fallback: string): string {
@@ -189,6 +195,17 @@ export function applyTheme(theme: ThemeChoice): void {
   else root.dataset.theme = theme
 }
 
+/**
+ * Apply the stored text-size choice. The three text tokens are px values, so the sheet only
+ * has to scale them; everything in the app is derived from them.
+ */
+export function applyFontScale(scale: WorkspaceFontScale): void {
+  if (typeof document === 'undefined') return
+  const root = document.documentElement
+  if (scale === 'default') delete root.dataset.fontScale
+  else root.dataset.fontScale = scale
+}
+
 /** Per-project mode memory backed by the workspace store through the given persist hook. */
 export function createWorkspaceModeStorage(initial: Record<string, string>, persist: (root: string, raw: string) => void): ModeStorage {
   const data = new Map<string, string>()
@@ -216,6 +233,7 @@ export class WorkspaceController {
     modes: {},
     settings: { ...DEFAULT_WORKSPACE_SETTINGS, backend: { ...DEFAULT_WORKSPACE_SETTINGS.backend } },
     permissionRules: {},
+    engineSettings: {},
     blocked: [],
     activeSessionId: null,
     activeProjectId: null
@@ -296,11 +314,13 @@ export class WorkspaceController {
         modes,
         settings: snapshot.settings,
         permissionRules: { ...(snapshot.permissionRules ?? {}) },
+        engineSettings: { ...(snapshot.engineSettings ?? {}) },
         blocked: [...(snapshot.blocked ?? [])],
         activeSessionId: active?.id ?? null,
         activeProjectId
       })
       applyTheme(snapshot.settings.theme)
+      applyFontScale(snapshot.settings.fontScale ?? 'default')
     } catch (error) {
       this.set({
         loaded: true,
@@ -374,11 +394,41 @@ export class WorkspaceController {
     if (sameBackend(backend, this.state.settings.backend)) return
     await this.putSettings({ ...this.state.settings, backend })
   }
+  /**
+   * Point the default backend at one exact OpenAI-compatible URL. Empty clears the override and
+   * goes back to whatever the chosen kind's default is (`backendForKind`).
+   */
+  async setBackendURL(url: string): Promise<void> {
+    const current = this.state.settings.backend
+    const trimmed = url.trim()
+    const backend: BackendConfig = trimmed.length === 0 ? backendForKind(current.kind, current) : { ...current, baseURL: trimmed }
+    if (sameBackend(backend, current)) return
+    await this.putSettings({ ...this.state.settings, backend })
+  }
 
   async setTheme(theme: ThemeChoice): Promise<void> {
     applyTheme(theme)
     if (this.state.settings.theme === theme) return
     await this.putSettings({ ...this.state.settings, theme })
+  }
+
+  /** Text size for the whole desk (Appearance). */
+  async setFontScale(scale: WorkspaceFontScale): Promise<void> {
+    applyFontScale(scale)
+    if (this.state.settings.fontScale === scale) return
+    await this.putSettings({ ...this.state.settings, fontScale: scale })
+  }
+
+  /**
+   * A context window the user states for one model. The HUD shows a context meter only when
+   * the window is known, so this is how an unknown local model gets one — and `0` removes it
+   * rather than guessing.
+   */
+  async setModelContext(modelId: string, tokens: number | null): Promise<void> {
+    const modelContext = { ...this.state.settings.modelContext }
+    if (tokens === null || tokens <= 0) delete modelContext[modelId]
+    else modelContext[modelId] = tokens
+    await this.putSettings({ ...this.state.settings, modelContext })
   }
 
   /* ── Permissions and blocked log (Phase 7) ────────────────────────────────── */
@@ -395,6 +445,29 @@ export class WorkspaceController {
     this.set({ permissionRules: next })
     if (!this.bridge) return false
     return this.bridge.setPermissionRules(projectRoot, rules).catch(() => false)
+  }
+
+  /* ── Engine settings per project (Phase 8) ────────────────────────────────── */
+
+  /** What this project's sessions run with; the desk defaults when the store has nothing. */
+  engineSettingsFor(projectRoot: string): WorkspaceEngineSettings {
+    const stored = this.state.engineSettings[projectRoot]
+    if (!stored) return defaultEngineSettings()
+    return {
+      tools: { ...stored.tools },
+      hooks: stored.hooks.map((hook) => ({ ...hook })),
+      skills: { ...stored.skills },
+      mcp: stored.mcp.map((server) => ({ ...server })),
+      memory: { ...stored.memory }
+    }
+  }
+
+  /** Replace a project's engine settings; returns false when nothing could be persisted. */
+  async setEngineSettings(projectRoot: string, settings: WorkspaceEngineSettings): Promise<boolean> {
+    const next = { ...this.state.engineSettings, [projectRoot]: settings }
+    this.set({ engineSettings: next })
+    if (!this.bridge) return false
+    return this.bridge.setEngineSettings(projectRoot, settings).catch(() => false)
   }
 
   /** Record one blocked action (newest first, capped at 200, deduped by id). */

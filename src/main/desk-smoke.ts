@@ -271,7 +271,12 @@ export async function runModesSmoke(win: BrowserWindow, options: DeskSmokeOption
     const menu = await openModelMenu()
     await capture('phase-5-desk-model-menu-light.png')
     const menuClosed = await closeModelMenuByPicking()
-    const commandsAfterMenu = options.commands.length
+    // Everything counted here is what the *user's* actions sent. The desk also asks the engine
+    // once for its catalog as soon as the session is ready; that ping is held out of these counts
+    // and asserted on its own further down.
+    const userCommands = (): number =>
+      options.commands.filter((command) => command.type !== 'capabilities.inspect').length
+    const commandsAfterMenu = userCommands()
     const probesBeforeTest = mockModel.modelProbes
 
     // ── Connection test: re-probe the backend's /v1/models ───────────────────
@@ -324,7 +329,7 @@ export async function runModesSmoke(win: BrowserWindow, options: DeskSmokeOption
     await capture('phase-5-desk-approval-denied-dark.png')
 
     // ── Verbose chip: Standard → Verbose. Rendering only: no engine command ──
-    const commandsBeforeRender = options.commands.length
+    const commandsBeforeRender = userCommands()
     const pickedVerbose = await pickOption('Verbose', 'Verbose')
     const verboseApplied = await waitFor(
       `document.querySelector('[data-testid="transcript"]')?.getAttribute('data-verbosity') === 'verbose'`
@@ -337,12 +342,16 @@ export async function runModesSmoke(win: BrowserWindow, options: DeskSmokeOption
     const focusApplied = await waitFor(`document.querySelector('[data-testid="desk"]')?.getAttribute('data-focus') === 'on'`)
     const afterFocus = await probe()
     await capture('phase-5-desk-focus-dark.png')
-    const commandsAfterRender = options.commands.length
+    const commandsAfterRender = userCommands()
 
     // The exact command stream the renderer sent: four sends, three engine-level mode
     // changes (Think High, Plan only, Ask first), one approval decision — and nothing
     // for the Model re-pick, the connection test, or the Verbose/Focus rendering changes.
-    const commandTypes = options.commands.map((command) => command.type)
+    // The desk also asks the engine for its catalog once, as soon as the session is ready;
+    // that one request is held out of the list and checked on its own.
+    const catalogPings = options.commands.filter((command) => command.type === 'capabilities.inspect')
+    const sent = options.commands.filter((command) => command.type !== 'capabilities.inspect')
+    const commandTypes = sent.map((command) => command.type)
     const expectedCommands = [
       'user.message',
       'mode.set',
@@ -353,100 +362,92 @@ export async function runModesSmoke(win: BrowserWindow, options: DeskSmokeOption
       'user.message',
       'approval.decision'
     ]
-    const commandValues = options.commands
+    const commandValues = sent
       .filter((command) => command.type === 'mode.set' || command.type === 'approval.decision')
       .map((command) => (command.type === 'mode.set' ? { ...command } : { decision: command.decision }))
 
-    const ok =
-      reachedReady &&
-      ready.status === 'ready' &&
-      ready.thinking === 'yes' &&
-      ready.model === 'qwen3-8k' &&
-      ready.modelLabel === 'qwen3-8k' &&
-      ready.appliedEffort === 'medium' &&
-      ready.appliedPermission === 'build' &&
-      ready.thinkValue === 'Med' &&
-      ready.verboseValue === 'Standard' &&
-      ready.permissionValue === 'Ask first' &&
-      ready.focusPressed === 'false' &&
-      ready.transcriptVerbosity === 'standard' &&
-      ready.hudCompact === 'false' &&
-      ready.inputDisabled === false &&
-      ready.connectionState === 'ok' &&
-      ready.connection !== null &&
-      ready.connection.includes('Connected · 1 model') &&
-      ready.error === null &&
-      menu.title === 'Models from the local backend' &&
-      menu.items.length === 1 &&
-      menu.items[0]?.label === 'qwen3-8k' &&
-      menu.items[0]?.description.includes('Thinking') &&
-      menu.items[0]?.selected === true &&
-      menuClosed === true &&
-      commandsAfterMenu === 0 &&
-      reprobed === true &&
-      connectedAgain === true &&
-      afterTest.connectionState === 'ok' &&
-      sent0 === true &&
-      done0 === true &&
-      baselineEffort === 'medium' &&
-      afterTurn0.appliedEffort === 'medium' &&
-      afterTurn0.phase === 'done' &&
-      afterTurn0.footers === 1 &&
-      pickedThink === true &&
-      thinkApplied === true &&
-      afterThink.thinkValue === 'High' &&
-      sent1 === true &&
-      done1 === true &&
-      highEffort === 'high' &&
-      afterTurn1.phase === 'done' &&
-      afterTurn1.footers === 2 &&
-      pickedPlan === true &&
-      planApplied === true &&
-      sent2 === true &&
-      done2 === true &&
-      afterPlan.appliedPermission === 'plan' &&
-      afterPlan.permissionValue === 'Plan only' &&
-      afterPlan.approvals.length === 0 &&
-      afterPlan.toolErrors >= 1 &&
-      planFileCreated === false &&
-      requestsAfterPlan === 4 &&
-      planEffort === 'high' &&
-      pickedBuild === true &&
-      buildApplied === true &&
-      sent3 === true &&
-      approvalShown === true &&
-      pending.approvals.length === 1 &&
-      pending.approvals[0]?.pending === 'true' &&
-      requestsWhileBlocked === 5 &&
-      denied === true &&
-      done3 === true &&
-      settledDenied === true &&
-      afterDeny.approvals[0]?.decision === 'deny' &&
-      afterDeny.phase === 'done' &&
-      afterDeny.footers === 4 &&
-      buildFileCreated === false &&
-      requestsAfterDeny === 6 &&
-      pickedVerbose === true &&
-      verboseApplied === true &&
-      afterVerbose.verbose === 'verbose' &&
-      afterVerbose.transcriptVerbosity === 'verbose' &&
-      afterVerbose.hudCompact === 'false' &&
-      focusApplied === true &&
-      afterFocus.focus === 'on' &&
-      afterFocus.transcriptFocus === 'on' &&
-      afterFocus.transcriptVerbosity === 'quiet' &&
-      afterFocus.focusPressed === 'true' &&
-      afterFocus.hudCompact === 'true' &&
-      afterFocus.rows < afterVerbose.rows &&
-      commandsAfterRender === commandsBeforeRender &&
-      JSON.stringify(commandTypes) === JSON.stringify(expectedCommands) &&
-      JSON.stringify(commandValues) ===
-        JSON.stringify([
-          { type: 'mode.set', effort: 'high' },
-          { type: 'mode.set', permission: 'plan' },
-          { type: 'mode.set', permission: 'build' },
-          { decision: 'deny' }
-        ])
+    // Named so a failing run says which line broke instead of only `FAIL`.
+    const checks: [string, boolean][] = [
+      ['reached the ready desk', reachedReady],
+      ['status ready', ready.status === 'ready'],
+      ['thinking detected', ready.thinking === 'yes'],
+      ['model qwen3-8k', ready.model === 'qwen3-8k' && ready.modelLabel === 'qwen3-8k'],
+      ['effort applied medium', ready.appliedEffort === 'medium'],
+      ['permission applied build', ready.appliedPermission === 'build'],
+      ['chips read Med · Standard · Ask first',
+        ready.thinkValue === 'Med' && ready.verboseValue === 'Standard' && ready.permissionValue === 'Ask first'],
+      ['focus off, verbose standard, HUD full',
+        ready.focusPressed === 'false' &&
+          ready.transcriptVerbosity === 'standard' &&
+          ready.hudCompact === 'false'],
+      ['composer enabled', ready.inputDisabled === false],
+      ['connection reads ok', ready.connectionState === 'ok' && ready.connection !== null],
+      ['connection says 1 model', (ready.connection ?? '').includes('Connected · 1 model')],
+      ['no error line', ready.error === null],
+      ['model menu titled by the backend', menu.title === 'Models from the local backend'],
+      ['model menu lists the probed model',
+        menu.items.length === 1 &&
+          menu.items[0]?.label === 'qwen3-8k' &&
+          (menu.items[0]?.description ?? '').includes('Thinking') &&
+          menu.items[0]?.selected === true],
+      ['menu closed without a command', menuClosed === true && commandsAfterMenu === 0],
+      ['Test connection re-probed', reprobed === true && connectedAgain === true],
+      ['still ready after the probe', afterTest.connectionState === 'ok'],
+      ['turn 1 sent and done', sent0 === true && done0 === true],
+      ['turn 1 kept medium effort', baselineEffort === 'medium' && afterTurn0.appliedEffort === 'medium'],
+      ['turn 1 footer', afterTurn0.phase === 'done' && afterTurn0.footers === 1],
+      ['Think High picked and applied', pickedThink === true && thinkApplied === true],
+      ['Think chip reads High', afterThink.thinkValue === 'High'],
+      ['turn 2 sent and done', sent1 === true && done1 === true],
+      ['turn 2 ran at high effort', highEffort === 'high'],
+      ['turn 2 footer', afterTurn1.phase === 'done' && afterTurn1.footers === 2],
+      ['Plan only picked and applied', pickedPlan === true && planApplied === true],
+      ['turn 3 sent and settled', sent2 === true && done2 === true],
+      ['plan refuses the write',
+        afterPlan.appliedPermission === 'plan' &&
+          afterPlan.permissionValue === 'Plan only' &&
+          afterPlan.approvals.length === 0 &&
+          afterPlan.toolErrors >= 1 &&
+          planFileCreated === false],
+      ['plan turn asked twice, kept effort', requestsAfterPlan === 4 && planEffort === 'high'],
+      ['Ask first picked and applied', pickedBuild === true && buildApplied === true],
+      ['turn 4 sent, approval pending', sent3 === true && approvalShown === true],
+      ['approval row pending with one row',
+        pending.approvals.length === 1 && pending.approvals[0]?.pending === 'true'],
+      ['no second request while blocked', requestsWhileBlocked === 5],
+      ['deny settled the row', denied === true && done3 === true && settledDenied === true],
+      ['deny receipt reads deny', (afterDeny.approvals[0]?.decision ?? '') === 'deny'],
+      ['turn ends after the deny', afterDeny.phase === 'done' && afterDeny.footers === 4],
+      ['denied write never happened', buildFileCreated === false],
+      ['one request after the deny', requestsAfterDeny === 6],
+      ['Verbose applied', pickedVerbose === true && verboseApplied === true],
+      ['Verbose opens the transcript',
+        afterVerbose.verbose === 'verbose' &&
+          afterVerbose.transcriptVerbosity === 'verbose' &&
+          afterVerbose.hudCompact === 'false'],
+      ['Focus applied', focusApplied === true && afterFocus.focus === 'on'],
+      ['Focus folds and compacts',
+        afterFocus.transcriptFocus === 'on' &&
+          afterFocus.transcriptVerbosity === 'quiet' &&
+          afterFocus.focusPressed === 'true' &&
+          afterFocus.hudCompact === 'true'],
+      ['Focus folds rows', afterFocus.rows < afterVerbose.rows],
+      ['render-only changes sent nothing', commandsAfterRender === commandsBeforeRender],
+      ['one capabilities ping', catalogPings.length === 1],
+      ['command types as expected', JSON.stringify(commandTypes) === JSON.stringify(expectedCommands)],
+      [
+        'command values as expected',
+        JSON.stringify(commandValues) ===
+          JSON.stringify([
+            { type: 'mode.set', effort: 'high' },
+            { type: 'mode.set', permission: 'plan' },
+            { type: 'mode.set', permission: 'build' },
+            { decision: 'deny' }
+          ])
+      ]
+    ]
+    const failures = checks.filter(([, passed]) => !passed).map(([name]) => name)
+    const ok = failures.length === 0
 
     console.log(
       `VIBECODE2_SMOKE desk ${JSON.stringify({
@@ -469,7 +470,9 @@ export async function runModesSmoke(win: BrowserWindow, options: DeskSmokeOption
         commands: options.commands
       })}`
     )
-    console.log(`VIBECODE2_SMOKE ${ok ? 'PASS' : 'FAIL'} ${outDir}/phase-5-desk-*.png`)
+    console.log(
+      `VIBECODE2_SMOKE ${ok ? 'PASS' : `FAIL — ${failures.join('; ')}`} ${outDir}/phase-5-desk-*.png`
+    )
     cleanupProject()
     await mockModel.close()
     app.exit(ok ? 0 : 1)

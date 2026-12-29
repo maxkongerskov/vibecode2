@@ -1,21 +1,60 @@
-// Settings (Phase 6 slice): appearance + the default local backend + where the store
-// lives. Phase 8 widens this into Connection / Models / Permissions / Hooks / Skills /
-// MCP / Memory / Appearance / Shortcuts.
-import { Button, Sheet } from '@modules/design-system'
-import type { BackendKind } from '@modules/protocol'
+// Settings (Phase 8): one sheet, ten groups, all local. Connection and Models talk to the
+// backend on this Mac; Tools / Hooks / Skills / MCP / Memory edit what the sidecar hands the
+// engine; Appearance and Shortcuts are the desk itself. Engine edits land in VibeCode2's own
+// store and are pushed to the running session — the sheet never writes an engine file itself.
+import { useEffect, useMemo, useState, type JSX } from 'react'
+import type { BackendKind, EngineReport } from '@modules/protocol'
+import { Badge, Button, Sheet, useToast } from '@modules/design-system'
 import {
   BACKEND_CHOICES,
   CUSTOM_BASE_URL_DEFAULT,
+  backendBaseURL,
+  engineSettingsSummary,
+  probeBackend,
+  type DeskProbe,
   type ThemeChoice,
+  type WorkspaceEngineSettings,
+  type WorkspaceFontScale,
   type WorkspaceState
 } from '@modules/session'
+import {
+  HooksPanel,
+  McpPanel,
+  MemoryPanel,
+  SkillsPanel,
+  ToolsPanel
+} from './EnginePanels'
+
+export type SettingsGroup =
+  | 'connection'
+  | 'models'
+  | 'tools'
+  | 'hooks'
+  | 'skills'
+  | 'mcp'
+  | 'memory'
+  | 'permissions'
+  | 'appearance'
+  | 'shortcuts'
 
 export interface SettingsSheetProps {
   open: boolean
   onClose(): void
   state: WorkspaceState
+  projectName: string | null
+  /** Bound project folder, or '' when nothing is bound (engine groups then explain why). */
+  projectRoot: string
+  engine: WorkspaceEngineSettings
+  report: EngineReport | null
+  refreshing: boolean
+  onEngineChange(next: WorkspaceEngineSettings): void
+  onRefreshCapabilities(): void
   onDefaultBackend(kind: BackendKind): void
+  onBackendURL(url: string): void
   onTheme(theme: ThemeChoice): void
+  onFontScale(scale: WorkspaceFontScale): void
+  onModelContext(modelId: string, tokens: number | null): void
+  onOpenPermissions(): void
 }
 
 const THEMES: { id: ThemeChoice; label: string; hint: string }[] = [
@@ -24,79 +63,498 @@ const THEMES: { id: ThemeChoice; label: string; hint: string }[] = [
   { id: 'dark', label: 'Dark', hint: 'Lamplight' }
 ]
 
-export function SettingsSheet({ open, onClose, state, onDefaultBackend, onTheme }: SettingsSheetProps) {
+const FONT_SCALES: { id: WorkspaceFontScale; label: string; hint: string }[] = [
+  { id: 'small', label: 'Compact', hint: '14.5 px prose' },
+  { id: 'default', label: 'Default', hint: '15.5 px prose' },
+  { id: 'large', label: 'Large', hint: '17 px prose' }
+]
+
+const SHORTCUTS: { keys: string[]; label: string }[] = [
+  { keys: ['⌘K'], label: 'Command palette — chats, projects, actions' },
+  { keys: ['↩'], label: 'Send the message' },
+  { keys: ['⇧↩'], label: 'New line' },
+  { keys: ['⌘.'], label: 'Stop the turn that is running' },
+  { keys: ['⌘N'], label: 'New chat (macOS menu)' },
+  { keys: ['esc'], label: 'Close a sheet, palette or approval' }
+]
+
+interface GroupMeta {
+  id: SettingsGroup
+  label: string
+  icon:
+    | 'cpu'
+    | 'at'
+    | 'settings'
+    | 'terminal'
+    | 'bolt'
+    | 'external'
+    | 'focus'
+    | 'shield'
+    | 'eye'
+    | 'command'
+  /** Engine groups need a bound project; the rest always work. */
+  needsProject?: boolean
+}
+
+const GROUPS: GroupMeta[] = [
+  { id: 'connection', label: 'Connection', icon: 'cpu' },
+  { id: 'models', label: 'Models', icon: 'at' },
+  { id: 'tools', label: 'Tools', icon: 'settings', needsProject: true },
+  { id: 'hooks', label: 'Hooks', icon: 'terminal', needsProject: true },
+  { id: 'skills', label: 'Skills', icon: 'bolt', needsProject: true },
+  { id: 'mcp', label: 'MCP', icon: 'external', needsProject: true },
+  { id: 'memory', label: 'Memory', icon: 'focus', needsProject: true },
+  {
+    id: 'permissions',
+    label: 'Permissions',
+    icon: 'shield',
+    needsProject: true
+  },
+  { id: 'appearance', label: 'Appearance', icon: 'eye' },
+  { id: 'shortcuts', label: 'Shortcuts', icon: 'command' }
+]
+
+function isHttpURL(value: string): boolean {
+  if (!/^https?:\/\//i.test(value)) return false
+  try {
+    return new URL(value).host.length > 0
+  } catch {
+    return false
+  }
+}
+
+function NoProject(): JSX.Element {
+  return (
+    <p className="vc-engine__empty" data-testid="settings-no-project">
+      No project folder is bound, so there is nothing to configure yet. Bind a
+      folder from the sidebar: tools, hooks, skills, MCP and memory belong to a
+      project, not to the desk as a whole.
+    </p>
+  )
+}
+
+export function SettingsSheet({
+  open,
+  onClose,
+  state,
+  projectName,
+  projectRoot,
+  engine,
+  report,
+  refreshing,
+  onEngineChange,
+  onRefreshCapabilities,
+  onDefaultBackend,
+  onBackendURL,
+  onTheme,
+  onFontScale,
+  onModelContext,
+  onOpenPermissions
+}: SettingsSheetProps) {
+  const toast = useToast()
+  const [group, setGroup] = useState<SettingsGroup>('connection')
+  const [probe, setProbe] = useState<DeskProbe | null>(null)
+  const [probing, setProbing] = useState(false)
   const settings = state.settings
+  const backend = settings.backend
+  const baseURL = backendBaseURL(backend)
+  const [urlDraft, setUrlDraft] = useState(baseURL)
+  const panelProps = {
+    settings: engine,
+    report,
+    projectRoot,
+    onChange: onEngineChange,
+    onRefresh: onRefreshCapabilities,
+    refreshing
+  }
+
+  // The endpoint field follows the stored choice; a probe result belongs to the endpoint it ran on.
+  useEffect(() => {
+    setUrlDraft(baseURL)
+    setProbe(null)
+  }, [baseURL, open])
+
+  const runProbe = async (): Promise<void> => {
+    if (!isHttpURL(baseURL)) {
+      setProbe({
+        ok: false,
+        baseURL,
+        models: [],
+        latencyMs: 0,
+        probedAt: Date.now(),
+        error: 'Not a http(s) URL'
+      })
+      return
+    }
+    setProbing(true)
+    const result = await probeBackend(baseURL)
+    setProbing(false)
+    if (result) setProbe(result)
+    else
+      setProbe({
+        ok: false,
+        baseURL,
+        models: [],
+        latencyMs: 0,
+        probedAt: Date.now(),
+        error: 'The desk could not reach the probe service'
+      })
+  }
+
+  const models = useMemo(() => {
+    const seen = new Map<
+      string,
+      {
+        id: string
+        label: string
+        contextLength?: number
+        parameterCountB?: number
+        supportsTools?: boolean
+      }
+    >()
+    for (const model of probe?.models ?? []) {
+      seen.set(model.id, {
+        id: model.id,
+        label: model.displayName ?? model.id,
+        contextLength: model.contextLength,
+        parameterCountB: model.parameterCountB,
+        supportsTools: model.supportsTools
+      })
+    }
+    // Models you already vouched for a window for stay listed even before a probe.
+    for (const id of Object.keys(settings.modelContext)) {
+      if (!seen.has(id)) seen.set(id, { id, label: id })
+    }
+    return [...seen.values()].sort((a, b) => (a.label < b.label ? -1 : 1))
+  }, [probe, settings.modelContext])
+
+  const meta = GROUPS.find((entry) => entry.id === group)
+  const scoped = meta?.needsProject === true && projectRoot !== ''
+  const engineSummary = scoped ? engineSettingsSummary(engine) : ''
+
+  const panel = (): JSX.Element => {
+    if (meta?.needsProject && projectRoot === '') return <NoProject />
+    switch (group) {
+      case 'connection':
+        return (
+          <>
+            <p className="vc-engine__note">
+              New chats start on this backend. It is a local OpenAI-compatible
+              endpoint — nothing in this app talks to a cloud model.
+            </p>
+            <ul
+              className="vc-settings__backends"
+              role="group"
+              aria-label="Default backend"
+            >
+              {BACKEND_CHOICES.map((choice) => {
+                const active = backend.kind === choice.kind
+                const url =
+                  choice.baseURL ??
+                  (active ? baseURL : CUSTOM_BASE_URL_DEFAULT)
+                return (
+                  <li key={choice.kind}>
+                    <button
+                      type="button"
+                      className={`vc-settings__backend${active ? ' is-active' : ''}`}
+                      aria-pressed={active}
+                      data-testid="settings-backend"
+                      data-backend={choice.kind}
+                      onClick={() => onDefaultBackend(choice.kind)}
+                    >
+                      <span className="vc-settings__backend-label">
+                        {choice.label}
+                      </span>
+                      <span className="vc-settings__backend-url">{url}</span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+            <div className="vc-settings__probe" data-testid="connection-probe">
+              <label className="vc-engine__field vc-engine__field--wide">
+                <span>Endpoint</span>
+                <input
+                  value={urlDraft}
+                  spellCheck={false}
+                  onChange={(event) => setUrlDraft(event.target.value)}
+                  onBlur={() => {
+                    const next = urlDraft.trim()
+                    if (next === baseURL) return
+                    if (!isHttpURL(next)) {
+                      toast.push('That is not a http(s) endpoint URL.', 'err')
+                      setUrlDraft(baseURL)
+                      return
+                    }
+                    onBackendURL(next)
+                  }}
+                />
+              </label>
+              <div className="vc-engine__form-actions">
+                <Button
+                  size="sm"
+                  icon="refresh"
+                  disabled={probing}
+                  onClick={() => void runProbe()}
+                  data-testid="connection-probe-run"
+                >
+                  {probing ? 'Checking…' : 'Check now'}
+                </Button>
+              </div>
+              {probe ? (
+                <div
+                  className={`vc-settings__probe-result ${probe.ok ? 'is-ok' : 'is-err'}`}
+                  data-testid="probe-result"
+                  data-ok={String(probe.ok)}
+                >
+                  {probe.ok ? (
+                    <>
+                      <Badge tone="ok">Answering</Badge>
+                      <span>
+                        {probe.models.length}{' '}
+                        {probe.models.length === 1 ? 'model' : 'models'} ·{' '}
+                        {probe.latencyMs} ms
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Badge tone="err">No answer</Badge>
+                      <span>
+                        {probe.error ?? 'The endpoint did not reply to /models'}
+                      </span>
+                    </>
+                  )}
+                </div>
+              ) : null}
+            </div>
+            <p className="vc-settings__note">
+              Existing chats keep the backend they were started on.
+            </p>
+            <p className="vc-settings__note">
+              Chats, settings and per-project engine settings live in{' '}
+              <code
+                className="vc-settings__path"
+                data-testid="settings-store-path"
+              >
+                {state.storePath || 'Unavailable'}
+              </code>
+              .
+            </p>
+          </>
+        )
+      case 'models':
+        return (
+          <>
+            <p className="vc-engine__note">
+              The instrument only shows a context window you have vouched for.
+              Fill one in when you know what the model was trained with — the
+              desk never guesses a window to make a number appear.
+            </p>
+            {models.length === 0 ? (
+              <p className="vc-engine__empty">
+                No models listed yet. Run a check on the Connection group and
+                the endpoint&apos;s models appear here.
+              </p>
+            ) : (
+              models.map((model) => (
+                <div
+                  className="vc-engine__row"
+                  key={model.id}
+                  data-testid="model-row"
+                >
+                  <div className="vc-engine__rowtext">
+                    <span className="vc-engine__rowlabel">{model.label}</span>
+                    <span className="vc-engine__rowsub">
+                      <code>{model.id}</code>
+                      {model.parameterCountB
+                        ? ` · ${model.parameterCountB}B`
+                        : ''}
+                      {model.supportsTools === false
+                        ? ' · no tool calling'
+                        : ''}
+                    </span>
+                  </div>
+                  <input
+                    className="vc-engine__number"
+                    inputMode="numeric"
+                    aria-label={`Context window for ${model.label}`}
+                    placeholder={
+                      model.contextLength
+                        ? String(model.contextLength)
+                        : 'tokens'
+                    }
+                    value={settings.modelContext[model.id] ?? ''}
+                    onChange={(event) => {
+                      const raw = event.target.value.replace(/[^0-9]/g, '')
+                      onModelContext(
+                        model.id,
+                        raw.length === 0 ? null : Number(raw)
+                      )
+                    }}
+                  />
+                </div>
+              ))
+            )}
+          </>
+        )
+      case 'tools':
+        return <ToolsPanel {...panelProps} />
+      case 'hooks':
+        return <HooksPanel {...panelProps} />
+      case 'skills':
+        return <SkillsPanel {...panelProps} />
+      case 'mcp':
+        return <McpPanel {...panelProps} />
+      case 'memory':
+        return <MemoryPanel {...panelProps} />
+      case 'permissions':
+        return (
+          <>
+            <p className="vc-engine__note">
+              Permission rules decide what the engine may do without asking.
+              They are written in AgentCore&apos;s own grammar, in this
+              project&apos;s <code>.vibecoder/permissions.json</code>, and the
+              engine enforces them — this desk only writes them.
+            </p>
+            <div className="vc-engine__toprow">
+              <Button
+                size="sm"
+                icon="shield"
+                onClick={onOpenPermissions}
+                data-testid="open-permissions"
+              >
+                Rules and recently blocked
+              </Button>
+              {report ? (
+                <span className="vc-engine__count">
+                  {report.files.find((file) => file.kind === 'permissions')
+                    ?.path ?? 'Not written yet'}
+                </span>
+              ) : null}
+            </div>
+          </>
+        )
+      case 'appearance':
+        return (
+          <>
+            <h3 className="vc-settings__heading">Theme</h3>
+            <div
+              className="vc-settings__themes"
+              role="group"
+              aria-label="Theme"
+            >
+              {THEMES.map((theme) => (
+                <button
+                  key={theme.id}
+                  type="button"
+                  className={`vc-settings__theme${settings.theme === theme.id ? ' is-active' : ''}`}
+                  aria-pressed={settings.theme === theme.id}
+                  data-testid={`theme-${theme.id}`}
+                  onClick={() => onTheme(theme.id)}
+                >
+                  <span className="vc-settings__theme-label">
+                    {theme.label}
+                  </span>
+                  <span className="vc-settings__theme-hint">{theme.hint}</span>
+                </button>
+              ))}
+            </div>
+            <h3 className="vc-settings__heading">Text size</h3>
+            <div
+              className="vc-settings__themes"
+              role="group"
+              aria-label="Text size"
+            >
+              {FONT_SCALES.map((scale) => (
+                <button
+                  key={scale.id}
+                  type="button"
+                  className={`vc-settings__theme${(settings.fontScale ?? 'default') === scale.id ? ' is-active' : ''}`}
+                  aria-pressed={(settings.fontScale ?? 'default') === scale.id}
+                  data-testid={`font-scale-${scale.id}`}
+                  onClick={() => onFontScale(scale.id)}
+                >
+                  <span className="vc-settings__theme-label">
+                    {scale.label}
+                  </span>
+                  <span className="vc-settings__theme-hint">{scale.hint}</span>
+                </button>
+              ))}
+            </div>
+            <p className="vc-settings__note">
+              Both apply as soon as you choose them, to every chat on this Mac.
+            </p>
+          </>
+        )
+      case 'shortcuts':
+        return (
+          <>
+            <p className="vc-engine__note">
+              Everything else is one keystroke away in the palette.
+            </p>
+            <ul className="vc-settings__shortcuts">
+              {SHORTCUTS.map((shortcut) => (
+                <li key={shortcut.label}>
+                  <span className="vc-settings__shortcut-keys">
+                    {shortcut.keys.map((key) => (
+                      <kbd key={key}>{key}</kbd>
+                    ))}
+                  </span>
+                  <span>{shortcut.label}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )
+      default:
+        return <NoProject />
+    }
+  }
+
   return (
     <Sheet
       open={open}
       onClose={onClose}
       title="Settings"
-      subtitle="Appearance and connection — everything stays on this Mac"
-      width={460}
+      subtitle="Everything here stays on this Mac — no cloud, no telemetry"
+      width={720}
       footer={
         <Button variant="primary" onClick={onClose} data-testid="settings-done">
           Done
         </Button>
       }
     >
-      <section className="vc-settings__group" data-testid="settings-sheet">
-        <h3 className="vc-settings__heading">Appearance</h3>
-        <div className="vc-settings__themes" role="group" aria-label="Theme">
-          {THEMES.map((theme) => (
+      <div
+        className="vc-settings"
+        data-testid="settings-sheet"
+        data-group={group}
+      >
+        <nav className="vc-settings__rail" aria-label="Settings groups">
+          {GROUPS.map((entry) => (
             <button
-              key={theme.id}
+              key={entry.id}
               type="button"
-              className={`vc-settings__theme${settings.theme === theme.id ? ' is-active' : ''}`}
-              aria-pressed={settings.theme === theme.id}
-              data-testid={`theme-${theme.id}`}
-              onClick={() => onTheme(theme.id)}
+              className={`vc-settings__railitem${group === entry.id ? ' is-active' : ''}`}
+              aria-current={group === entry.id ? 'page' : undefined}
+              data-testid="settings-group"
+              data-group={entry.id}
+              onClick={() => setGroup(entry.id)}
             >
-              <span className="vc-settings__theme-label">{theme.label}</span>
-              <span className="vc-settings__theme-hint">{theme.hint}</span>
+              {entry.label}
             </button>
           ))}
-        </div>
-      </section>
-
-      <section className="vc-settings__group">
-        <h3 className="vc-settings__heading">Default backend for new chats</h3>
-        <ul className="vc-settings__backends" role="group" aria-label="Default backend">
-          {BACKEND_CHOICES.map((choice) => {
-            const active = settings.backend.kind === choice.kind
-            const url =
-              choice.baseURL ??
-              (choice.kind === 'custom'
-                ? (settings.backend.kind === 'custom' ? settings.backend.baseURL : undefined) ?? CUSTOM_BASE_URL_DEFAULT
-                : '')
-            return (
-              <li key={choice.kind}>
-                <button
-                  type="button"
-                  className={`vc-settings__backend${active ? ' is-active' : ''}`}
-                  aria-pressed={active}
-                  data-testid="settings-backend"
-                  data-backend={choice.kind}
-                  onClick={() => onDefaultBackend(choice.kind)}
-                >
-                  <span className="vc-settings__backend-label">{choice.label}</span>
-                  <span className="vc-settings__backend-url">{url}</span>
-                </button>
-              </li>
-            )
-          })}
-        </ul>
-        <p className="vc-settings__note">Existing chats keep the backend they were started on.</p>
-      </section>
-
-      <section className="vc-settings__group">
-        <h3 className="vc-settings__heading">Store</h3>
-        <code className="vc-settings__path" data-testid="settings-store-path">
-          {state.storePath || 'Unavailable'}
-        </code>
-        <p className="vc-settings__note">
-          Conversations, settings and per-project mode memory live here. No cloud sync, no telemetry.
-        </p>
-      </section>
+        </nav>
+        <section className="vc-settings__panel">
+          {scoped ? (
+            <p className="vc-settings__scope" data-testid="settings-scope">
+              for <strong>{projectName ?? projectRoot.split('/').pop()}</strong>
+              {engineSummary ? <span>{engineSummary}</span> : null}
+              <code title={projectRoot}>{projectRoot}</code>
+            </p>
+          ) : null}
+          {panel()}
+        </section>
+      </div>
     </Sheet>
   )
 }

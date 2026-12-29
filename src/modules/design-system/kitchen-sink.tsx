@@ -11,6 +11,7 @@ import {
   IconButton,
   Input,
   Sheet,
+  Switch,
   ToastProvider,
   useToast,
   type BadgeTone
@@ -56,27 +57,43 @@ function ToastDemo() {
   return (
     <div className="vc-row">
       <Button onClick={() => toast.push('Session saved')}>Neutral toast</Button>
-      <Button onClick={() => toast.push('Connected to Unsloth Studio', 'ok')}>OK toast</Button>
-      <Button onClick={() => toast.push('Approval needed before running the command', 'warn')}>Warn toast</Button>
-      <Button onClick={() => toast.push('Backend unreachable', 'err')}>Error toast</Button>
+      <Button onClick={() => toast.push('Connected to Unsloth Studio', 'ok')}>
+        OK toast
+      </Button>
+      <Button
+        onClick={() =>
+          toast.push('Approval needed before running the command', 'warn')
+        }
+      >
+        Warn toast
+      </Button>
+      <Button onClick={() => toast.push('Backend unreachable', 'err')}>
+        Error toast
+      </Button>
     </div>
   )
 }
 
 export function KitchenSink() {
   const [theme, setThemeState] = useState<Theme>(() =>
-    typeof document !== 'undefined' && document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'
+    typeof document !== 'undefined' &&
+    document.documentElement.dataset.theme === 'light'
+      ? 'light'
+      : 'dark'
   )
   const [sheetOpen, setSheetOpen] = useState(false)
   const [chipValue, setChipValue] = useState('High')
   const [focus, setFocus] = useState(false)
   const [name, setName] = useState('')
+  const [memoryOn, setMemoryOn] = useState(false)
+  const [hooksOn, setHooksOn] = useState(true)
 
   useEffect(() => {
     setTheme(theme)
   }, [theme])
 
-  const toggleTheme = () => setThemeState((t) => (t === 'dark' ? 'light' : 'dark'))
+  const toggleTheme = () =>
+    setThemeState((t) => (t === 'dark' ? 'light' : 'dark'))
 
   return (
     <ToastProvider>
@@ -87,7 +104,10 @@ export function KitchenSink() {
             <h1 className="vc-kitchen__title">Primitives</h1>
           </div>
           <div className="vc-row">
-            <Button icon={theme === 'dark' ? 'eye' : 'eye-off'} onClick={toggleTheme}>
+            <Button
+              icon={theme === 'dark' ? 'eye' : 'eye-off'}
+              onClick={toggleTheme}
+            >
               {theme === 'dark' ? 'Dark' : 'Light'} theme
             </Button>
           </div>
@@ -127,7 +147,12 @@ export function KitchenSink() {
             <IconButton icon="arrow-up" label="Send" variant="solid" />
             <IconButton icon="trash" label="Delete" variant="danger" />
             <IconButton icon="close" label="Disabled" disabled />
-            <IconButton icon="more" label="Small" size="sm" variant="outlined" />
+            <IconButton
+              icon="more"
+              label="Small"
+              size="sm"
+              variant="outlined"
+            />
           </div>
         </section>
 
@@ -142,7 +167,8 @@ export function KitchenSink() {
                 id: v,
                 label: v,
                 selected: chipValue === v,
-                description: v === 'Max' ? 'Slowest, most deliberate' : undefined,
+                description:
+                  v === 'Max' ? 'Slowest, most deliberate' : undefined,
                 onSelect: () => setChipValue(v)
               }))}
             />
@@ -151,11 +177,26 @@ export function KitchenSink() {
               value={focus ? 'Auto-edit' : 'Ask first'}
               tone="warn"
               items={[
-                { id: 'plan', label: 'Plan only', description: 'Read-only at dispatch', onSelect: () => setFocus(true) },
-                { id: 'build', label: 'Ask first', selected: !focus, onSelect: () => setFocus(false) }
+                {
+                  id: 'plan',
+                  label: 'Plan only',
+                  description: 'Read-only at dispatch',
+                  onSelect: () => setFocus(true)
+                },
+                {
+                  id: 'build',
+                  label: 'Ask first',
+                  selected: !focus,
+                  onSelect: () => setFocus(false)
+                }
               ]}
             />
-            <Chip icon="focus" label="Focus" active={focus} onClick={() => setFocus((v) => !v)} />
+            <Chip
+              icon="focus"
+              label="Focus"
+              active={focus}
+              onClick={() => setFocus((v) => !v)}
+            />
             <Chip label="Disabled" disabled />
           </div>
         </section>
@@ -163,10 +204,48 @@ export function KitchenSink() {
         <section className="vc-kitchen__section">
           <h2>Input</h2>
           <div className="vc-grid-2">
-            <Input label="Endpoint" placeholder="http://127.0.0.1:8888/v1" value={name} onChange={(e) => setName(e.target.value)} />
-            <Input label="Hint" hint="Local OpenAI-compatible base URL" defaultValue="http://127.0.0.1:11434/v1" />
-            <Input label="Error" error="No model server answers on this port" defaultValue="http://127.0.0.1:9/v1" />
+            <Input
+              label="Endpoint"
+              placeholder="http://127.0.0.1:8888/v1"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <Input
+              label="Hint"
+              hint="Local OpenAI-compatible base URL"
+              defaultValue="http://127.0.0.1:11434/v1"
+            />
+            <Input
+              label="Error"
+              error="No model server answers on this port"
+              defaultValue="http://127.0.0.1:9/v1"
+            />
             <Input label="Disabled" disabled defaultValue="locked" />
+          </div>
+        </section>
+
+        <section className="vc-kitchen__section">
+          <h2>Switch</h2>
+          <div className="vc-kitchen__stack">
+            <Switch
+              label="Project memory"
+              hint="Inject the project brief at the start of every turn."
+              checked={memoryOn}
+              onChange={setMemoryOn}
+            />
+            <Switch
+              label="Hooks"
+              hint="Run the hooks this desk wrote, and only those."
+              checked={hooksOn}
+              onChange={setHooksOn}
+            />
+            <Switch
+              label="Computer use"
+              checked={false}
+              onChange={() => {}}
+              disabled
+              locked="Owned by the browser agent (Phase 9)."
+            />
           </div>
         </section>
 
@@ -181,7 +260,10 @@ export function KitchenSink() {
           </div>
           <Divider label="Compaction boundary" />
           <div className="vc-grid-2">
-            <Card title="Card" actions={<IconButton icon="more" label="Card actions" size="sm" />}>
+            <Card
+              title="Card"
+              actions={<IconButton icon="more" label="Card actions" size="sm" />}
+            >
               One flat fill and one hairline — never two strokes.
             </Card>
             <Card title="Inset card" inset flat>
@@ -211,7 +293,9 @@ export function KitchenSink() {
               </>
             }
           >
-            <p className="vc-kitchen__prose">Sheets slide from the right at t-panel (320 ms).</p>
+            <p className="vc-kitchen__prose">
+              Sheets slide from the right at t-panel (320 ms).
+            </p>
             <pre className="vc-kitchen__code">npm run check</pre>
           </Sheet>
         </section>

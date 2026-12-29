@@ -74,6 +74,26 @@ public enum ProtocolV0 {
         case `internal` = "internal"
     }
 
+    public enum HookEventName: String, Codable, Sendable, Equatable, CaseIterable {
+        case sessionStart = "sessionStart"
+        case userPromptSubmit = "userPromptSubmit"
+        case preToolUse = "preToolUse"
+        case postToolUse = "postToolUse"
+        case stop = "stop"
+    }
+
+    public enum SkillScope: String, Codable, Sendable, Equatable, CaseIterable {
+        case project = "project"
+        case user = "user"
+        case bundled = "bundled"
+    }
+
+    public enum MCPServerTransport: String, Codable, Sendable, Equatable, CaseIterable {
+        case stdio = "stdio"
+        case http = "http"
+        case sse = "sse"
+    }
+
     public struct BackendConfig: Codable, Sendable, Equatable {
         public var kind: BackendKind
         public var baseURL: String?
@@ -144,6 +164,168 @@ public enum ProtocolV0 {
         }
     }
 
+    public struct NameValue: Codable, Sendable, Equatable {
+        public var name: String
+        public var value: String
+
+        public init(name: String, value: String) {
+            self.name = name
+            self.value = value
+        }
+    }
+
+    public struct ToolToggle: Codable, Sendable, Equatable {
+        public var name: String
+        public var enabled: Bool
+
+        public init(name: String, enabled: Bool) {
+            self.name = name
+            self.enabled = enabled
+        }
+    }
+
+    public struct ToolState: Codable, Sendable, Equatable {
+        public var name: String
+        public var enabled: Bool
+        public var recommended: Bool
+        public var group: String?
+
+        public init(name: String, enabled: Bool, recommended: Bool, group: String? = nil) {
+            self.name = name
+            self.enabled = enabled
+            self.recommended = recommended
+            self.group = group
+        }
+    }
+
+    public struct HookSpec: Codable, Sendable, Equatable {
+        public var id: String
+        public var name: String
+        public var event: HookEventName
+        public var command: String
+        public var matcher: String?
+        public var timeoutSeconds: Int?
+        public var enabled: Bool
+
+        public init(id: String, name: String, event: HookEventName, command: String, matcher: String? = nil, timeoutSeconds: Int? = nil, enabled: Bool) {
+            self.id = id
+            self.name = name
+            self.event = event
+            self.command = command
+            self.matcher = matcher
+            self.timeoutSeconds = timeoutSeconds
+            self.enabled = enabled
+        }
+    }
+
+    public struct SkillToggle: Codable, Sendable, Equatable {
+        public var id: String
+        public var enabled: Bool
+
+        public init(id: String, enabled: Bool) {
+            self.id = id
+            self.enabled = enabled
+        }
+    }
+
+    public struct SkillState: Codable, Sendable, Equatable {
+        public var id: String
+        public var name: String
+        public var description: String?
+        public var scope: SkillScope
+        public var modelInvocable: Bool
+        public var path: String
+        public var managed: Bool
+
+        public init(id: String, name: String, description: String? = nil, scope: SkillScope, modelInvocable: Bool, path: String, managed: Bool) {
+            self.id = id
+            self.name = name
+            self.description = description
+            self.scope = scope
+            self.modelInvocable = modelInvocable
+            self.path = path
+            self.managed = managed
+        }
+    }
+
+    public struct MCPServerSpec: Codable, Sendable, Equatable {
+        public var id: String
+        public var transport: MCPServerTransport
+        public var command: String?
+        public var args: [String]?
+        public var url: String?
+        public var env: [NameValue]?
+        public var enabled: Bool
+
+        public init(id: String, transport: MCPServerTransport, command: String? = nil, args: [String]? = nil, url: String? = nil, env: [NameValue]? = nil, enabled: Bool) {
+            self.id = id
+            self.transport = transport
+            self.command = command
+            self.args = args
+            self.url = url
+            self.env = env
+            self.enabled = enabled
+        }
+    }
+
+    public struct MemorySettings: Codable, Sendable, Equatable {
+        public var enabled: Bool
+        public var injectProjectMemory: Bool
+        public var consolidate: Bool
+
+        public init(enabled: Bool, injectProjectMemory: Bool, consolidate: Bool) {
+            self.enabled = enabled
+            self.injectProjectMemory = injectProjectMemory
+            self.consolidate = consolidate
+        }
+    }
+
+    public struct EngineSettings: Codable, Sendable, Equatable {
+        public var tools: [ToolToggle]?
+        public var hooks: [HookSpec]?
+        public var skills: [SkillToggle]?
+        public var mcp: [MCPServerSpec]?
+        public var memory: MemorySettings?
+
+        public init(tools: [ToolToggle]? = nil, hooks: [HookSpec]? = nil, skills: [SkillToggle]? = nil, mcp: [MCPServerSpec]? = nil, memory: MemorySettings? = nil) {
+            self.tools = tools
+            self.hooks = hooks
+            self.skills = skills
+            self.mcp = mcp
+            self.memory = memory
+        }
+    }
+
+    public struct EngineFile: Codable, Sendable, Equatable {
+        public var kind: String
+        public var path: String
+        public var exists: Bool
+
+        public init(kind: String, path: String, exists: Bool) {
+            self.kind = kind
+            self.path = path
+            self.exists = exists
+        }
+    }
+
+    public struct EngineReport: Codable, Sendable, Equatable {
+        public var tools: [ToolState]
+        public var hooks: [HookSpec]
+        public var skills: [SkillState]
+        public var mcp: [MCPServerSpec]
+        public var memory: MemorySettings
+        public var files: [EngineFile]
+
+        public init(tools: [ToolState], hooks: [HookSpec], skills: [SkillState], mcp: [MCPServerSpec], memory: MemorySettings, files: [EngineFile]) {
+            self.tools = tools
+            self.hooks = hooks
+            self.skills = skills
+            self.mcp = mcp
+            self.memory = memory
+            self.files = files
+        }
+    }
+
     public struct HelloRequest: Codable, Sendable, Equatable {
         public var type: String = "hello"
         public var id: Int?
@@ -169,8 +351,9 @@ public enum ProtocolV0 {
         public var permission: ExecutionMode
         public var effort: ThinkingEffort?
         public var rules: [PermissionRule]?
+        public var engine: EngineSettings?
 
-        public init(id: Int? = nil, sessionId: String, projectRoot: String, backend: BackendConfig, model: ModelSpec, permission: ExecutionMode, effort: ThinkingEffort? = nil, rules: [PermissionRule]? = nil) {
+        public init(id: Int? = nil, sessionId: String, projectRoot: String, backend: BackendConfig, model: ModelSpec, permission: ExecutionMode, effort: ThinkingEffort? = nil, rules: [PermissionRule]? = nil, engine: EngineSettings? = nil) {
             self.id = id
             self.sessionId = sessionId
             self.projectRoot = projectRoot
@@ -179,6 +362,7 @@ public enum ProtocolV0 {
             self.permission = permission
             self.effort = effort
             self.rules = rules
+            self.engine = engine
         }
     }
 
@@ -305,6 +489,30 @@ public enum ProtocolV0 {
         }
     }
 
+    public struct CapabilitiesInspectRequest: Codable, Sendable, Equatable {
+        public var type: String = "capabilities.inspect"
+        public var id: Int?
+        public var sessionId: String
+
+        public init(id: Int? = nil, sessionId: String) {
+            self.id = id
+            self.sessionId = sessionId
+        }
+    }
+
+    public struct SettingsUpdateRequest: Codable, Sendable, Equatable {
+        public var type: String = "settings.update"
+        public var id: Int?
+        public var sessionId: String
+        public var settings: EngineSettings
+
+        public init(id: Int? = nil, sessionId: String, settings: EngineSettings) {
+            self.id = id
+            self.sessionId = sessionId
+            self.settings = settings
+        }
+    }
+
     public struct ReadyReply: Codable, Sendable, Equatable {
         public var type: String = "ready"
         public var replyTo: Int
@@ -365,6 +573,17 @@ public enum ProtocolV0 {
             self.replyTo = replyTo
             self.code = code
             self.message = message
+        }
+    }
+
+    public struct CapabilitiesReply: Codable, Sendable, Equatable {
+        public var type: String = "capabilities"
+        public var replyTo: Int
+        public var report: EngineReport
+
+        public init(replyTo: Int, report: EngineReport) {
+            self.replyTo = replyTo
+            self.report = report
         }
     }
 
@@ -727,6 +946,8 @@ public enum ProtocolV0 {
         case modeSet(ModeSetRequest)
         case modelSet(ModelSetRequest)
         case sessionClose(SessionCloseRequest)
+        case capabilitiesInspect(CapabilitiesInspectRequest)
+        case settingsUpdate(SettingsUpdateRequest)
 
         public static func decode(from data: Data) throws -> ClientMessage {
             struct TypeProbe: Decodable { let type: String }
@@ -748,6 +969,8 @@ public enum ProtocolV0 {
             case "mode.set": return .modeSet(try JSONDecoder().decode(ModeSetRequest.self, from: data))
             case "model.set": return .modelSet(try JSONDecoder().decode(ModelSetRequest.self, from: data))
             case "session.close": return .sessionClose(try JSONDecoder().decode(SessionCloseRequest.self, from: data))
+            case "capabilities.inspect": return .capabilitiesInspect(try JSONDecoder().decode(CapabilitiesInspectRequest.self, from: data))
+            case "settings.update": return .settingsUpdate(try JSONDecoder().decode(SettingsUpdateRequest.self, from: data))
             default: throw WireError.unknownMessageType(probe.type)
             }
         }

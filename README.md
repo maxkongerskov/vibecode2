@@ -10,7 +10,7 @@ telemetry.
 
 ## Status
 
-**Phase 7 — approvals and safety.** `protocol/v0` (Phase 1) is
+**Phase 8 — the settings desk.** `protocol/v0` (Phase 1) is
 defined once in `protocol/v0/protocol.json` and generated into TypeScript and Swift; the
 `vibecode2-headless` sidecar drives the pinned `AgentCore` loop over NDJSON with
 deterministic fixtures under `fixtures/transcripts/`, and opens every named local
@@ -45,7 +45,22 @@ the engine's checklist. Decisions go back over the protocol (`approval.decision`
 `patch.decision`, `permissions.set`); refusals come from the engine, never from a
 fabricated one. `npm run smoke:permissions` proves the Phase 7 gate: ask-first blocks the
 turn until you answer, deny produces the engine's refusal and a blocked-log entry, and
-plan-only refuses a mutating command at dispatch.
+plan-only refuses a mutating command at dispatch. Phase 8 is the settings desk: one sheet,
+ten grouped panels — Connection (every named backend, an editable custom endpoint, a live
+*Check now* probe, the store path), Models (the probed list, each with the context window the
+HUD divides by), Tools (the engine's own catalog in Core and Extra, where only your edits are
+stored and everything else keeps the engine's default), Hooks (a command plus an event; the
+desk keeps its own hooks file and points the engine at it, so only the hooks listed here run),
+Skills (a switch writes `disable-model-invocation` in that skill's own `SKILL.md` and touches
+nothing else in it), MCP (stdio or http/sse with a validated name, kept in VibeCode2's own
+store), Memory (off by default here, consolidation locked behind the store), Permissions (the
+Phase 7 sheet, from here), Appearance (theme and text size) and Shortcuts. Changes ride
+`settings.update` on the running session — never a reconnect — and the sidecar answers with the
+refreshed catalog. `npm run smoke:settings` proves the Phase 8 gate against the real sidecar: a
+tool switched off in the panel is missing from the next request and comes back when the edit is
+cleared; a hook added in the panel lands in the desk's hooks file and is executed by the engine;
+a skill switch writes and then cleans the key in its own file; an invalid MCP name is refused
+and nothing half-written is left behind.
 
 ## Documents
 
@@ -67,6 +82,7 @@ npm run smoke:instrument # build, open #/instrument, capture HUD + state line, l
 npm run smoke:modes    # build, open #/desk against the real sidecar + scripted mock backend; drive the chips
 npm run smoke:sessions # build, two Electron launches over one scratch store: create → chat → quit → relaunch → review → merge
 npm run smoke:permissions # build, drive ask-first → allow/deny → rule written → plan refusal → permissions sheet, over the real sidecar
+npm run smoke:settings # build, drive the settings sheet → tools/hooks/skills/MCP/memory, and prove it on the wire and on disk
 ```
 
 Requires Node 22+ on macOS and `git` for project worktrees. The sidecar additionally needs

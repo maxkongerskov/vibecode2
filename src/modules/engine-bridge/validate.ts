@@ -3,7 +3,10 @@
 import type {
   ApprovalDecision,
   BackendConfig,
+  EngineSettings,
   ExecutionMode,
+  HookSpec,
+  MCPServerSpec,
   ModelSpec,
   PatchDecision,
   PermissionRule,
@@ -18,6 +21,10 @@ const EFFORTS = new Set(['off', 'low', 'medium', 'high', 'max'])
 const DECISIONS = new Set(['once', 'always', 'never', 'deny'])
 const PATCH_DECISIONS = new Set(['acceptAll', 'rejectAll'])
 const RULE_KINDS = new Set(['deny', 'ask', 'allow'])
+const HOOK_EVENTS = new Set(['sessionStart', 'userPromptSubmit', 'preToolUse', 'postToolUse', 'stop'])
+const MCP_TRANSPORTS = new Set(['stdio', 'http', 'sse'])
+const SERVER_NAME = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/
+const TOOL_NAME = /^[A-Za-z0-9_.-]{1,80}$/
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -111,6 +118,168 @@ export function sanitizeRules(value: unknown): PermissionRule[] | null {
   return rules
 }
 
+/* ── Engine settings (Phase 8) ─────────────────────────────────────────────────── */
+
+function flag(value: unknown): boolean | null {
+  return typeof value === 'boolean' ? value : null
+}
+
+function sanitizeToolToggles(value: unknown): EngineSettings['tools'] | null {
+  if (!Array.isArray(value) || value.length > 200) return null
+  const out: NonNullable<EngineSettings['tools']> = []
+  for (const item of value) {
+    if (!isRecord(item)) return null
+    const name = nonEmptyString(item.name, 80)
+    const enabled = flag(item.enabled)
+    if (!name || !TOOL_NAME.test(name) || enabled === null) return null
+    out.push({ name, enabled })
+  }
+  return out
+}
+
+function sanitizeSkillToggles(value: unknown): EngineSettings['skills'] | null {
+  if (!Array.isArray(value) || value.length > 200) return null
+  const out: NonNullable<EngineSettings['skills']> = []
+  for (const item of value) {
+    if (!isRecord(item)) return null
+    const id = nonEmptyString(item.id, 120)
+    const enabled = flag(item.enabled)
+    if (!id || enabled === null) return null
+    out.push({ id, enabled })
+  }
+  return out
+}
+
+/** One hook the desk runs. The sidecar writes these into its own hooks file. */
+export function sanitizeHook(value: unknown): HookSpec | null {
+  if (!isRecord(value)) return null
+  const id = nonEmptyString(value.id, 120)
+  const name = nonEmptyString(value.name, 120)
+  const command = nonEmptyString(value.command, 4000)
+  if (!id || !name || !command || id.includes(':')) return null
+  if (typeof value.event !== 'string' || !HOOK_EVENTS.has(value.event)) return null
+  const enabled = flag(value.enabled)
+  if (enabled === null) return null
+  const hook: HookSpec = {
+    id,
+    name,
+    event: value.event as HookSpec['event'],
+    command,
+    enabled
+  }
+  if (value.matcher !== undefined) {
+    const matcher = optionalText(value.matcher, 200)
+    if (matcher === null) return null
+    if (matcher !== undefined) hook.matcher = matcher
+  }
+  if (value.timeoutSeconds !== undefined) {
+    const seconds = value.timeoutSeconds
+    if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < 1 || seconds > 300) return null
+    hook.timeoutSeconds = seconds
+  }
+  return hook
+}
+
+function sanitizeMcpServers(value: unknown): EngineSettings['mcp'] | null {
+  if (!Array.isArray(value) || value.length > 50) return null
+  const out: NonNullable<EngineSettings['mcp']> = []
+  for (const item of value) {
+    if (!isRecord(item)) return null
+    const id = nonEmptyString(item.id, 64)
+    if (!id || !SERVER_NAME.test(id)) return null
+    if (typeof item.transport !== 'string' || !MCP_TRANSPORTS.has(item.transport)) return null
+    const enabled = flag(item.enabled)
+    if (enabled === null) return null
+    const command = optionalText(item.command, 1000)
+    const url = optionalText(item.url, 1000)
+    if (command === null || url === null) return null
+    if (item.transport === 'stdio' && !command) return null
+    if (item.transport !== 'stdio' && !(url ?? '').startsWith('http')) return null
+    const server: MCPServerSpec = {
+      id,
+      transport: item.transport as MCPServerSpec['transport'],
+      enabled
+    }
+    if (command) server.command = command
+    if (url) server.url = url
+    if (item.args !== undefined) {
+      if (!Array.isArray(item.args) || item.args.length > 64) return null
+      const args: string[] = []
+      for (const arg of item.args) {
+        const text = typeof arg === 'string' ? arg.trim() : ''
+        if (!text || text.length > 500) return null
+        args.push(text)
+      }
+      server.args = args
+    }
+    if (item.env !== undefined) {
+      if (!Array.isArray(item.env) || item.env.length > 40) return null
+      const pairs: { name: string; value: string }[] = []
+      for (const entry of item.env) {
+        if (!isRecord(entry)) return null
+        const name = nonEmptyString(entry.name, 200)
+        if (!name || typeof entry.value !== 'string' || entry.value.length > 2000) return null
+        pairs.push({ name, value: entry.value })
+      }
+      server.env = pairs
+    }
+    out.push(server)
+  }
+  return out
+}
+
+/**
+ * One engine-settings patch from the renderer. Tools and skill switches are patches;
+ * hooks, MCP servers and memory replace what the desk holds.
+ */
+export function sanitizeEngineSettings(value: unknown): EngineSettings | null {
+  if (!isRecord(value)) return null
+  const settings: EngineSettings = {}
+  if (value.tools !== undefined) {
+    const tools = sanitizeToolToggles(value.tools)
+    if (!tools) return null
+    settings.tools = tools
+  }
+  if (value.skills !== undefined) {
+    const skills = sanitizeSkillToggles(value.skills)
+    if (!skills) return null
+    settings.skills = skills
+  }
+  if (value.hooks !== undefined) {
+    if (!Array.isArray(value.hooks) || value.hooks.length > 40) return null
+    const hooks: HookSpec[] = []
+    for (const item of value.hooks) {
+      const hook = sanitizeHook(item)
+      if (!hook) return null
+      hooks.push(hook)
+    }
+    settings.hooks = hooks
+  }
+  if (value.mcp !== undefined) {
+    const mcp = sanitizeMcpServers(value.mcp)
+    if (!mcp) return null
+    settings.mcp = mcp
+  }
+  if (value.memory !== undefined) {
+    if (!isRecord(value.memory)) return null
+    const enabled = flag(value.memory.enabled)
+    const inject = flag(value.memory.injectProjectMemory)
+    const consolidate = flag(value.memory.consolidate)
+    if (enabled === null || inject === null || consolidate === null) return null
+    settings.memory = { enabled, injectProjectMemory: inject, consolidate }
+  }
+  if (
+    settings.tools === undefined &&
+    settings.skills === undefined &&
+    settings.hooks === undefined &&
+    settings.mcp === undefined &&
+    settings.memory === undefined
+  ) {
+    return null
+  }
+  return settings
+}
+
 export function sanitizeStartInput(value: unknown): EngineStartInput | null {
   if (!isRecord(value)) return null
   const sessionId = nonEmptyString(value.sessionId, 120)
@@ -129,6 +298,11 @@ export function sanitizeStartInput(value: unknown): EngineStartInput | null {
     const rules = sanitizeRules(value.rules)
     if (!rules) return null
     input.rules = rules
+  }
+  if (value.engine !== undefined) {
+    const engine = sanitizeEngineSettings(value.engine)
+    if (!engine) return null
+    input.engine = engine
   }
   return input
 }
@@ -184,6 +358,12 @@ export function sanitizeCommand(value: unknown): EngineCommand | null {
     case 'permissions.set': {
       const rules = sanitizeRules(value.rules)
       return rules ? { type: 'permissions.set', rules } : null
+    }
+    case 'capabilities.inspect':
+      return { type: 'capabilities.inspect' }
+    case 'settings.update': {
+      const settings = sanitizeEngineSettings(value.settings)
+      return settings ? { type: 'settings.update', settings } : null
     }
     case 'cancel':
       return { type: 'cancel' }

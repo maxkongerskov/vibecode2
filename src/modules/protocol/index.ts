@@ -5,6 +5,17 @@
 
 export * from './generated'
 export {
+  HOOK_EVENTS,
+  HOOK_EVENT_LABELS,
+  MCP_TRANSPORTS,
+  MCP_TRANSPORT_LABELS,
+  SKILL_SCOPES,
+  SKILL_SCOPE_LABELS,
+  hookEventLabel,
+  mcpTransportLabel,
+  skillScopeLabel
+} from './engine'
+export {
   encodeClientMessage,
   kindOf,
   NdjsonDecoder,

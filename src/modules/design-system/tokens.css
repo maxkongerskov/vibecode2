@@ -92,6 +92,20 @@
   --vc-spring-send-damping: 30;
 }
 
+/* Text size (Settings → Appearance). Every size in the app derives from these three,
+   so one attribute scales the desk without touching a component. */
+:root[data-font-scale='small'] {
+  --vc-text-prose: 14.5px;
+  --vc-text-ui: 12.5px;
+  --vc-text-mono: 11.5px;
+}
+
+:root[data-font-scale='large'] {
+  --vc-text-prose: 16.5px;
+  --vc-text-ui: 14.5px;
+  --vc-text-mono: 13.5px;
+}
+
 :root[data-theme='light'] {
   color-scheme: light;
 }

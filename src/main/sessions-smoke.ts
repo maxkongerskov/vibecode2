@@ -407,8 +407,14 @@ export async function runSessionsSmoke(win: BrowserWindow): Promise<void> {
     nativeTheme.themeSource = 'light'
     await run(`document.querySelector('[data-testid="open-settings"]')?.click()`)
     const settingsShown = await waitFor(`document.querySelector('[data-testid="settings-sheet"]') !== null`)
-    const settings = await run<{ themes: string[]; storePath: string | null; backends: string[] }>(`(() => ({
-      themes: ['system', 'light', 'dark'].filter((id) => document.querySelector('[data-testid="theme-' + id + '"]') !== null),
+    // Phase 8's sheet opens on Connection and keeps the theme choices in its Appearance group,
+    // so the probe walks there and back instead of expecting one long panel.
+    await run(`document.querySelector('[data-testid="settings-group"][data-group="appearance"]')?.click()`)
+    const themes = await run<string[]>(
+      `['system', 'light', 'dark'].filter((id) => document.querySelector('[data-testid="theme-' + id + '"]') !== null)`
+    )
+    await run(`document.querySelector('[data-testid="settings-group"][data-group="connection"]')?.click()`)
+    const settings = await run<{ storePath: string | null; backends: string[] }>(`(() => ({
       storePath: document.querySelector('[data-testid="settings-store-path"]')?.textContent.trim() ?? null,
       backends: Array.from(document.querySelectorAll('[data-testid="settings-backend"]')).map((node) => node.getAttribute('data-backend') ?? '')
     }))()`)
@@ -482,7 +488,7 @@ export async function runSessionsSmoke(win: BrowserWindow): Promise<void> {
       filtered &&
       paletteClosed &&
       settingsShown &&
-      settings.themes.length === 3 &&
+      themes.length === 3 &&
       settings.storePath === storeDir &&
       settings.backends.includes('ollama') &&
       settings.backends.includes('lmStudio') &&
@@ -501,6 +507,7 @@ export async function runSessionsSmoke(win: BrowserWindow): Promise<void> {
         menuActions,
         palette,
         filtered,
+        themes,
         settings,
         mergedOnDisk,
         afterMerge: { worktreeChip: afterMerge.worktreeChip, footers: afterMerge.footers, title: afterMerge.title },

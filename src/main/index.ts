@@ -7,6 +7,7 @@ import { registerEngineIpc, type EngineIpc } from './engine-ipc'
 import { registerWorkspaceIpc, ensureStoreDir, type WorkspaceIpc } from './workspace-ipc'
 import { runModesSmoke } from './desk-smoke'
 import { runPermissionsSmoke } from './permissions-smoke'
+import { runSettingsSmoke } from './settings-smoke'
 import { runSessionsSmoke } from './sessions-smoke'
 import type { EngineCommand } from '@modules/engine-bridge'
 
@@ -20,7 +21,8 @@ const isSmoke =
   smokeMode === 'instrument' ||
   smokeMode === 'modes' ||
   smokeMode === 'sessions' ||
-  smokeMode === 'permissions'
+  smokeMode === 'permissions' ||
+  smokeMode === 'settings'
 const smokeRoute: string | undefined =
   smokeMode === '1'
     ? 'empty'
@@ -448,7 +450,9 @@ void app.whenReady().then(() => {
     storeDir,
     getWindow: () => BrowserWindow.getAllWindows()[0] ?? null,
     ...(process.env.VIBECODE2_EXPORT_DIR ? { defaultExportDir: process.env.VIBECODE2_EXPORT_DIR } : {}),
-    ...((smokeMode === 'sessions' || smokeMode === 'permissions') && smokePick ? { pickFolder: () => smokePick } : {})
+    ...((smokeMode === 'sessions' || smokeMode === 'permissions' || smokeMode === 'settings') && smokePick
+      ? { pickFolder: () => smokePick }
+      : {})
   })
   const win = createWindow()
   if (isSmoke) {
@@ -466,7 +470,9 @@ void app.whenReady().then(() => {
                   ? runSessionsSmoke(win)
                   : smokeMode === 'permissions'
                     ? runPermissionsSmoke(win)
-                    : runSmoke(win)
+                    : smokeMode === 'settings'
+                      ? runSettingsSmoke(win)
+                      : runSmoke(win)
       )
     })
   }

@@ -47,8 +47,11 @@ export class SidecarClient {
   private failure: Error | undefined
   private readonly exitPromise: Promise<number | null>
 
-  constructor(binaryPath: string = sidecarBinary()) {
-    this.child = spawn(binaryPath, [], { stdio: ['pipe', 'pipe', 'pipe'] })
+  constructor(binaryPath: string = sidecarBinary(), env?: Record<string, string>) {
+    this.child = spawn(binaryPath, [], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      ...(env ? { env: { ...process.env, ...env } } : {})
+    })
     this.child.stdout!.setEncoding('utf8')
     this.child.stderr!.setEncoding('utf8')
     this.child.stdout!.on('data', (chunk: string) => {

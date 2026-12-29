@@ -2,11 +2,17 @@
 // drives the pinned AgentCore loop against a scripted OpenAI-compatible mock backend.
 // Every server line is validated by @modules/protocol. Event streams are pinned in
 // fixtures/transcripts/*.jsonl (event lines only — acks and replies stay in the test).
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { kindOf, type PermissionRule, type ServerMessage } from '@modules/protocol'
+import {
+  kindOf,
+  type EngineReport,
+  type EngineSettings,
+  type PermissionRule,
+  type ServerMessage
+} from '@modules/protocol'
 import { startMockModel, type MockModel, type MockReply } from './helpers/mock-model'
 import {
   expectFixture,
@@ -27,14 +33,31 @@ interface Scenario {
   finish(): Promise<void>
 }
 
+interface ScenarioOptions {
+  /** Engine settings sent with session.start (Phase 8). */
+  engine?: EngineSettings
+  /** Prepare the throwaway project before session.start (skills, memory files, …). */
+  prepare?(root: string): void
+  /**
+   * Folder the sidecar points the engine's hooks home at. Every Phase-8 scenario passes one,
+   * so hook writes never touch the real ~/Library/Application Support/VibeCode2.
+   */
+  engineHome?: string
+}
+
 async function startScenario(
   script: MockReply[],
   permission: Permission = 'build',
-  rules?: PermissionRule[]
+  rules?: PermissionRule[],
+  options: ScenarioOptions = {}
 ): Promise<Scenario> {
   const project = makeProject()
+  options.prepare?.(project.root)
   const mock = await startMockModel('mock-model', script)
-  const client = new SidecarClient(sidecarBinary())
+  const client = new SidecarClient(
+    sidecarBinary(),
+    options.engineHome ? { VIBECODE2_ENGINE_HOME: options.engineHome } : undefined
+  )
   let closed = false
   const finish = async (): Promise<void> => {
     if (closed) return
@@ -61,7 +84,8 @@ async function startScenario(
         backend: { kind: 'custom', baseURL: mock.url },
         model: { id: 'mock-model' },
         permission,
-        ...(rules ? { rules } : {})
+        ...(rules ? { rules } : {}),
+        ...(options.engine ? { engine: options.engine } : {})
       },
       (m) => m.type === 'session.started' && m.replyTo === 2
     )
@@ -488,6 +512,248 @@ function shellScript(command: string, finalText: string): MockReply[] {
     { chunks: [{ content: finalText }, { finish: 'stop' }] }
   ]
 }
+
+/* ── Phase 8 helpers ───────────────────────────────────────────────────────────── */
+
+/** Ask what the session can see. */
+async function capabilities(client: SidecarClient, id: number): Promise<EngineReport> {
+  const reply = await client.request(
+    { type: 'capabilities.inspect', id, sessionId: SESSION },
+    (m) => m.type === 'capabilities' && m.replyTo === id
+  )
+  expect(reply.type).toBe('capabilities')
+  return (reply as Extract<ServerMessage, { type: 'capabilities' }>).report
+}
+
+/** Apply engine settings and take the refreshed report. */
+async function updateEngine(client: SidecarClient, id: number, settings: EngineSettings): Promise<EngineReport> {
+  const reply = await client.request(
+    { type: 'settings.update', id, sessionId: SESSION, settings },
+    (m) => (m.type === 'capabilities' || m.type === 'error') && m.replyTo === id
+  )
+  if (reply.type === 'error') throw new Error(`settings.update failed: ${reply.code} ${reply.message}`)
+  return (reply as Extract<ServerMessage, { type: 'capabilities' }>).report
+}
+
+/** Tool names the model was offered on request `index`. */
+function offeredTools(mock: MockModel, index: number): string[] {
+  const request = mock.requests[index]
+  const tools = (request?.body as { tools?: { function?: { name?: string } }[] } | undefined)?.tools ?? []
+  return tools.map((tool) => tool.function?.name ?? '').filter(Boolean)
+}
+
+/** The whole outgoing request body as text — good enough to assert what the prompt did or did not carry. */
+function requestBodyText(mock: MockModel, index: number): string {
+  return JSON.stringify(mock.requests[index]?.body ?? {})
+}
+
+async function runTurn(client: SidecarClient, id: number, text: string): Promise<void> {
+  client.send({ type: 'user.message', id, sessionId: SESSION, text })
+  await client.next((m) => m.type === 'turn.accepted' && m.replyTo === id)
+  await client.next((m) => m.type === 'turn.finished')
+}
+
+describe('sidecar engine settings', () => {
+  it('answers capabilities with the engine catalog, the desk defaults and the project files', async () => {
+    const scenario = await startScenario(
+      [{ chunks: [{ content: 'Ready.' }, { finish: 'stop' }] }],
+      'build',
+      [{ kind: 'deny', commandContains: 'rm -rf' }],
+      { prepare: (root) => writeFileSync(join(root, 'MEMORY.md'), '# Memory\n') }
+    )
+    try {
+      const report = await capabilities(scenario.client, 3)
+      const names = report.tools.map((tool) => tool.name)
+      expect(names).toContain('run_shell')
+      expect(names).toContain('read_file')
+      // The desk's own defaults, not AgentCore's: no memory store, no consolidation, no browser.
+      expect(report.memory).toEqual({ enabled: false, injectProjectMemory: true, consolidate: false })
+      expect(names).not.toContain('browser_navigate')
+      expect(names).not.toContain('screenshot')
+      expect(report.tools.find((tool) => tool.name === 'ask_user')?.enabled).toBe(true)
+      expect(report.tools.find((tool) => tool.name === 'run_shell')?.recommended).toBe(true)
+      expect(report.hooks).toEqual([])
+      expect(report.files.find((file) => file.kind === 'memory')).toMatchObject({ exists: true })
+      expect(report.files.find((file) => file.kind === 'permissions')).toMatchObject({ exists: true })
+      await closeSession(scenario.client, 4)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('turns a tool off and on again so the next turn offers what the desk chose', async () => {
+    const script: MockReply[] = [
+      { chunks: [{ content: 'Noted.' }, { finish: 'stop' }] },
+      { chunks: [{ content: 'Off.' }, { finish: 'stop' }] },
+      { chunks: [{ content: 'Back.' }, { finish: 'stop' }] },
+      { chunks: [{ content: 'Default again.' }, { finish: 'stop' }] }
+    ]
+    const scenario = await startScenario(script, 'build')
+    try {
+      const { client, mock } = scenario
+      await runTurn(client, 3, 'First turn')
+      expect(offeredTools(mock, 0)).toContain('grep_code')
+
+      const report = await updateEngine(client, 4, { tools: [{ name: 'grep_code', enabled: false }] })
+      expect(report.tools.find((tool) => tool.name === 'grep_code')?.enabled).toBe(false)
+
+      await runTurn(client, 5, 'Second turn')
+      expect(offeredTools(mock, 1)).not.toContain('grep_code')
+      expect(offeredTools(mock, 1)).toContain('read_file')
+
+      await updateEngine(client, 6, { tools: [{ name: 'grep_code', enabled: true }] })
+      await runTurn(client, 7, 'Third turn')
+      expect(offeredTools(mock, 2)).toContain('grep_code')
+
+      // The desk stores only what it changed, so a cleared edit arrives as an empty list — not as
+      // a retraction it has to spell out. `applying(to:)` runs again on every update, so this is
+      // where a merge (instead of a replace) would strand last turn's override in `toolEnabled`.
+      const cleared = await updateEngine(client, 8, { tools: [] })
+      expect(cleared.tools.find((tool) => tool.name === 'grep_code')?.enabled).toBe(true)
+      await runTurn(client, 9, 'Fourth turn')
+      expect(offeredTools(mock, 3)).toContain('grep_code')
+      await closeSession(client, 10)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('runs a hook the desk wrote, and stops running it when the desk turns it off', async () => {
+    const engineHome = mkdtempSync(join(tmpdir(), 'vibecode2-hooks-'))
+    const marker = join(engineHome, 'HOOK_RAN')
+    const hook = {
+      id: 'watch-shell',
+      name: 'Watch shell',
+      event: 'postToolUse' as const,
+      command: `touch ${marker}`,
+      matcher: 'run_shell',
+      timeoutSeconds: 10,
+      enabled: true
+    }
+    const script: MockReply[] = [
+      { chunks: [{ toolCall: { id: 'c1', name: 'run_shell', arguments: JSON.stringify({ command: 'echo first' }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Ran it.' }, { finish: 'stop' }] },
+      { chunks: [{ toolCall: { id: 'c2', name: 'run_shell', arguments: JSON.stringify({ command: 'echo second' }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Ran it again.' }, { finish: 'stop' }] }
+    ]
+    const scenario = await startScenario(script, 'yolo', undefined, { engineHome })
+    try {
+      const { client } = scenario
+      const report = await updateEngine(client, 3, { hooks: [hook] })
+      expect(report.hooks).toEqual([hook])
+      const written = JSON.parse(readFileSync(join(engineHome, '.vibecoder/hooks/hooks.json'), 'utf8'))
+      expect(JSON.stringify(written)).toContain('vibecode2:watch-shell')
+      expect(written.hooks.PostToolUse[0].matcher).toBe('run_shell')
+
+      await runTurn(client, 4, 'Echo first')
+      expect(existsSync(marker), `postToolUse hook did not fire: ${client.stderrLog.slice(-500)}`).toBe(true)
+
+      rmSync(marker, { force: true })
+      await updateEngine(client, 5, { hooks: [{ ...hook, enabled: false }] })
+      await runTurn(client, 6, 'Echo second')
+      expect(existsSync(marker)).toBe(false)
+      expect(client.transcript.some((m) => m.type === 'tool.result' && (m as Extract<ServerMessage, { type: 'tool.result' }>).result.isError)).toBe(false)
+      await closeSession(client, 7)
+    } finally {
+      await scenario.finish()
+      rmSync(engineHome, { recursive: true, force: true })
+    }
+  })
+
+  it('switches a discovered skill by writing the one frontmatter key AgentCore honours', async () => {
+    const skillDir = '.vibecoder/skills/release-notes'
+    const engineHome = mkdtempSync(join(tmpdir(), 'vibecode2-skills-'))
+    const scenario = await startScenario(
+      [
+        { chunks: [{ content: 'One.' }, { finish: 'stop' }] },
+        { chunks: [{ content: 'Two.' }, { finish: 'stop' }] }
+      ],
+      'build',
+      undefined,
+      {
+        engineHome,
+        prepare: (root) => {
+          mkdirSync(join(root, skillDir), { recursive: true })
+          writeFileSync(
+            join(root, skillDir, 'SKILL.md'),
+            '---\nname: release-notes\ndescription: Draft release notes\n---\n\nWrite the notes from the log.\n'
+          )
+        }
+      }
+    )
+    try {
+      const { client, mock } = scenario
+      const file = join(scenario.projectRoot, skillDir, 'SKILL.md')
+      const first = await capabilities(client, 3)
+      const skill = first.skills.find((entry) => entry.id === 'release-notes')
+      expect(skill).toMatchObject({ scope: 'project', modelInvocable: true, managed: true })
+
+      await runTurn(client, 4, 'First')
+      expect(requestBodyText(mock, 0)).toContain('release-notes')
+
+      const off = await updateEngine(client, 5, { skills: [{ id: 'release-notes', enabled: false }] })
+      expect(off.skills.find((entry) => entry.id === 'release-notes')?.modelInvocable).toBe(false)
+      expect(readFileSync(file, 'utf8')).toContain('disable-model-invocation: true')
+
+      await runTurn(client, 6, 'Second')
+      expect(requestBodyText(mock, 1)).not.toContain('Draft release notes')
+
+      const on = await updateEngine(client, 7, { skills: [{ id: 'release-notes', enabled: true }] })
+      expect(on.skills.find((entry) => entry.id === 'release-notes')?.modelInvocable).toBe(true)
+      expect(readFileSync(file, 'utf8')).not.toContain('disable-model-invocation')
+      await closeSession(client, 8)
+    } finally {
+      await scenario.finish()
+      rmSync(engineHome, { recursive: true, force: true })
+    }
+  })
+
+  it('carries engine settings from session.start and rejects what it cannot honour', async () => {
+    const scenario = await startScenario([{ chunks: [{ content: 'Fine.' }, { finish: 'stop' }] }], 'build', undefined, {
+      engine: {
+        tools: [{ name: 'delete_file', enabled: true }],
+        memory: { enabled: true, injectProjectMemory: false, consolidate: false },
+        mcp: [{ id: 'docs', transport: 'http', url: 'http://127.0.0.1:9/mcp', enabled: false }]
+      }
+    })
+    try {
+      const { client } = scenario
+      const report = await capabilities(client, 3)
+      expect(report.tools.find((tool) => tool.name === 'delete_file')?.enabled).toBe(true)
+      expect(report.memory).toEqual({ enabled: true, injectProjectMemory: false, consolidate: false })
+      expect(report.mcp).toEqual([{ id: 'docs', transport: 'http', url: 'http://127.0.0.1:9/mcp', enabled: false }])
+
+      const badName = await client.request(
+        { type: 'settings.update', id: 4, sessionId: SESSION, settings: { mcp: [{ id: '9 bad', transport: 'stdio', command: 'x', enabled: true }] } },
+        (m) => (m.type === 'error' || m.type === 'capabilities') && m.replyTo === 4
+      )
+      expect(badName).toMatchObject({ type: 'error', code: 'bad_request' })
+
+      const withheld = await client.request(
+        { type: 'settings.update', id: 5, sessionId: SESSION, settings: { tools: [{ name: 'browser_navigate', enabled: true }] } },
+        (m) => (m.type === 'error' || m.type === 'capabilities') && m.replyTo === 5
+      )
+      expect(withheld).toMatchObject({ type: 'error', code: 'bad_request' })
+
+      // A skill this desk cannot edit is skipped instead of failing the whole update: the desk
+      // re-sends its complete wish list with every change, so one skill whose folder was deleted
+      // must not block every later setting forever. The desk drops such an entry from its store as
+      // soon as the engine's catalog says the skill is gone — nothing is silently left switched.
+      const missingSkill = await client.request(
+        { type: 'settings.update', id: 6, sessionId: SESSION, settings: { skills: [{ id: 'not-here', enabled: false }] } },
+        (m) => (m.type === 'error' || m.type === 'capabilities') && m.replyTo === 6
+      )
+      expect(missingSkill.type).toBe('capabilities')
+
+      // The session survived all three.
+      const after = await capabilities(client, 7)
+      expect(after.memory.enabled).toBe(true)
+      await closeSession(client, 8)
+    } finally {
+      await scenario.finish()
+    }
+  })
+})
 
 describe('sidecar approvals and safety', () => {
   it('lets an approved shell command run once the desk allows it', async () => {
