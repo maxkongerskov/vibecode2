@@ -547,10 +547,16 @@ export class DeskController {
       })
       return false
     }
+    // The session started: the model answered even if the public /v1/models probe timed out
+    // (Studio can be slow while a model loads or is busy generating). Never show "Unreachable"
+    // or "Model None" for a working session — keep the selected model in the list and mark the
+    // connection ok once the engine is actually up.
     this.set({
       status: 'ready',
       error: null,
       sessionId: started.sessionId ?? sessionId,
+      models: models.length > 0 ? models : [model],
+      connection: probe.ok ? this.state.connection : { state: 'ok' },
       activeModelId: model.id,
       thinkingSupported: started.thinkingSupported ?? capability !== null,
       instrument,
@@ -570,10 +576,17 @@ export class DeskController {
     const backend = this.state.backend
     if (!bridge || !backend) return
     const rawURL = backend.baseURL ?? defaultBaseURL(backend.kind) ?? backendBaseURL(backend)
+    const previousConnection = this.state.connection
     this.set({ connection: { state: 'probing' } })
     const probe = await bridge.probe(rawURL, backend.kind)
     const models = enrichModels(probe.models)
     const previousActive = this.state.activeModelId
+    // A probe timeout while a turn is actively streaming from this very backend is a busy
+    // server, not a dead connection; keep the live ok readout instead of flipping to Unreachable.
+    if (!probe.ok && this.state.status === 'ready' && isInstrumentActive(this.state.instrument)) {
+      this.set({ connection: previousConnection.state === 'error' ? { state: 'ok' } : previousConnection })
+      return
+    }
     this.set({
       models,
       connection: connectionFrom(probe),
@@ -667,6 +680,8 @@ export class DeskController {
       this.set({ instrument, lastError: message })
       return { ok: false, error: message }
     }
+    // A turn the engine accepted proves the connection is live too.
+    if (this.state.connection.state !== 'ok') this.set({ connection: { state: 'ok' } })
     return { ok: true }
   }
 

@@ -97,13 +97,18 @@
   font-size: 12px;
 }
 
+/* Keep the trust hint in the DOM for probes, but out of the visual hierarchy —
+   the composer mirrors Claude Desktop's quiet dock. */
 .vc-desk__hint {
-  font-family: var(--vc-font-ui);
-  font-size: 11px;
-  letter-spacing: 0.012em;
-  color: var(--vc-muted);
-  opacity: 0.72;
-  text-align: center;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* The idle state line is chrome without information; keep it in the DOM for probes

@@ -252,6 +252,37 @@ describe('DeskController connect', () => {
     controller.dispose()
   })
 
+
+  it('keeps a started session connected when the listing probe timed out first', async () => {
+    const bridge = new FakeBridge()
+    // Studio can be busy loading/generating and miss the short /v1/models window while still
+    // accepting the session and streaming turns.
+    bridge.probeResult = (url) => ({ ok: false, baseURL: url, models: [], latencyMs: 0, probedAt: 0, error: 'timed out' })
+    const controller = makeController(bridge)
+    expect(
+      await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, modelId: 'mock-model', resetModes: true })
+    ).toBe(true)
+    const state = controller.getSnapshot()
+    expect(state.status).toBe('ready')
+    expect(state.connection).toEqual({ state: 'ok' })
+    expect(state.activeModelId).toBe('mock-model')
+    expect(state.models.map((model) => model.id)).toEqual(['mock-model'])
+    expect(state.error).toBeNull()
+    controller.dispose()
+  })
+
+  it('a probe timeout while a turn is streaming cannot flip a live connection to unreachable', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, modelId: 'mock-model', resetModes: true })
+    await controller.send('still working')
+    expect(controller.getSnapshot().instrument.phase).not.toBe('idle')
+    bridge.probeResult = (url) => ({ ok: false, baseURL: url, models: [], latencyMs: 0, probedAt: 0, error: 'timed out' })
+    await controller.refreshModels()
+    expect(controller.getSnapshot().connection).toMatchObject({ state: 'ok' })
+    controller.dispose()
+  })
+
   it('is idempotent for the same connect while ready, and reports a missing bridge', async () => {
     const bridge = new FakeBridge()
     const controller = makeController(bridge)

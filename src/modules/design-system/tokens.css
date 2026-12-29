@@ -37,6 +37,13 @@
   --vc-overlay: light-dark(rgba(28, 27, 24, 0.22), rgba(0, 0, 0, 0.54));
   --vc-selection: light-dark(rgba(53, 86, 240, 0.16), rgba(138, 155, 255, 0.24));
 
+  /* Composer — flat solid surfaces (Claude-Desktop parity pass; no gradients) */
+  --vc-composer-bg: light-dark(#F6F4EE, #23221F);
+  --vc-composer-border: light-dark(#DCD6C9, #373530);
+  --vc-composer-border-hover: light-dark(#C9C2B2, #4A4740);
+  --vc-composer-hover: light-dark(#ECE9E1, #2C2B26);
+  --vc-composer-send-disabled: light-dark(#B8B2A5, #6E6A60);
+
   /* Authored syntax colours for code blocks (DIRECTION §4 — not theme defaults) */
   --vc-syn-keyword: light-dark(#6D51C9, #A99BFF);
   --vc-syn-string: light-dark(#2F7D4F, #7BC79A);

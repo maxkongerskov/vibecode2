@@ -3,7 +3,7 @@
 // and the mode chips left of Send: Model, Think, Verbose, Focus, Permission.
 // Verbose and Focus are presentation-only; Think and Permission reach the engine.
 import { useEffect, useRef, type KeyboardEvent } from 'react'
-import { Button, Chip, IconButton, type ChipItem, type IconName } from '@modules/design-system'
+import { Chip, Icon, IconButton, type ChipItem, type IconName } from '@modules/design-system'
 import {
   PERMISSION_OPTIONS,
   THINK_CHIP_VALUES,
@@ -227,95 +227,99 @@ export function Composer({
             onKeyDown={onKeyDown}
           />
           <div className="vc-composer__actions">
-            {onAttach ? (
-              <IconButton
-                icon={attachAffordance}
-                label="Attach a file"
-                size="sm"
-                onClick={onAttach}
-              />
-            ) : null}
-            {onMention ? (
-              <IconButton
-                icon="at"
-                label="Mention a file"
-                size="sm"
-                onClick={onMention}
-              />
-            ) : null}
+            {onAttach ? <IconButton icon={attachAffordance} label="Attach a file" size="sm" onClick={onAttach} /> : null}
+            {onMention ? <IconButton icon="at" label="Mention a file" size="sm" onClick={onMention} /> : null}
             {busy ? (
-              <Button variant="danger" size="sm" icon="stop" onClick={onStop} disabled={!onStop} data-testid="composer-stop">
-                Stop
-              </Button>
+              <button
+                type="button"
+                className="vc-composer__send vc-composer__send--stop"
+                aria-label="Stop"
+                title="Stop"
+                onClick={onStop}
+                disabled={!onStop}
+                data-testid="composer-stop"
+              >
+                <Icon name="stop" size={15} />
+              </button>
             ) : (
-              <Button variant="primary" size="sm" icon="arrow-up" onClick={submitDraft} disabled={disabled || trimmed.length === 0} data-testid="composer-send">
-                Send
-              </Button>
+              <button
+                type="button"
+                className="vc-composer__send"
+                aria-label="Send"
+                title="Send"
+                onClick={submitDraft}
+                disabled={disabled || trimmed.length === 0}
+                data-testid="composer-send"
+              >
+                <Icon name="arrow-up" size={18} />
+              </button>
             )}
           </div>
         </div>
-        <div className="vc-composer__bar">
-          <div className="vc-composer__chips">
-            {showModel ? (
-              <Chip
-                icon="cpu"
-                label="Model"
-                value={activeModel ? activeModel.displayName ?? activeModel.id : 'None'}
-                items={modelItems}
-                menuTitle="Models from the local backend"
-                ariaLabel="Model"
-                up
-                disabled={models.length === 0}
-              />
-            ) : null}
-            {capability && thinkLevels.length > 0 ? (
-              <Chip
-                label="Think"
-                value={THINK_CHIP_VALUES[effectiveThink]}
-                items={thinkItems}
-                menuTitle={`${capability.label} effort`}
-                ariaLabel="Think"
-                up
-                tone={effectiveThink === 'off' ? 'default' : 'accent'}
-              />
-            ) : null}
+      </div>
+      <div className="vc-composer__meta">
+        <div className="vc-composer__meta-main">
+          {worktree ? (
             <Chip
-              label="Verbose"
-              value={verboseLabel(modes.verbose)}
-              items={verboseItems}
-              menuTitle="What the transcript shows"
-              ariaLabel="Verbose"
-              up
+              icon="git-branch"
+              label="Worktree"
+              value={shortWorktreeBranch(worktree.branch)}
+              onClick={worktree.onReview}
+              ariaLabel="Worktree"
             />
-            <Chip icon="focus" label="Focus" active={modes.focus} onClick={() => onModesChange(toggleFocus(modes))} ariaLabel="Focus" />
+          ) : null}
+          {showModel ? (
             <Chip
-              label="Permission"
-              value={permissionLabel(modes.permission)}
-              items={permissionItems}
-              menuTitle="What the agent may do without asking"
-              ariaLabel="Permission"
+              icon="cpu"
+              label="Model"
+              value={activeModel ? activeModel.displayName ?? activeModel.id : 'None'}
+              items={modelItems}
+              menuTitle="Models from the local backend"
+              ariaLabel="Model"
               up
-              tone={modes.permission === 'yolo' ? 'warn' : 'default'}
+              disabled={models.length === 0}
             />
-            {onOpenPermissions ? (
-              <Chip
-                icon="shield"
-                label="Rules"
-                value={ruleCount > 0 ? `${ruleCount}` : 'None'}
-                onClick={onOpenPermissions}
-                ariaLabel="Rules"
-              />
-            ) : null}
-            {worktree ? (
-              <Chip
-                icon="git-branch"
-                label="Worktree"
-                value={shortWorktreeBranch(worktree.branch)}
-                onClick={worktree.onReview}
-                ariaLabel="Worktree"
-              />
-            ) : null}
-          </div>
+          ) : null}
+          {capability && thinkLevels.length > 0 ? (
+            <Chip
+              label="Think"
+              value={THINK_CHIP_VALUES[effectiveThink]}
+              items={thinkItems}
+              menuTitle={`${capability.label} effort`}
+              ariaLabel="Think"
+              up
+              tone={effectiveThink === 'off' ? 'default' : 'accent'}
+            />
+          ) : null}
+          <Chip
+            label="Verbose"
+            value={verboseLabel(modes.verbose)}
+            items={verboseItems}
+            menuTitle="What the transcript shows"
+            ariaLabel="Verbose"
+            up
+          />
+          <Chip icon="focus" label="Focus" active={modes.focus} onClick={() => onModesChange(toggleFocus(modes))} ariaLabel="Focus" />
+          {onOpenPermissions ? (
+            <Chip
+              icon="shield"
+              label="Rules"
+              value={ruleCount > 0 ? `${ruleCount}` : 'None'}
+              onClick={onOpenPermissions}
+              ariaLabel="Rules"
+            />
+          ) : null}
+        </div>
+        <div className="vc-composer__meta-permission">
+          <Chip
+            label="Permission"
+            value={permissionLabel(modes.permission)}
+            items={permissionItems}
+            menuTitle="What the agent may do without asking"
+            ariaLabel="Permission"
+            up
+            tone={modes.permission === 'yolo' ? 'warn' : 'default'}
+          />
         </div>
       </div>
       {showModel && connection ? (
@@ -323,16 +327,17 @@ export function Composer({
           <span className="vc-composer__conn-dot" aria-hidden="true" />
           <span className="vc-composer__conn-text">{connectionText(connection, models.length)}</span>
           {onTestConnection ? (
-            <Button
-              size="sm"
-              variant="quiet"
-              icon="refresh"
+            <button
+              type="button"
+              className="vc-composer__conn-test"
+              data-testid="connection-test"
               onClick={onTestConnection}
               disabled={connection.state === 'probing'}
-              data-testid="connection-test"
+              aria-label="Test connection"
             >
-              Test connection
-            </Button>
+              <Icon name="refresh" size={12} />
+              <span>Test connection</span>
+            </button>
           ) : null}
         </div>
       ) : null}

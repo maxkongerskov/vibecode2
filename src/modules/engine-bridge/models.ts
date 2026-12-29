@@ -196,7 +196,7 @@ export async function probeModels(rawBaseURL: string, options: ProbeOptions = {}
     }
   }
   const fetchImpl = options.fetchImpl ?? fetch
-  const timeoutMs = options.timeoutMs ?? 2500
+  const timeoutMs = options.timeoutMs ?? 12_000
   const started = Date.now()
   try {
     const headers: Record<string, string> = { Accept: 'application/json' }

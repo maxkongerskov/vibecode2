@@ -99,16 +99,12 @@
   align-items: center;
   justify-content: space-between;
   padding: 16px 16px 14px;
-  border: var(--vc-hairline-width) solid var(--vc-hairline);
-  border-radius: 24px;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--vc-surface) 94%, var(--vc-ink)) 0%,
-    var(--vc-surface) 42%
-  );
-  box-shadow: var(--vc-shadow-composer);
+  border: var(--vc-hairline-width) solid var(--vc-composer-border);
+  border-radius: 16px;
+  background: var(--vc-composer-bg);
+  box-shadow: none;
   font-family: var(--vc-font-ui);
-  font-size: 15px;
+  font-size: 14.5px;
   color: var(--vc-muted);
 }
 
