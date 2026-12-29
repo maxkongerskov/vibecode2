@@ -214,6 +214,7 @@ actor DeskToolPolicy {
         case MemorySearchTool.name: return MemorySearchTool()
         case MemoryGetTool.name: return MemoryGetTool()
         case FindSymbolTool.name: return FindSymbolTool()
+        case ProjectDiagnosticsTool.name: return ProjectDiagnosticsTool()
         case LoadSkillTool.name: return LoadSkillTool()
         case RestoreCheckpointTool.name: return RestoreCheckpointTool()
         case ReadSessionContextTool.name: return ReadSessionContextTool()

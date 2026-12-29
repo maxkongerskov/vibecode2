@@ -38,7 +38,7 @@ engineering**.
 | 2 | **Context engineering** | model-aware prompt, context assembly, compaction, output budgets, memory, resume | Medium-strong: budget/compaction plus model-aware harness profiles (compact local vs frontier) in the sidecar; compact focus UX and model-specific tool/iteration budgets still missing |
 | 3 | **Tool orchestration** | typed schemas, discovery, parallel/serial dispatch, MCP lifecycle, capability gating | Strong, but generic MCP output budgeting and cross-provider recovery need hardening |
 | 4 | **Permissions & safety** | modes, rules, approvals, sandbox, path confinement, prompt-injection boundaries, audit | Strong: policy guard, CUA allow/deny, audit; secrets/prompt-injection testing thinner |
-| 5 | **Verification & code intelligence** | edit verification, build/test loop, LSP diagnostics, diff review, evidence | Medium: project tsc diagnostics and build guards; real multi-language LSP missing |
+| 5 | **Verification & code intelligence** | edit verification, build/test loop, LSP diagnostics, diff review, evidence | Medium-strong: model-callable `project_diagnostics` (TS `tsc --noEmit`, Python syntax compile, Swift package build) with capped `file:line` output and Plan/Ask gates, plus UI tsc panel and build guards; real LSP diagnostics and automatic post-edit push missing |
 | 6 | **Evaluation & benchmarking** | scripted conformance, real-model task suite, scorecards, regression gates | Improving: 33 scripted offline tasks plus an opt-in live/local-model runner with natural-prompt tasks and JSON/Markdown scorecards; published cross-model live scorecards and long-horizon tasks still missing |
 | 7 | **Extensibility** | skills, hooks, plugins, custom commands, custom tools, MCP OAuth/tasks | Medium: skills/hooks/plugins/MCP; plugin custom tools and SDK surface missing |
 | 8 | **Interop & runtime APIs** | NDJSON protocol, ACP/app-server streaming, auth, session lifecycle, replay | Good: streaming ACP updates/cancel/approval + local API; full session fork/resume ACP still missing |
@@ -60,7 +60,7 @@ Benchmark modes:
 1. **Real-model scorecards** — the opt-in live runner and natural-prompt suite exist, but scorecards still need to be run and published against local Unsloth/Qwen and a cloud model; long-horizon repair tasks are also still missing.
 2. **Model-aware harness budgets** — the sidecar now adapts prompt guidance for compact local vs frontier/cloud models from model metadata; model-specific tool/iteration budgets and compact focus UX remain.
 3. **Compaction UX** — `/compact [focus]`, preserve instructions, archived transcript access, visible compaction summary.
-4. **True code intelligence** — language-server diagnostics (TS/Swift/Python/Rust) and post-edit diagnostics fed back to the model.
+4. **True LSP code intelligence** — language-server diagnostics (TS/Swift/Python/Rust) and automatic post-edit diagnostics fed back to the model beyond the model-callable `project_diagnostics` command checks.
 5. **Generic MCP hardening** — output budgets, repeat guard for all MCP servers (not only CUA), health/retry visibility.
 6. **Safety depth** — secret redaction, prompt-injection/instruction-hierarchy tests, denial/audit review.
 7. **Extensibility** — plugin-provided custom tools and a stable local SDK surface.

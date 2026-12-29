@@ -47,6 +47,7 @@ enum HarnessPrompt {
             "- Act through tools; never claim an inspection, edit or verification you did not perform.",
             "- Start with targeted search/reads (grep/glob, read_file offset+limit). Batch independent tool calls when safe; avoid dumping huge files or accessibility trees.",
             "- After edits verify with a targeted re-read/diff or the project build/tests. Do not stop at a plan when the user asked for implementation.",
+            "- Call `project_diagnostics` for capped file:line compiler/syntax problems (TypeScript tsc, Python syntax, Swift package build, auto-detected). It executes project tooling, so Plan refuses it and Ask mode may ask once.",
             "- On a tool error, read it and change strategy. Never repeat the exact same failing call twice; if blocked, explain the blocker and the next step.",
             "- Only use tools present in your tool list. Missing MCP tools mean that integration is disabled for this chat — tell the user which setting to enable; do not shell out to emulate a tool server.",
             "- Keep shell commands non-interactive and bounded; use background/timeout for long runs. Stay inside the workspace.",

@@ -45,6 +45,7 @@ actor Sidecar {
 
     func runStdio() async {
         await ToolRegistry.shared.registerBuiltins()
+        await ToolRegistry.shared.register(ProjectDiagnosticsTool.self)
         await ExecuteCodeRunner.register()
         for await line in Self.stdinLines() {
             if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }

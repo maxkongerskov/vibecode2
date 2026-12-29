@@ -3,7 +3,7 @@
 // Every server line is validated by @modules/protocol. Event streams are pinned in
 // fixtures/transcripts/*.jsonl (event lines only — acks and replies stay in the test).
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -1949,4 +1949,252 @@ rl.on('line', (line) => {
     }
   })
 
+})
+
+/* ── Model-callable project diagnostics ─────────────────────────────────────────── */
+
+function writeDiagnosticsFixture(root: string, tscBody: string): void {
+  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { noEmit: true, strict: true } }))
+  const binDir = join(root, 'node_modules', '.bin')
+  mkdirSync(binDir, { recursive: true })
+  const bin = join(binDir, 'tsc')
+  writeFileSync(bin, `#!/usr/bin/env node\n${tscBody}\n`)
+  chmodSync(bin, 0o755)
+}
+
+const MANY_TS_ERRORS = [
+  "const lines = []",
+  "for (let i = 1; i <= 60; i++) lines.push('src/file' + i + '.ts(' + i + ',1): error TS2322: Type error ' + i)",
+  "process.stdout.write(lines.join('\\n') + '\\n')",
+  "process.exit(2)"
+].join('\n')
+
+const MARKER_TS_ERROR = [
+  "require('node:fs').writeFileSync('TSC_RAN', '1')",
+  "process.stdout.write('src/app.ts(1,1): error TS2322: Type error one\\n')",
+  "process.exit(1)"
+].join('\n')
+
+describe('sidecar project_diagnostics tool', () => {
+  it('returns capped TypeScript diagnostics from a fixture project and advertises the tool', async () => {
+    const engineHome = mkdtempSync(join(tmpdir(), 'vibecode2-diag-ts-'))
+    const script: MockReply[] = [
+      { chunks: [{ toolCall: { id: 'ts_cap', name: 'project_diagnostics', arguments: JSON.stringify({ maxDiagnostics: 3 }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Diagnostics found errors.' }, { finish: 'stop' }] },
+      { chunks: [{ toolCall: { id: 'ts_bytes', name: 'project_diagnostics', arguments: JSON.stringify({ maxBytes: 300, maxDiagnostics: 100 }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'The second check found errors.' }, { finish: 'stop' }] }
+    ]
+    const scenario = await startScenario(script, 'yolo', undefined, {
+      engineHome,
+      prepare: (root) => writeDiagnosticsFixture(root, MANY_TS_ERRORS)
+    })
+    try {
+      const { client, mock } = scenario
+      const report = await capabilities(client, 3)
+      expect(report.tools.find((tool) => tool.name === 'project_diagnostics')).toMatchObject({
+        enabled: true,
+        recommended: false,
+        group: 'extra'
+      })
+
+      client.send({ type: 'user.message', id: 4, sessionId: SESSION, text: 'Check the project' })
+      await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 4)
+      await client.next((m) => m.type === 'turn.finished')
+      expect(offeredTools(mock, 0)).toContain('project_diagnostics')
+
+      const firstResults = client.transcript.filter((m) => m.type === 'tool.result') as Array<{
+        invocation?: { id?: string; name?: string }
+        result?: { content?: string; isError?: boolean }
+      }>
+      const capped = firstResults.find((entry) => entry.invocation?.id === 'ts_cap')
+      expect(capped?.invocation?.name).toBe('project_diagnostics')
+      expect(capped?.result?.isError).toBe(true)
+      expect(capped?.result?.content).toContain('src/file1.ts:1:1: error TS2322: Type error 1')
+      expect(capped?.result?.content).toContain('src/file3.ts:3:1: error TS2322: Type error 3')
+      expect(capped?.result?.content).not.toContain('src/file4.ts')
+      expect(capped?.result?.content).toContain('diagnostics truncated: showing 3 of 60')
+
+      client.send({ type: 'user.message', id: 5, sessionId: SESSION, text: 'Check again with a byte cap' })
+      await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 5)
+      await client.next((m) => m.type === 'turn.finished')
+      const allResults = client.transcript.filter((m) => m.type === 'tool.result') as Array<{
+        invocation?: { id?: string }
+        result?: { content?: string; isError?: boolean }
+      }>
+      const bounded = allResults.find((entry) => entry.invocation?.id === 'ts_bytes')
+      const content = bounded?.result?.content ?? ''
+      expect(content).toContain('project_diagnostics [typescript (tsc --noEmit)]')
+      expect(content).toContain('output truncated:')
+      expect(Buffer.byteLength(content, 'utf8')).toBeLessThanOrEqual(300)
+      await closeSession(client, 6)
+    } finally {
+      await scenario.finish()
+      rmSync(engineHome, { recursive: true, force: true })
+    }
+  })
+
+  it('compiles Python fixtures for syntax errors and rejects file paths outside the workspace', async () => {
+    const engineHome = mkdtempSync(join(tmpdir(), 'vibecode2-diag-py-'))
+    const outsideDir = mkdtempSync(join(tmpdir(), 'vibecode2-diag-outside-'))
+    const outsideFile = join(outsideDir, 'bad_outside.py')
+    writeFileSync(outsideFile, 'def broken(:\n    pass\n')
+    const script: MockReply[] = [
+      { chunks: [{ toolCall: { id: 'py_auto', name: 'project_diagnostics', arguments: JSON.stringify({}) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Python checked.' }, { finish: 'stop' }] },
+      { chunks: [{ toolCall: { id: 'py_outside', name: 'project_diagnostics', arguments: JSON.stringify({ language: 'python', files: [outsideFile] }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Outside path refused.' }, { finish: 'stop' }] }
+    ]
+    const scenario = await startScenario(script, 'yolo', undefined, {
+      engineHome,
+      prepare: (root) => {
+        writeFileSync(join(root, 'good.py'), 'x = 1\n')
+        writeFileSync(join(root, 'bad.py'), 'def broken(:\n    pass\n')
+      }
+    })
+    try {
+      const { client } = scenario
+      await runTurn(client, 3, 'Check Python files')
+      const firstResults = client.transcript.filter((m) => m.type === 'tool.result') as Array<{
+        invocation?: { id?: string }
+        result?: { content?: string; isError?: boolean }
+      }>
+      const auto = firstResults.find((entry) => entry.invocation?.id === 'py_auto')
+      expect(auto?.result?.isError).toBe(true)
+      expect(auto?.result?.content).toContain('project_diagnostics [python (syntax compile)]')
+      expect(auto?.result?.content).toMatch(/bad\.py:\d+:\d+: error:/)
+      expect(auto?.result?.content).not.toContain('good.py:')
+
+      await runTurn(client, 5, 'Try an outside file')
+      const allResults = client.transcript.filter((m) => m.type === 'tool.result') as Array<{
+        invocation?: { id?: string }
+        result?: { content?: string; isError?: boolean }
+      }>
+      const outside = allResults.find((entry) => entry.invocation?.id === 'py_outside')
+      expect(outside?.result?.isError).toBe(true)
+      expect(outside?.result?.content).toContain('outside the project/worktree root')
+      expect(outside?.result?.content).not.toContain('bad_outside.py:')
+      await closeSession(client, 6)
+    } finally {
+      await scenario.finish()
+      rmSync(engineHome, { recursive: true, force: true })
+      rmSync(outsideDir, { recursive: true, force: true })
+    }
+  })
+
+  it('runs a Swift package build check for a Package.swift fixture', async () => {
+    const engineHome = mkdtempSync(join(tmpdir(), 'vibecode2-diag-swift-'))
+    const script: MockReply[] = [
+      { chunks: [{ toolCall: { id: 'swift_diag', name: 'project_diagnostics', arguments: JSON.stringify({ timeoutSeconds: 60, maxDiagnostics: 5 }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Swift checked.' }, { finish: 'stop' }] }
+    ]
+    const scenario = await startScenario(script, 'yolo', undefined, {
+      engineHome,
+      prepare: (root) => {
+        writeFileSync(
+          join(root, 'Package.swift'),
+          '// swift-tools-version: 5.10\nimport PackageDescription\nlet package = Package(name: "TinyDiag", targets: [.executableTarget(name: "App")])\n'
+        )
+        mkdirSync(join(root, 'Sources', 'App'), { recursive: true })
+        writeFileSync(join(root, 'Sources', 'App', 'main.swift'), 'let value: Int = "not an int"\n')
+      }
+    })
+    try {
+      const { client } = scenario
+      client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'Check the Swift package' })
+      await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 3)
+      await client.next((m) => m.type === 'turn.finished', 90_000)
+      const result = client.transcript.find((m) => m.type === 'tool.result') as {
+        result?: { content?: string; isError?: boolean }
+      } | undefined
+      expect(result?.result?.isError).toBe(true)
+      expect(result?.result?.content).toContain('project_diagnostics [swift (swift build)]')
+      expect(result?.result?.content).toMatch(/Sources\/App\/main\.swift:1:\d+: error:/)
+      await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
+      rmSync(engineHome, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses in Plan mode and gates Ask execution behind approval', async () => {
+    const planHome = mkdtempSync(join(tmpdir(), 'vibecode2-diag-plan-'))
+    const plan = await startScenario([
+      { chunks: [{ toolCall: { id: 'plan_diag', name: 'project_diagnostics', arguments: JSON.stringify({}) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Plan kept read-only.' }, { finish: 'stop' }] }
+    ], 'plan', undefined, {
+      engineHome: planHome,
+      prepare: (root) => writeDiagnosticsFixture(root, MARKER_TS_ERROR)
+    })
+    try {
+      const { client } = plan
+      await runTurn(client, 3, 'Run diagnostics in plan mode')
+      expect(client.transcript.some((m) => m.type === 'approval.requested')).toBe(false)
+      const result = client.transcript.find((m) => m.type === 'tool.result') as {
+        result?: { content?: string; isError?: boolean }
+      } | undefined
+      expect(result?.result?.isError).toBe(true)
+      expect(result?.result?.content).toMatch(/Plan mode/i)
+      expect(existsSync(join(plan.projectRoot, 'TSC_RAN'))).toBe(false)
+      await closeSession(client, 4)
+    } finally {
+      await plan.finish()
+      rmSync(planHome, { recursive: true, force: true })
+    }
+
+    const askHome = mkdtempSync(join(tmpdir(), 'vibecode2-diag-ask-'))
+    const ask = await startScenario([
+      { chunks: [{ toolCall: { id: 'ask_denied', name: 'project_diagnostics', arguments: JSON.stringify({}) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Denied.' }, { finish: 'stop' }] },
+      { chunks: [{ toolCall: { id: 'ask_allowed', name: 'project_diagnostics', arguments: JSON.stringify({ maxDiagnostics: 2 }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Approved.' }, { finish: 'stop' }] }
+    ], 'build', undefined, {
+      engineHome: askHome,
+      prepare: (root) => writeDiagnosticsFixture(root, MARKER_TS_ERROR)
+    })
+    try {
+      const { client } = ask
+      client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'Run diagnostics but deny it' })
+      await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 3)
+      const firstApproval = await client.next((m) => m.type === 'approval.requested')
+      expect(firstApproval).toMatchObject({ toolName: 'project_diagnostics' })
+      client.send({
+        type: 'approval.decision',
+        id: 4,
+        sessionId: SESSION,
+        requestId: (firstApproval as { id: string }).id,
+        decision: 'deny'
+      })
+      await client.next((m) => m.type === 'approval.settled')
+      await client.next((m) => m.type === 'turn.finished')
+      const denied = client.transcript.find((m) => m.type === 'tool.result' && (m as { invocation?: { id?: string } }).invocation?.id === 'ask_denied') as {
+        result?: { content?: string; isError?: boolean }
+      } | undefined
+      expect(denied?.result?.isError).toBe(true)
+      expect(denied?.result?.content).toMatch(/denied/i)
+      expect(existsSync(join(ask.projectRoot, 'TSC_RAN'))).toBe(false)
+
+      client.send({ type: 'user.message', id: 5, sessionId: SESSION, text: 'Run diagnostics and approve once' })
+      await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 5)
+      const secondApproval = await client.next((m) => m.type === 'approval.requested')
+      expect(secondApproval).toMatchObject({ toolName: 'project_diagnostics' })
+      client.send({
+        type: 'approval.decision',
+        id: 6,
+        sessionId: SESSION,
+        requestId: (secondApproval as { id: string }).id,
+        decision: 'once'
+      })
+      await client.next((m) => m.type === 'approval.settled')
+      await client.next((m) => m.type === 'turn.finished')
+      const allowed = client.transcript.find((m) => m.type === 'tool.result' && (m as { invocation?: { id?: string } }).invocation?.id === 'ask_allowed') as {
+        result?: { content?: string; isError?: boolean }
+      } | undefined
+      expect(allowed?.result?.content).toContain('src/app.ts:1:1: error TS2322: Type error one')
+      expect(existsSync(join(ask.projectRoot, 'TSC_RAN'))).toBe(true)
+      await closeSession(client, 7)
+    } finally {
+      await ask.finish()
+      rmSync(askHome, { recursive: true, force: true })
+    }
+  })
 })
