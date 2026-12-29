@@ -10,6 +10,9 @@ export interface ProjectPlugin {
   path: string
   commands: number
   agents: number
+  skills: number
+  hooks: number
+  mcp: number
 }
 
 const PLUGIN_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/
@@ -58,13 +61,17 @@ export async function listProjectPlugins(projectRoot: string): Promise<ProjectPl
       // A bare folder with commands/agents still works as an unnamed bundle.
     }
     const id = typeof meta.id === 'string' && PLUGIN_ID.test(meta.id) ? meta.id : dir.split('/').pop() ?? 'plugin'
+    const skillCount = await countMd(join(dir, 'skills'))
     out.push({
       id,
       name: typeof meta.name === 'string' && meta.name.trim() ? meta.name.trim() : id,
       description: typeof meta.description === 'string' ? meta.description.trim() : '',
       path: dir,
       commands: await countMd(join(dir, 'commands')),
-      agents: await countMd(join(dir, 'agents'))
+      agents: await countMd(join(dir, 'agents')),
+      skills: skillCount,
+      hooks: Array.isArray(meta.hooks) ? meta.hooks.length : 0,
+      mcp: Array.isArray(meta.mcp) ? meta.mcp.length : 0
     })
   }
   return out

@@ -209,6 +209,9 @@ export interface ProjectPlugin {
   path: string
   commands: number
   agents: number
+  skills: number
+  hooks: number
+  mcp: number
 }
 
 export interface RemoteStatus {

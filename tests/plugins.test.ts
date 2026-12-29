@@ -21,7 +21,7 @@ describe('declarative plugin bundles', () => {
     writeFileSync(join(bundle, 'agents/auditor.md'), '---\nname: auditor\ndescription: Auditor\n---\nAudit code')
     const plugins = await listProjectPlugins(root)
     expect(plugins).toEqual([
-      { id: 'review-kit', name: 'Review Kit', description: 'Review helpers', path: bundle, commands: 1, agents: 1 }
+      { id: 'review-kit', name: 'Review Kit', description: 'Review helpers', path: bundle, commands: 1, agents: 1, skills: 0, hooks: 0, mcp: 0 }
     ])
     expect((await listProjectCommands(root)).map((command) => command.name)).toEqual(['audit'])
     expect((await listProjectAgents(root)).map((agent) => agent.name)).toEqual(['auditor'])

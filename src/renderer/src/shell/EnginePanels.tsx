@@ -596,7 +596,7 @@ export function PluginsPanel({ projectRoot }: { projectRoot: string }) {
                 <strong>{plugin.name}</strong>
                 <div className="vc-docs__state">{plugin.description || 'Declarative plugin bundle'}</div>
                 <div className="vc-docs__state">
-                  {plugin.commands} command{plugin.commands === 1 ? '' : 's'} · {plugin.agents} agent{plugin.agents === 1 ? '' : 's'}
+                  {plugin.commands} command{plugin.commands === 1 ? '' : 's'} · {plugin.agents} agent{plugin.agents === 1 ? '' : 's'} · {plugin.skills} skill{plugin.skills === 1 ? '' : 's'} · {plugin.hooks} hooks · {plugin.mcp} MCP
                 </div>
               </div>
             </div>
