@@ -105,10 +105,21 @@ const workspace: WorkspaceBridge = {
   listPlugins: (root) => ipcRenderer.invoke('workspace:plugins:list', root),
   remoteConfigure: (patch) => ipcRenderer.invoke('remote:configure', patch),
   remoteReply: (id, text) => ipcRenderer.invoke('remote:reply', id, text),
+  remoteEvent: (id, event) => ipcRenderer.invoke('remote:event', id, event),
   onRemoteMessage: (listener) => {
-    const wrapped = (_event: IpcRendererEvent, message: { id: string; chatId: string | null; text: string; sessionId: string | null }) => listener(message)
+    const wrapped = (_event: IpcRendererEvent, message: { id: string; chatId: string | null; text: string; sessionId: string | null; stream?: boolean }) => listener(message)
     ipcRenderer.on('workspace:remote:message', wrapped)
     return () => ipcRenderer.removeListener('workspace:remote:message', wrapped)
+  },
+  onRemoteCancel: (listener) => {
+    const wrapped = (_event: IpcRendererEvent, payload: { id: string }) => listener(payload.id)
+    ipcRenderer.on('workspace:remote:cancel', wrapped)
+    return () => ipcRenderer.removeListener('workspace:remote:cancel', wrapped)
+  },
+  onRemoteDecision: (listener) => {
+    const wrapped = (_event: IpcRendererEvent, payload: { requestId: string; decision: string }) => listener(payload)
+    ipcRenderer.on('workspace:remote:decision', wrapped)
+    return () => ipcRenderer.removeListener('workspace:remote:decision', wrapped)
   },
   onTerminalExit: (listener) => {
     const wrapped = (_event: IpcRendererEvent, payload: { id: string; code: number | null }) => listener(payload.id, payload.code)

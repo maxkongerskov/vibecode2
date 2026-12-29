@@ -358,7 +358,10 @@ export interface WorkspaceBridge {
   remoteStatus(): Promise<RemoteStatusView>
   remoteConfigure(patch: Record<string, unknown>): Promise<RemoteStatusView>
   remoteReply(id: string, text: string): Promise<boolean>
+  remoteEvent?(id: string, event: Record<string, unknown>): Promise<boolean>
   onRemoteMessage?(listener: (message: RemoteMessageView) => void): () => void
+  onRemoteCancel?(listener: (id: string) => void): () => void
+  onRemoteDecision?(listener: (payload: { requestId: string; decision: string }) => void): () => void
   listPlugins(root: string): Promise<ProjectPluginView[]>
 }
 
@@ -404,6 +407,7 @@ export interface RemoteMessageView {
   chatId: string | null
   text: string
   sessionId: string | null
+  stream?: boolean
 }
 
 export type McpTaskStatusView = 'running' | 'completed' | 'failed' | 'cancelled'

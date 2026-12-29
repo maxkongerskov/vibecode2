@@ -81,7 +81,13 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
   let lastDiscordId = ''
   let lastSlackTs = ''
   let lastError: string | null = null
-  const pending = new Map<string, { chatId: string | null; resolve?: (text: string) => void; reply?: (text: string) => Promise<void> }>()
+  const pending = new Map<string, {
+    chatId: string | null
+    resolve?: (text: string) => void
+    reply?: (text: string) => Promise<void>
+    acpSessionId?: string
+    events?: (event: Record<string, unknown>) => void
+  }>()
 
   const persist = (): void => {
     try {
@@ -97,12 +103,14 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
     }
   }
 
-  const sendToWindow = (payload: Record<string, unknown>): boolean => {
+  const sendChannel = (channel: string, payload: Record<string, unknown>): boolean => {
     const win = options.getWindow()
     if (!win || win.isDestroyed()) return false
-    win.webContents.send('workspace:remote:message', payload)
+    win.webContents.send(channel, payload)
     return true
   }
+  const sendToWindow = (payload: Record<string, unknown>): boolean =>
+    sendChannel('workspace:remote:message', payload)
 
   const readBody = (req: IncomingMessage): Promise<string> =>
     new Promise((resolve) => {
@@ -180,8 +188,27 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
         ok({ sessionId: 'vibecode2-active' })
         return
       }
+      if (method === 'session/list') {
+        try {
+          const rawSessions = JSON.parse(readFileSync(join(options.storeDir, 'sessions.json'), 'utf8')) as { sessions?: unknown }
+          const sessions = Array.isArray(rawSessions.sessions)
+            ? rawSessions.sessions
+                .filter((entry): entry is { id: string; title?: string; projectRoot?: string } =>
+                  Boolean(entry) && typeof entry === 'object' && typeof (entry as { id?: unknown }).id === 'string')
+                .map((entry) => ({
+                  sessionId: entry.id,
+                  title: typeof entry.title === 'string' ? entry.title : '',
+                  projectRoot: typeof entry.projectRoot === 'string' ? entry.projectRoot : ''
+                }))
+            : []
+          ok({ sessions })
+        } catch {
+          ok({ sessions: [] })
+        }
+        return
+      }
       if (method === 'session/prompt') {
-        const params = (rpc.params ?? {}) as { prompt?: unknown }
+        const params = (rpc.params ?? {}) as { prompt?: unknown; sessionId?: unknown }
         const blocks = Array.isArray(params.prompt) ? params.prompt : []
         const text = blocks
           .map((block) => (block && typeof block === 'object' && (block as { type?: unknown }).type === 'text' && typeof (block as { text?: unknown }).text === 'string' ? (block as { text: string }).text : ''))
@@ -192,10 +219,35 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
           fail(-32602, 'session/prompt needs at least one text block')
           return
         }
+        const wantsStream = (req.headers.accept ?? '').includes('text/event-stream')
+        const sessionId = typeof params.sessionId === 'string' && params.sessionId ? params.sessionId : 'vibecode2-active'
         const messageId = randomBytes(8).toString('hex')
+        if (wantsStream) {
+          res.writeHead(200, {
+            'content-type': 'text/event-stream',
+            'cache-control': 'no-cache',
+            connection: 'keep-alive'
+          })
+          res.flushHeaders?.()
+        }
+        const events = wantsStream
+          ? (update: Record<string, unknown>): void => {
+              if (res.writableEnded) return
+              res.write(`event: session/update\ndata: ${JSON.stringify({
+                jsonrpc: '2.0',
+                method: 'session/update',
+                params: { sessionId, update }
+              })}\n\n`)
+            }
+          : undefined
         const reply = new Promise<string>((resolvePromise) => {
           const resolve = (value: string): void => resolvePromise(value)
-          const entry = { chatId: null, resolve }
+          const entry: {
+            chatId: string | null
+            resolve?: (text: string) => void
+            acpSessionId: string
+            events?: (event: Record<string, unknown>) => void
+          } = { chatId: null, resolve, acpSessionId: sessionId, ...(events ? { events } : {}) }
           pending.set(messageId, entry)
           const timer = setTimeout(() => {
             if (pending.get(messageId) === entry) {
@@ -208,17 +260,57 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
             resolve(value)
           }
         })
-        if (!sendToWindow({ id: messageId, chatId: null, text, sessionId: null })) {
+        if (!sendToWindow({
+          id: messageId,
+          chatId: null,
+          text,
+          sessionId: null,
+          ...(wantsStream ? { stream: true } : {})
+        })) {
           pending.delete(messageId)
-          fail(-32000, 'VibeCode2 window is not open.')
+          if (wantsStream) {
+            if (!res.writableEnded) res.end()
+          } else {
+            fail(-32000, 'VibeCode2 window is not open.')
+          }
           return
         }
         const answer = await reply
-        ok({ stopReason: 'end_turn', _meta: { text: answer } })
+        const result = { stopReason: 'end_turn', _meta: { text: answer } }
+        if (wantsStream) {
+          if (!res.writableEnded) {
+            res.write(`event: result\ndata: ${JSON.stringify({ jsonrpc: '2.0', id, result })}\n\n`)
+            res.end()
+          }
+        } else {
+          ok(result)
+        }
         return
       }
       if (method === 'session/cancel') {
-        ok({ cancelled: true })
+        const params = (rpc.params ?? {}) as { sessionId?: unknown }
+        const wanted = typeof params.sessionId === 'string' ? params.sessionId : null
+        let cancelled = 0
+        for (const [id, target] of pending) {
+          if (!target.acpSessionId) continue
+          if (wanted && target.acpSessionId !== wanted) continue
+          if (sendChannel('workspace:remote:cancel', { id })) cancelled += 1
+        }
+        ok({ cancelled: cancelled > 0 })
+        return
+      }
+      if (method === 'session/approval') {
+        const params = (rpc.params ?? {}) as { requestId?: unknown; decision?: unknown }
+        const requestId = typeof params.requestId === 'string' ? params.requestId : ''
+        const allowed = new Set(['once', 'always', 'never', 'deny', 'acceptAll', 'rejectAll'])
+        const decision = typeof params.decision === 'string' && allowed.has(params.decision) ? params.decision : ''
+        if (!requestId || !decision) {
+          fail(-32602, 'session/approval needs requestId and decision (once|always|never|deny|acceptAll|rejectAll)')
+          return
+        }
+        const delivered = sendChannel('workspace:remote:decision', { requestId, decision })
+        if (!delivered) fail(-32000, 'VibeCode2 window is not open.')
+        else ok({ delivered: true })
         return
       }
       fail(-32601, `Unknown ACP method: ${method || '(missing)'}`)
@@ -486,6 +578,13 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
     syncServices()
     return status()
   })
+  ipcMain.handle('remote:event', (_event, rawId: unknown, rawEvent: unknown) => {
+    const id = typeof rawId === 'string' ? rawId : ''
+    const target = pending.get(id)
+    if (!target?.events || typeof rawEvent !== 'object' || rawEvent === null) return false
+    target.events(rawEvent as Record<string, unknown>)
+    return true
+  })
   ipcMain.handle('remote:reply', async (_event, rawId: unknown, rawText: unknown) => {
     const id = typeof rawId === 'string' ? rawId : ''
     const text = typeof rawText === 'string' ? rawText : ''
@@ -506,6 +605,7 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
       }
       ipcMain.removeHandler('remote:status')
       ipcMain.removeHandler('remote:configure')
+      ipcMain.removeHandler('remote:event')
       ipcMain.removeHandler('remote:reply')
     }
   }

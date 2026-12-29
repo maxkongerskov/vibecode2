@@ -232,11 +232,18 @@ export interface RemoteStatus {
   lastError: string | null
 }
 
+export interface RemoteEvent {
+  sessionUpdate: string
+  [key: string]: unknown
+}
+
 export interface RemoteMessage {
   id: string
   chatId: string | null
   text: string
   sessionId: string | null
+  /** True when the HTTP caller (ACP streaming) wants live updates. */
+  stream?: boolean
 }
 
 export type McpTaskStatus = 'running' | 'completed' | 'failed' | 'cancelled'
@@ -371,7 +378,10 @@ export interface WorkspaceBridge {
   remoteStatus?(): Promise<RemoteStatus>
   remoteConfigure?(patch: Record<string, unknown>): Promise<RemoteStatus>
   remoteReply?(id: string, text: string): Promise<boolean>
+  remoteEvent?(id: string, event: RemoteEvent): Promise<boolean>
   onRemoteMessage?(listener: (message: RemoteMessage) => void): () => void
+  onRemoteCancel?(listener: (id: string) => void): () => void
+  onRemoteDecision?(listener: (payload: { requestId: string; decision: string }) => void): () => void
   listPlugins?(root: string): Promise<ProjectPlugin[]>
 }
 

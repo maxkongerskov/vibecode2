@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -173,6 +173,109 @@ describe('local remote API', () => {
     })
     const unknown = await call({ jsonrpc: '2.0', id: 4, method: 'nope', params: {} }, { authorization: `Bearer ${token}` })
     expect(await unknown.json()).toMatchObject({ id: 4, error: { code: -32601 } })
+    handlers.get('remote:configure')!({} as never, { enabled: false })
+    ipc.dispose()
+  })
+
+  it('streams ACP session updates, supports cancel/approval forwarding and lists stored sessions', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibecode2-acp-stream-'))
+    dirs.push(dir)
+    writeFileSync(
+      join(dir, 'sessions.json'),
+      JSON.stringify({
+        version: 1,
+        sessions: [
+          { id: 's-one', title: 'Alpha chat', projectRoot: '/tmp/alpha', workdir: '/tmp/alpha' }
+        ]
+      })
+    )
+    const { registerRemoteIpc } = await import('../src/main/remote-ipc')
+    const messages: Array<{ id: string; text: string; stream?: boolean }> = []
+    const channels: Array<{ channel: string; payload: unknown }> = []
+    const win = {
+      isDestroyed: () => false,
+      webContents: {
+        send: (channel: string, payload: { id: string; text: string; stream?: boolean }) => {
+          channels.push({ channel, payload })
+          if (channel === 'workspace:remote:message') messages.push(payload)
+        }
+      }
+    }
+    const ipc = registerRemoteIpc({ storeDir: dir, getWindow: () => win as never })
+    const port = await freePort()
+    const token = 'acp-stream-token-0123456789'
+    handlers.get('remote:configure')!({} as never, { enabled: true, port, token })
+    let running = false
+    for (let attempt = 0; attempt < 40 && !running; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      running = Boolean((handlers.get('remote:status')!({} as never) as { running: boolean }).running)
+    }
+    expect(running).toBe(true)
+    const call = (body: unknown, accept = 'application/json') =>
+      fetch(`http://127.0.0.1:${port}/acp`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept, authorization: `Bearer ${token}` },
+        body: JSON.stringify(body)
+      })
+
+    const listed = await call({ jsonrpc: '2.0', id: 1, method: 'session/list', params: {} })
+    expect(await listed.json()).toMatchObject({
+      id: 1,
+      result: { sessions: [{ sessionId: 's-one', title: 'Alpha chat', projectRoot: '/tmp/alpha' }] }
+    })
+
+    const streaming = await call({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'session/prompt',
+      params: { sessionId: 'vibecode2-active', prompt: [{ type: 'text', text: 'stream please' }] }
+    }, 'text/event-stream')
+    expect(streaming.status).toBe(200)
+    expect(streaming.headers.get('content-type')).toContain('text/event-stream')
+    const started = Date.now()
+    while (messages.length === 0 && Date.now() - started < 2000) await new Promise((resolve) => setTimeout(resolve, 15))
+    expect(messages[0]).toMatchObject({ text: 'stream please', stream: true })
+    const messageId = messages[0]!.id
+    expect(handlers.get('remote:event')!({} as never, messageId, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'live chunk' }
+    })).toBe(true)
+    await handlers.get('remote:reply')!({} as never, messageId, 'stream final')
+    const streamText = await streaming.text()
+    expect(streamText).toContain('event: session/update')
+    expect(streamText).toContain('"sessionUpdate":"agent_message_chunk"')
+    expect(streamText).toContain('"text":"live chunk"')
+    expect(streamText).toContain('event: result')
+    expect(streamText).toContain('"text":"stream final"')
+
+    // session/cancel routes back to the renderer request; session/approval forwards decisions.
+    const cancelPrompt = call({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'session/prompt',
+      params: { sessionId: 'vibecode2-active', prompt: [{ type: 'text', text: 'long task' }] }
+    })
+    const beforeCancel = messages.length
+    const waitStarted = Date.now()
+    while (messages.length === beforeCancel && Date.now() - waitStarted < 2000) await new Promise((resolve) => setTimeout(resolve, 15))
+    const cancel = await call({ jsonrpc: '2.0', id: 4, method: 'session/cancel', params: { sessionId: 'vibecode2-active' } })
+    expect(await cancel.json()).toMatchObject({ id: 4, result: { cancelled: true } })
+    expect(channels.some((entry) => entry.channel === 'workspace:remote:cancel')).toBe(true)
+    await handlers.get('remote:reply')!({} as never, messages[messages.length - 1]!.id, 'cancelled')
+    await cancelPrompt
+
+    const approval = await call({
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'session/approval',
+      params: { requestId: 'req-1', decision: 'once' }
+    })
+    expect(await approval.json()).toMatchObject({ id: 5, result: { delivered: true } })
+    expect(channels.find((entry) => entry.channel === 'workspace:remote:decision')?.payload).toEqual({
+      requestId: 'req-1',
+      decision: 'once'
+    })
+
     handlers.get('remote:configure')!({} as never, { enabled: false })
     ipc.dispose()
   })

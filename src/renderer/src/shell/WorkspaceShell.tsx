@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Button, useToast } from '@modules/design-system'
 import { shortWorktreeBranch } from '@modules/composer'
-import type { BackendKind, EngineReport, EngineSettings, PermissionRule } from '@modules/protocol'
+import type { ApprovalDecision, BackendKind, EngineReport, EngineSettings, PermissionRule } from '@modules/protocol'
 import type { BlockedEntry } from '@modules/permissions'
 import {
   DeskController,
@@ -188,6 +188,7 @@ export function WorkspaceShell() {
   // One live DeskController per chat for the whole shell lifetime: switching chats keeps
   // background turns running and their checkpoints flowing into the store.
   const desksRef = useRef(new Map<string, DeskController>())
+  const remoteActiveRef = useRef(new Map<string, DeskController>())
   const deskFor = useCallback(
     (sessionId: string): DeskController => {
       const existing = desksRef.current.get(sessionId)
@@ -304,7 +305,8 @@ export function WorkspaceShell() {
     })
   }
 
-  // Remote API / Telegram messages → active chat, replying to Telegram when done.
+  // Remote API / Telegram messages → active chat, replying when done. Streaming ACP
+  // requests also receive live session/update events derived from the desk transcript.
   useEffect(() => {
     const workspace = windowWorkspace()
     if (!workspace?.onRemoteMessage) return
@@ -318,8 +320,127 @@ export function WorkspaceShell() {
         return
       }
       const desk = deskFor(session.id)
-      void desk.send(message.text).then((result) => {
+      remoteActiveRef.current.set(message.id, desk)
+      const emit = (update: { sessionUpdate: string; [key: string]: unknown }): void => {
+        if (message.stream) void workspace.remoteEvent?.(message.id, update)
+      }
+      const seen = new Map<string, { kind: string; content?: string; state?: string; decision?: string; answer?: string }>()
+      for (const block of desk.getSnapshot().transcript.blocks) {
+        seen.set(block.id, {
+          kind: block.kind,
+          ...(block.kind === 'assistant' || block.kind === 'thinking' ? { content: block.content } : {}),
+          ...(block.kind === 'tool' ? { state: block.state, content: block.resultContent ?? '' } : {}),
+          ...(block.kind === 'approval' || block.kind === 'patch' ? { decision: block.decision } : {}),
+          ...(block.kind === 'question' ? { answer: block.answer } : {})
+        })
+      }
+      let lastPhase = desk.getSnapshot().instrument.phase
+      const sync = (): void => {
+        if (!message.stream) return
+        const snapshot = desk.getSnapshot()
+        for (const block of snapshot.transcript.blocks) {
+          const prev = seen.get(block.id)
+          if (block.kind === 'assistant') {
+            const previous = prev?.content ?? ''
+            if (block.content.length > previous.length) {
+              emit({
+                sessionUpdate: 'agent_message_chunk',
+                content: { type: 'text', text: block.content.slice(previous.length) }
+              })
+            }
+            seen.set(block.id, { kind: block.kind, content: block.content })
+          } else if (block.kind === 'thinking') {
+            const previous = prev?.content ?? ''
+            if (block.content.length > previous.length) {
+              emit({
+                sessionUpdate: 'agent_thought_chunk',
+                content: { type: 'text', text: block.content.slice(previous.length) }
+              })
+            }
+            seen.set(block.id, { kind: block.kind, content: block.content })
+          } else if (block.kind === 'tool') {
+            const status = block.state === 'error' ? 'failed' : block.state === 'ok' ? 'completed' : 'in_progress'
+            if (!prev) {
+              emit({
+                sessionUpdate: 'tool_call',
+                toolCallId: block.callId,
+                title: block.label || block.name,
+                kind: 'other',
+                status,
+                ...(block.arguments ? { rawInput: block.arguments } : {})
+              })
+            } else if (prev.state !== block.state || prev.content !== (block.resultContent ?? '')) {
+              emit({
+                sessionUpdate: 'tool_call_update',
+                toolCallId: block.callId,
+                title: block.label || block.name,
+                status,
+                ...(block.resultContent
+                  ? { content: [{ type: 'text', text: block.resultContent.slice(0, 4000) }] }
+                  : {})
+              })
+            }
+            seen.set(block.id, { kind: block.kind, state: block.state, content: block.resultContent ?? '' })
+          } else if (block.kind === 'approval') {
+            if (!prev) {
+              emit({
+                sessionUpdate: 'approval_requested',
+                approvalId: block.requestId,
+                toolName: block.toolName,
+                command: block.command ?? '',
+                detail: block.detail,
+                reason: block.reason
+              })
+            } else if (block.decision && prev.decision !== block.decision) {
+              emit({ sessionUpdate: 'approval_settled', approvalId: block.requestId, decision: block.decision })
+            }
+            seen.set(block.id, { kind: block.kind, decision: block.decision })
+          } else if (block.kind === 'patch') {
+            if (!prev) {
+              emit({
+                sessionUpdate: 'patch_requested',
+                patchId: block.requestId,
+                path: block.path,
+                diff: block.diff.slice(0, 12_000),
+                fileCount: block.fileCount
+              })
+            } else if (block.decision && prev.decision !== block.decision) {
+              emit({ sessionUpdate: 'patch_settled', patchId: block.requestId, decision: block.decision })
+            }
+            seen.set(block.id, { kind: block.kind, decision: block.decision })
+          } else if (block.kind === 'question') {
+            if (!prev) {
+              emit({
+                sessionUpdate: 'question_requested',
+                questionId: block.questionId,
+                question: block.question,
+                options: block.options
+              })
+            } else if (block.answer !== undefined && prev.answer !== block.answer) {
+              emit({ sessionUpdate: 'question_answered', questionId: block.questionId, answer: block.answer })
+            }
+            seen.set(block.id, { kind: block.kind, answer: block.answer })
+          }
+        }
+        const phase = snapshot.instrument.phase
+        if (phase !== lastPhase) {
+          lastPhase = phase
+          emit({ sessionUpdate: 'state', phase })
+        }
+      }
+      let unsubscribe = (): void => undefined
+      if (message.stream) unsubscribe = desk.subscribe(sync)
+      let finished = false
+      const release = (): void => {
+        if (finished) return
+        finished = true
+        unsubscribe()
+        remoteActiveRef.current.delete(message.id)
+      }
+      // Follow-ups while a turn is live steer instead of starting a second loop.
+      void desk.steer(message.text).then((result) => {
         if (!result.ok) {
+          release()
           void workspace.remoteReply?.(message.id, `VibeCode2 could not accept that: ${result.error ?? 'unknown error'}`)
           return
         }
@@ -330,16 +451,48 @@ export function WorkspaceShell() {
           const terminal = phase === 'done' || phase === 'error' || phase === 'interrupted'
           if (!terminal && Date.now() - started < 5 * 60_000) return
           window.clearInterval(timer)
+          sync()
+          release()
           const assistants = snapshot.transcript.blocks.filter((block) => block.kind === 'assistant')
           const last = assistants[assistants.length - 1] as { content?: string } | undefined
           const text = terminal
             ? last?.content?.trim() || (phase === 'error' ? snapshot.lastError ?? 'Turn failed.' : 'Done.')
             : 'Still working — check VibeCode2.'
           void workspace.remoteReply?.(message.id, text)
-        }, 500)
+        }, 120)
       })
     })
   }, [deskFor, ws.activeSessionId, ws.sessions])
+
+  // ACP session/cancel: stop whichever remote turn owns this request id.
+  useEffect(() => {
+    const workspace = windowWorkspace()
+    if (!workspace?.onRemoteCancel) return
+    return workspace.onRemoteCancel((id) => {
+      const desk = remoteActiveRef.current.get(id)
+      if (desk) void desk.stop()
+    })
+  }, [])
+
+  // ACP session/approval: answer the matching approval or patch row on the live desk.
+  useEffect(() => {
+    const workspace = windowWorkspace()
+    if (!workspace?.onRemoteDecision) return
+    return workspace.onRemoteDecision((payload) => {
+      for (const desk of desksRef.current.values()) {
+        for (const block of desk.getSnapshot().transcript.blocks) {
+          if (block.kind === 'approval' && block.requestId === payload.requestId && block.decision === undefined) {
+            void desk.approve(payload.requestId, payload.decision as ApprovalDecision)
+            return
+          }
+          if (block.kind === 'patch' && block.requestId === payload.requestId && block.decision === undefined) {
+            void desk.approvePatch(payload.requestId, payload.decision === 'rejectAll' ? 'rejectAll' : 'acceptAll')
+            return
+          }
+        }
+      }
+    })
+  }, [])
 
   // ⌘K / Ctrl-K opens the command palette from anywhere in the shell.
   useEffect(() => {
