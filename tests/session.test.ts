@@ -574,6 +574,52 @@ describe('DeskController turns', () => {
   })
 })
 
+describe('portable history', () => {
+  it('keeps the latest history and modes through local → cloud → local without an intervening turn', async () => {
+    const bridge = new FakeBridge()
+    const ctrl = makeController(bridge)
+    const history = JSON.stringify([{ role: 'system', content: '[Compacted: old]' },
+      { role: 'assistant', toolCalls: [{ id: 'c', name: 'read_file', arguments: '{}' }] },
+      { role: 'tool', toolCallID: 'c', content: 'data' }])
+    await ctrl.connect({ projectRoot: PROJECT, backend: CUSTOM, history,
+      modes: { permission: 'edit', focus: true, think: 'high', verbose: 'verbose' } })
+    for (const backend of [{ kind: 'openai' } as const, CUSTOM]) {
+      await ctrl.connect({ projectRoot: PROJECT, backend, preserveTranscript: true })
+      expect(bridge.starts.at(-1)).toMatchObject({ history, permission: 'edit', effort: 'high' })
+      expect(ctrl.getSnapshot().engineHistory).toBe(history)
+    }
+    await ctrl.connect({ projectRoot: '/tmp/new-project', backend: CUSTOM })
+    expect(bridge.starts.at(-1)?.history).toBeUndefined()
+    ctrl.dispose()
+  })
+
+  it('keeps live approvals and questions on the current sidecar until settlement and uses the final snapshot', async () => {
+    const bridge = new FakeBridge()
+    const ctrl = makeController(bridge)
+    await ctrl.connect({ projectRoot: PROJECT, backend: CUSTOM, history: '[]' })
+    bridge.emit(event('turn.started', { turnId: 'turn-1' }),
+      event('approval.requested', { id: 'a', toolName: 'run_shell', reason: 'run', detail: 'ls' }),
+      event('question.asked', { id: 'q', question: 'Which?', options: ['one'] }))
+    const switched = ctrl.connect({ projectRoot: PROJECT, backend: { kind: 'openai' }, history: '[]', preserveTranscript: true })
+    expect(bridge.ofType('close')).toHaveLength(0)
+    const reload = makeController(new FakeBridge())
+    await reload.connect({ projectRoot: PROJECT, backend: CUSTOM, history: '[]', restoreBlocks: ctrl.getSnapshot().transcript.blocks })
+    expect(reload.getSnapshot().transcript.blocks.filter(b => b.kind === 'approval' || b.kind === 'question'))
+      .toMatchObject([{ requestId: 'a' }, { questionId: 'q' }])
+    reload.dispose()
+    await ctrl.approve('a', 'once')
+    await ctrl.answer('q', 'one')
+    const messages = JSON.stringify([{ role: 'assistant', content: 'done' }])
+    bridge.emit(event('session.history', { messages }), event('turn.finished', { reason: 'stop' }))
+    expect(await switched).toBe(true)
+    expect(bridge.starts[1]?.history).toBe(messages)
+    const blocks = ctrl.getSnapshot().transcript.blocks
+    expect(blocks.filter(b => b.kind === 'approval')).toMatchObject([{ decision: 'once' }])
+    expect(blocks.filter(b => b.kind === 'question')).toMatchObject([{ answer: 'one' }])
+    ctrl.dispose()
+  })
+})
+
 describe('DeskController context compaction', () => {
   it('sends context.compact between turns and surfaces a rejection', async () => {
     const bridge = new FakeBridge()

@@ -347,6 +347,7 @@ export class DeskController {
   private unsubscribers: Array<() => void> = []
   private commandChain: Promise<void> = Promise.resolve()
   private connectKey: string | null = null
+  private deferredSwitch?: { input: DeskConnectInput; resolve: (ok: boolean) => void }
   private connectPromise: Promise<boolean> | null = null
 
   constructor(options: DeskControllerOptions = {}) {
@@ -416,6 +417,8 @@ export class DeskController {
 
   /** Unsubscribe from engine events (the session itself is closed separately). */
   dispose(): void {
+    this.deferredSwitch?.resolve(false)
+    this.deferredSwitch = undefined
     for (const unsubscribe of this.unsubscribers) unsubscribe()
     this.unsubscribers = []
     this.attached = false
@@ -458,8 +461,17 @@ export class DeskController {
       input.rules ?? null,
       input.engine ?? null
     ])
+    this.deferredSwitch?.resolve(false)
+    this.deferredSwitch = undefined
     if (this.connectKey === key && this.connectPromise && (this.state.status === 'ready' || this.state.status === 'connecting')) {
       return this.connectPromise
+    }
+    // A live reviewer belongs to its original sidecar. Keep it reachable until
+    // the last session.history and turn.finished have arrived.
+    const sendingToCurrentRoot = this.state.instrument.phase === 'sending' && input.projectRoot === this.state.projectRoot
+    if (input.preserveTranscript && this.state.status === 'ready' &&
+        (this.state.transcript.running || sendingToCurrentRoot || this.state.contextCompacting)) {
+      return new Promise(resolve => { this.deferredSwitch = { input, resolve } })
     }
     // Reconnect: close the session we already opened before starting another.
     if (this.state.status === 'ready' && this.state.sessionId !== null) {
@@ -479,7 +491,9 @@ export class DeskController {
     if (!bridge) return false
     const epoch = ++this.connectEpoch
     const modesKey = input.modesKey ?? input.projectRoot
-    const stored = input.modes ?? (input.resetModes ? { ...DEFAULT_MODES } : loadModes(this.storage, modesKey))
+    const continuing = input.preserveTranscript && this.state.modesKey === modesKey
+    const history = input.history ?? (continuing ? this.state.engineHistory ?? undefined : undefined)
+    const stored = input.modes ?? (continuing ? this.state.modes : input.resetModes ? { ...DEFAULT_MODES } : loadModes(this.storage, modesKey))
     const restored =
       input.restoreBlocks !== undefined
         ? hydrateTranscript(input.restoreBlocks)
@@ -506,11 +520,11 @@ export class DeskController {
       capabilities: null,
       transcript: restored,
       instrument: createInstrument(),
-      queued: null,
+      queued: continuing ? this.state.queued : null,
       pendingSteer: null,
       contextCompacting: false,
       lastError: null,
-      engineHistory: null
+      engineHistory: history ?? null
     })
     if (input.resetModes) saveModes(this.storage, modesKey, stored)
 
@@ -551,7 +565,7 @@ export class DeskController {
       ...(modeFields.effort !== undefined ? { effort: modeFields.effort } : {}),
       ...((input.rules ?? []).length > 0 ? { rules: input.rules } : {}),
       ...(input.engine ? { engine: input.engine } : {}),
-      ...(input.history !== undefined ? { history: input.history } : {}),
+      ...(history !== undefined ? { history } : {}),
       ...(input.mainCheckout !== undefined ? { mainCheckout: input.mainCheckout } : {})
     }
     const started: DeskStartResult = await bridge.start(startInput)
@@ -700,6 +714,7 @@ export class DeskController {
       const message = result.message ?? result.code ?? 'Could not send the message'
       const instrument = applyInstrumentEvent(this.state.instrument, { type: 'turn.error', description: message }, this.now())
       this.set({ instrument, lastError: message })
+      this.resumeSwitch()
       return { ok: false, error: message }
     }
     // A turn the engine accepted proves the connection is live too.
@@ -817,6 +832,7 @@ export class DeskController {
       ...(trimmedFocus ? { focus: trimmedFocus } : {})
     })
     this.set({ contextCompacting: false })
+    this.resumeSwitch()
     if (!result.ok) {
       this.set({ lastError: result.message ?? result.code ?? 'Could not compact the conversation' })
       return false
@@ -894,6 +910,18 @@ export class DeskController {
     )
   }
 
+  private resumeSwitch(): boolean {
+    const pending = this.deferredSwitch
+    if (!pending) return false
+    this.deferredSwitch = undefined
+    const input = { ...pending.input, history: this.state.engineHistory ?? pending.input.history }
+    void this.connect(input).then(ok => {
+      pending.resolve(ok)
+      if (ok) this.drainQueue()
+    }, () => pending.resolve(false))
+    return true
+  }
+
   private drainQueue(): void {
     const next = this.state.queued
     if (next === null || this.state.status !== 'ready' || isInstrumentActive(this.state.instrument)) return
@@ -931,7 +959,7 @@ export class DeskController {
       const draft = blockedFromToolResult(event.invocation.name, event.invocation.arguments, event.result.content)
       if (draft) this.recordBlocked(draft)
     }
-    if (event.type === 'turn.finished') this.drainQueue()
+    if (event.type === 'turn.finished' && !this.resumeSwitch()) this.drainQueue()
   }
 
   /** The pending steer clears once its user message arrives or the turn ends. */
@@ -944,6 +972,8 @@ export class DeskController {
   }
 
   private handleExit(info: DeskExitInfo): void {
+    this.deferredSwitch?.resolve(false)
+    this.deferredSwitch = undefined
     if (this.state.status !== 'ready') return
     const detail = info.reason ?? `code ${info.code ?? 'null'}${info.signal ? `, signal ${info.signal}` : ''}`
     this.set({ status: 'error', error: `The engine stopped unexpectedly (${detail})`, pendingSteer: null })

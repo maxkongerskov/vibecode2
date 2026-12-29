@@ -1624,6 +1624,32 @@ describe('sidecar security layers', () => {
     }
   })
 
+  it('portable history preserves parallel calls and a compaction boundary across two sidecar launches', async () => {
+    const calls = ['one', 'two'].map(id => ({ id, type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: id }) } }))
+    let history = JSON.stringify([
+      { role: 'user', content: 'INACTIVE_PREFIX' }, { role: 'system', content: '[Compacted: SUMMARY_MARKER]' },
+      { role: 'user', content: [{ type: 'text', text: 'inspect files' }] },
+      { role: 'assistant', content: null, tool_calls: calls },
+      ...calls.map(c => ({ role: 'tool', tool_call_id: c.id, content: 'output-' + c.id })),
+      { role: 'assistant', content: 'Read both.' }
+    ])
+    for (const model of ['local-small', 'frontier-70b']) {
+      const s = await startScenario([{ chunks: [{ content: 'Done.' }, { finish: 'stop' }] }], 'build', undefined, { history, model: { id: model } })
+      try {
+        await runTurn(s.client, 3, 'Recall previous outputs')
+        const request = JSON.stringify(s.mock.requests[0]?.body)
+        expect(request).not.toContain('INACTIVE_PREFIX')
+        expect(request.match(/SUMMARY_MARKER/g)).toHaveLength(1)
+        for (const call of calls) expect(request.match(new RegExp(`output-${call.id}`, 'g'))).toHaveLength(1)
+        history = s.client.transcript.find(m => m.type === 'session.history')!.messages
+        const saved = JSON.parse(history) as Array<{ content: string; toolCalls: { id: string }[]; toolCallID?: string }>
+        expect(saved[0]?.content).toBe('INACTIVE_PREFIX')
+        expect(saved[3]?.toolCalls.map(c => c.id)).toEqual(['one', 'two'])
+        expect(saved.flatMap(m => m.toolCallID ?? [])).toEqual(['one', 'two'])
+      } finally { await s.finish() }
+    }
+  })
+
   it('restores exact engine history from session.start.history so a relaunch remembers', async () => {
     const firstScript = [
       {

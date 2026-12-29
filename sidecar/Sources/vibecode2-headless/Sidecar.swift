@@ -255,25 +255,22 @@ actor Sidecar {
         }
         settings = engine.applying(to: settings)
 
-        var restoredMessages: [ChatMessage] = []
-        if let raw = request.history, !raw.isEmpty {
-            do {
-                restoredMessages = try JSONDecoder().decode([ChatMessage].self, from: Data(raw.utf8))
-            } catch {
-                try? FileManager.default.removeItem(at: scratch)
-                sendError(replyTo, .bad_request, "history is not a valid AgentCore ChatMessage array")
-                return
-            }
+        guard let history = try? PortableHistory(request.history) else {
+            try? FileManager.default.removeItem(at: scratch)
+            sendError(replyTo, .bad_request, "history is not a valid AgentCore ChatMessage array or has unpaired tools")
+            return
         }
 
         var model = request.model
         model.id = modelId
         let conversation = Conversation(
             title: "VibeCode2 session",
-            messages: restoredMessages,
+            messages: history.messages,
             modelID: modelId,
             projectRoot: rootURL,
-            worktreeOptOut: true)
+            worktreeOptOut: true,
+            pendingPostCompactRestoration: history.pendingRestoration,
+            compactionBoundaryMessageId: history.boundary)
 
         session = LiveSession(
             id: request.sessionId,
@@ -633,10 +630,7 @@ actor Sidecar {
         outbox.send(ProtocolV0.ContextCompactedEvent(
             summaryPreview: String(summaryText.prefix(240)),
             droppedMessages: result.droppedCount))
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        if let data = try? encoder.encode(live.conversation.messages),
-           let json = String(data: data, encoding: .utf8) {
+        if let json = try? PortableHistory.encode(live.conversation) {
             outbox.send(ProtocolV0.SessionHistoryEvent(messages: json))
         }
         ack(replyTo)
@@ -785,13 +779,8 @@ actor Sidecar {
         // user.message the instant it sees turn.finished must never race turn_active.
         let recorded = emitter.finishedReason
         finishTurn(turnId: turnId, conversation: nextConversation)
-        if let live = session {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys]
-            if let data = try? encoder.encode(live.conversation.messages),
-               let json = String(data: data, encoding: .utf8) {
-                emitter.emit(ProtocolV0.SessionHistoryEvent(messages: json))
-            }
+        if let live = session, let json = try? PortableHistory.encode(live.conversation) {
+            emitter.emit(ProtocolV0.SessionHistoryEvent(messages: json))
         }
         if let recorded {
             emitter.emit(ProtocolV0.TurnFinishedEvent(reason: recorded))

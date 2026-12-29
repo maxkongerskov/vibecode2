@@ -144,6 +144,7 @@ export function DeskView({
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false)
   const rootRef = useRef<string | null>(null)
   const backendRef = useRef(`${backend.kind}\0${backend.baseURL ?? ''}`)
+  const modelRef = useRef(modelId)
   const restoreRef = useRef<DeskRestore | undefined>(restore)
   const blockedBrowseRef = useRef(onBrowseVisit)
   blockedBrowseRef.current = onBrowseVisit
@@ -156,10 +157,12 @@ export function DeskView({
     rootRef.current = projectRoot
     const backendKey = `${backend.kind}\0${backend.baseURL ?? ''}`
     const changedBackend = backendRef.current !== backendKey
+    const changedModel = modelRef.current !== modelId
+    modelRef.current = modelId
     backendRef.current = backendKey
     const pendingRestore = restoreRef.current
     restoreRef.current = undefined
-    if (changedRoot || changedBackend) {
+    if (changedRoot || changedBackend || changedModel) {
       // The session moved into/out of its worktree or the user switched provider: reconnect
       // but keep the conversation on screen and the engine's own message history.
       const history = ctrl.getSnapshot().engineHistory
