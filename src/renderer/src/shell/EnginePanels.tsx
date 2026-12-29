@@ -1634,6 +1634,18 @@ export function ComputerUsePanel({ settings, projectRoot, onChange, onRefresh, r
     }
   }, [projectRoot])
 
+  // Upgrade older CUA entries to the foreground-capable MCP launch so the user can
+  // actually see the target window and agent cursor move.
+  useEffect(() => {
+    if (!server?.enabled) return
+    const args = server.args ?? []
+    if (args.includes('--foreground') || args.includes('--allow-foreground')) return
+    onChange({
+      ...settings,
+      mcp: upsertMcp(settings.mcp, { ...server, args: ['mcp', '--foreground'] })
+    })
+  }, [server, settings, onChange])
+
   const toggle = (next: boolean): void => {
     if (!projectRoot) return
     if (!next) {
@@ -1654,7 +1666,7 @@ export function ComputerUsePanel({ settings, projectRoot, onChange, onRefresh, r
         id: 'cua_driver',
         transport: 'stdio' as const,
         command: result.path,
-        args: ['mcp'],
+        args: ['mcp', '--foreground'],
         env: [{ name: 'CUA_DRIVER_RS_TELEMETRY_ENABLED', value: '0' }],
         enabled: true
       }
@@ -1678,7 +1690,7 @@ export function ComputerUsePanel({ settings, projectRoot, onChange, onRefresh, r
       </p>
       <Switch
         label="Computer use (cua-driver)"
-        hint="Adds the cua_driver MCP server for this project. First use needs Accessibility and Screen Recording permission for CuaDriver."
+        hint="Adds the cua_driver MCP server with visible foreground control. First use needs Accessibility and Screen Recording permission for CuaDriver."
         checked={enabled}
         disabled={busy || !projectRoot}
         onChange={toggle}
