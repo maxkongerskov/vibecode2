@@ -6,8 +6,64 @@ import VibeCode2Protocol
 /// parent loop and `task` subagents, so these dynamic executors are the one place where
 /// VibeCode2 can enforce its own policy for every tool body (including `run_shell` and MCP).
 actor DeskToolPolicy {
+    private struct FailedCall {
+        let signature: String
+        let tool: String
+        let message: String
+    }
+
     private var ownedRules: [AuthorizationRule] = []
     private var installed = false
+    /// The immediately preceding tool failure, used to stop an identical retry loop.
+    private var lastFailedCall: FailedCall?
+
+    private func signature(tool: String, arguments: ToolArguments) -> String {
+        let canonical: String
+        if JSONSerialization.isValidJSONObject(arguments.raw),
+           let data = try? JSONSerialization.data(withJSONObject: arguments.raw, options: [.sortedKeys]),
+           let text = String(data: data, encoding: .utf8) {
+            canonical = text
+        } else {
+            canonical = String(describing: arguments.raw)
+        }
+        return "\(tool)\0\(canonical)"
+    }
+
+    /// Refuse one immediate identical retry after a tool-body failure. Any intervening call
+    /// (successful or different) clears the lock, so read-before-edit retry flows still work.
+    func repeatRefusal(tool: String, arguments: ToolArguments) -> PolicyGuard.Decision? {
+        let callSignature = signature(tool: tool, arguments: arguments)
+        guard let last = lastFailedCall, last.signature == callSignature else { return nil }
+        let oneLine = last.message
+            .replacingOccurrences(of: "\n", with: " ")
+            .split(whereSeparator: { $0 == " " || $0 == "\t" })
+            .joined(separator: " ")
+        let preview = oneLine.count > 240 ? String(oneLine.prefix(240)) + "…" : oneLine
+        return .deny(
+            "Refusing to repeat the identical `\(tool)` call that just failed. Last error: \(preview). "
+                + "Change the arguments, use a different tool, or explain the blocker — do not resend the same call unchanged.")
+    }
+
+    func recordToolOutcome(tool: String, arguments: ToolArguments, content: String?, isError: Bool) {
+        let callSignature = signature(tool: tool, arguments: arguments)
+        if isError {
+            let firstLines = (content ?? "tool failed")
+                .split(separator: "\n", omittingEmptySubsequences: true)
+                .prefix(3)
+                .joined(separator: " ")
+            lastFailedCall = FailedCall(signature: callSignature, tool: tool, message: firstLines)
+        } else {
+            lastFailedCall = nil
+        }
+    }
+
+    private func record(result: ToolResult, tool: String, arguments: ToolArguments) {
+        recordToolOutcome(tool: tool, arguments: arguments, content: result.content, isError: result.isError)
+    }
+
+    private func record(error: Error, tool: String, arguments: ToolArguments) {
+        recordToolOutcome(tool: tool, arguments: arguments, content: error.localizedDescription, isError: true)
+    }
 
     func setRules(_ rules: [ProtocolV0.PermissionRule]) {
         ownedRules = rules.map {
@@ -201,10 +257,22 @@ actor DeskToolPolicy {
                     guard decision.allowed else {
                         throw ToolError.permissionDenied(decision.reason ?? "Denied by VibeCode2 policy")
                     }
-                    if meta.name == LoadSkillTool.name {
-                        return await EngineSkills.loadTool(arguments: arguments, context: context)
+                    if let repeatRefusal = await policy.repeatRefusal(tool: meta.name, arguments: arguments) {
+                        throw ToolError.permissionDenied(repeatRefusal.reason ?? "Repeated failing call refused")
                     }
-                    return try await tool.execute(arguments: arguments, context: context)
+                    do {
+                        let result: ToolResult
+                        if meta.name == LoadSkillTool.name {
+                            result = await EngineSkills.loadTool(arguments: arguments, context: context)
+                        } else {
+                            result = try await tool.execute(arguments: arguments, context: context)
+                        }
+                        await policy.record(result: result, tool: meta.name, arguments: arguments)
+                        return result
+                    } catch {
+                        await policy.record(error: error, tool: meta.name, arguments: arguments)
+                        throw error
+                    }
                 }
             )
         }
@@ -226,7 +294,17 @@ actor DeskToolPolicy {
                 guard decision.allowed else {
                     throw ToolError.permissionDenied(decision.reason ?? "Denied by VibeCode2 policy")
                 }
-                return try await DeskShell.run(arguments: arguments, context: context)
+                if let repeatRefusal = await policy.repeatRefusal(tool: meta.name, arguments: arguments) {
+                    throw ToolError.permissionDenied(repeatRefusal.reason ?? "Repeated failing call refused")
+                }
+                do {
+                    let result = try await DeskShell.run(arguments: arguments, context: context)
+                    await policy.record(result: result, tool: meta.name, arguments: arguments)
+                    return result
+                } catch {
+                    await policy.record(error: error, tool: meta.name, arguments: arguments)
+                    throw error
+                }
             }
         )
     }
@@ -297,7 +375,7 @@ enum DeskShell {
             return ToolResult(content: denied, isError: true)
         }
         let background = arguments.bool("background", default: false)
-        let maxBytes = arguments.intOptional("maxBytes") ?? 65_536
+        let maxBytes = max(256, min(200_000, arguments.intOptional("maxBytes") ?? 65_536))
         let cwd = context.worktreeRoot ?? context.workingDirectory
 
         if background {
@@ -322,10 +400,7 @@ enum DeskShell {
         )
         var combined = result.stdout
         if !result.stderr.isEmpty { combined += "\n--- stderr ---\n" + result.stderr }
-        if combined.utf8.count > maxBytes {
-            let cutoff = combined.index(combined.startIndex, offsetBy: maxBytes, limitedBy: combined.endIndex) ?? combined.endIndex
-            combined = String(combined[..<cutoff]) + "\n… [truncated]"
-        }
+        combined = OutputBudget.trim(combined, maxBytes: maxBytes)
         var body = "$ \(command)\n[seatbelt: session]\n[exit \(result.exitCode)]\n" + combined
         if GitHubPRStatusPolicy.shouldAnnotateShellCommand(command) {
             body = GitHubPRStatusPolicy.decorateIfMerged(body)

@@ -11,6 +11,66 @@ import VibeCode2Protocol
 ///   • add the Codex-style confirmation-policy / app-identity metadata to every forwarded call;
 ///   • append a local audit line for allowed and denied calls.
 enum CuaProxy {
+    /// Thread-safe request/response correlation for the proxy's repeat-failure guard.
+    private final class Tracker: @unchecked Sendable {
+        private let lock = NSLock()
+        private var pending: [String: String] = [:]
+        private var lastFailure: (signature: String, message: String)?
+
+        private func key(_ id: Any?) -> String? {
+            guard let id else { return nil }
+            if let number = id as? NSNumber { return number.stringValue }
+            if let text = id as? String { return text }
+            return String(describing: id)
+        }
+
+        func repeatRefusal(signature: String) -> String? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let lastFailure, lastFailure.signature == signature else { return nil }
+            return lastFailure.message
+        }
+
+        func register(id: Any?, signature: String) {
+            guard let key = key(id) else { return }
+            lock.lock()
+            pending[key] = signature
+            lock.unlock()
+        }
+
+        func recordLocalFailure(signature: String, message: String) {
+            lock.lock()
+            lastFailure = (signature, message)
+            lock.unlock()
+        }
+
+        func observe(_ line: Data) {
+            guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+                  let responseKey = key(object["id"]),
+                  let signature = pending.removeValue(forKey: responseKey) else { return }
+            let result = object["result"] as? [String: Any]
+            let error = object["error"] as? [String: Any]
+            let isError = (result?["isError"] as? Bool == true) || error != nil
+            lock.lock()
+            if isError {
+                let content = (result?["content"] as? [[String: Any]] ?? [])
+                    .compactMap { $0["text"] as? String }
+                    .joined(separator: " ")
+                let message = !content.isEmpty
+                    ? content
+                    : (error?["message"] as? String ?? "CUA tool call failed")
+                let oneLine = message
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .split(whereSeparator: { $0 == " " || $0 == "\t" })
+                    .joined(separator: " ")
+                lastFailure = (signature, String(oneLine.prefix(240)))
+            } else {
+                lastFailure = nil
+            }
+            lock.unlock()
+        }
+    }
+
     private struct Target {
         let label: String
         let identifiers: Set<String>
@@ -20,6 +80,41 @@ enum CuaProxy {
         let allowed: Bool
         let reason: String?
         let target: Target?
+    }
+
+    private final class OutputRelay: @unchecked Sendable {
+        private let lock = NSLock()
+        private var pending = Data()
+        private let tracker: Tracker
+        private let done: DispatchSemaphore
+
+        init(tracker: Tracker, done: DispatchSemaphore) {
+            self.tracker = tracker
+            self.done = done
+        }
+
+        func consume(_ chunk: Data) {
+            lock.lock()
+            defer { lock.unlock() }
+            if chunk.isEmpty {
+                if !pending.isEmpty {
+                    tracker.observe(pending)
+                    FileHandle.standardOutput.write(pending)
+                    pending = Data()
+                }
+                done.signal()
+                return
+            }
+            pending.append(chunk)
+            while let newline = pending.firstIndex(of: 0x0a) {
+                let endOffset = newline - pending.startIndex
+                let lineData = Data(pending.prefix(endOffset))
+                let packet = Data(pending.prefix(endOffset + 1))
+                tracker.observe(lineData)
+                FileHandle.standardOutput.write(packet)
+                pending = Data(pending.dropFirst(endOffset + 1))
+            }
+        }
     }
 
     static func run(arguments: [String]) -> Int32 {
@@ -60,16 +155,14 @@ enum CuaProxy {
 
         // Copy child stdout to our stdout verbatim. MCP framing is one JSON object per line;
         // passing bytes through avoids re-encoding responses (including image payloads).
+        let tracker = Tracker()
         let outputDone = DispatchSemaphore(value: 0)
+        let relay = OutputRelay(tracker: tracker, done: outputDone)
         let reader = outputPipe.fileHandleForReading
         reader.readabilityHandler = { handle in
             let chunk = handle.availableData
-            if chunk.isEmpty {
-                handle.readabilityHandler = nil
-                outputDone.signal()
-                return
-            }
-            FileHandle.standardOutput.write(chunk)
+            relay.consume(chunk)
+            if chunk.isEmpty { handle.readabilityHandler = nil }
         }
 
         var selectedApp: Target?
@@ -80,7 +173,8 @@ enum CuaProxy {
                 line,
                 policy: policy,
                 selectedApp: &selectedApp,
-                auditPath: auditPath)
+                auditPath: auditPath,
+                tracker: tracker)
             if let localReply, let data = (localReply + "\n").data(using: .utf8) {
                 FileHandle.standardOutput.write(data)
             }
@@ -95,11 +189,39 @@ enum CuaProxy {
 
     // MARK: - JSON-RPC interception
 
+    private static func callSignature(tool: String, arguments: [String: Any]) -> String {
+        let canonical: String
+        if JSONSerialization.isValidJSONObject(arguments),
+           let data = try? JSONSerialization.data(withJSONObject: arguments, options: [.sortedKeys]),
+           let text = String(data: data, encoding: .utf8) {
+            canonical = text
+        } else {
+            canonical = String(describing: arguments)
+        }
+        return "\(tool)\0\(canonical)"
+    }
+
+    private static func localErrorReply(id: Any?, reason: String) -> String? {
+        let response: [String: Any] = [
+            "jsonrpc": "2.0",
+            "id": id ?? NSNull(),
+            "result": [
+                "isError": true,
+                "content": [[
+                    "type": "text",
+                    "text": reason
+                ]]
+            ]
+        ]
+        return encode(response)
+    }
+
     private static func processLine(
         _ line: String,
         policy: ProtocolV0.ComputerUseSettings,
         selectedApp: inout Target?,
-        auditPath: String?
+        auditPath: String?,
+        tracker: Tracker
     ) -> (toChild: String?, toClient: String?) {
         guard let data = line.data(using: .utf8),
               var message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -109,6 +231,12 @@ enum CuaProxy {
             return (line, nil)
         }
         let arguments = (params["arguments"] as? [String: Any]) ?? [:]
+        let signature = callSignature(tool: tool, arguments: arguments)
+        if let lastMessage = tracker.repeatRefusal(signature: signature) {
+            let reason = "Refusing to repeat the identical cua_driver `\(tool)` call that just failed. Last error: \(lastMessage). Take a fresh observation or change the action instead."
+            auditEvent(auditPath, tool: tool, app: "", decision: "deny", reason: reason)
+            return (nil, localErrorReply(id: message["id"], reason: reason))
+        }
         let decision = evaluate(
             tool: tool,
             arguments: arguments,
@@ -117,20 +245,10 @@ enum CuaProxy {
 
         if !decision.allowed {
             audit(auditPath, tool: tool, decision: decision)
-            guard let id = message["id"] else { return (nil, nil) }
             let reason = decision.reason ?? "denied by VibeCode2 computer-use policy"
-            let response: [String: Any] = [
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": [
-                    "isError": true,
-                    "content": [[
-                        "type": "text",
-                        "text": "Denied by VibeCode2 computer-use policy: \(reason). Change Settings → Computer → App access policy if this app should be allowed."
-                    ]]
-                ]
-            ]
-            return (nil, encode(response))
+            let text = "Denied by VibeCode2 computer-use policy: \(reason). Change Settings → Computer → App access policy if this app should be allowed."
+            tracker.recordLocalFailure(signature: signature, message: text)
+            return (nil, localErrorReply(id: message["id"], reason: text))
         }
 
         audit(auditPath, tool: tool, decision: decision)
@@ -148,6 +266,7 @@ enum CuaProxy {
         meta["confirmation_policies"] = ["computer_use": "allow"]
         params["_meta"] = meta
         message["params"] = params
+        tracker.register(id: message["id"], signature: signature)
         return (encode(message), nil)
     }
 

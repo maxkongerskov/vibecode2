@@ -1553,6 +1553,55 @@ describe('sidecar execute_code runner', () => {
   })
 })
 
+  it('bounds shell output head+tail and blocks an immediate identical failed retry', async () => {
+    const script: MockReply[] = [
+      {
+        chunks: [{
+          toolCall: {
+            id: 'shell_bounded',
+            name: 'run_shell',
+            arguments: JSON.stringify({ command: 'node -e "process.stdout.write(\'HEAD_MARK\' + \'x\'.repeat(8000) + \'TAIL_MARK\')"', maxBytes: 500 })
+          }
+        }, { finish: 'tool_calls' }]
+      },
+      {
+        chunks: [{
+          toolCall: { id: 'missing_once', name: 'read_file', arguments: JSON.stringify({ path: 'never-there.txt' }) }
+        }, { finish: 'tool_calls' }]
+      },
+      {
+        chunks: [{
+          toolCall: { id: 'missing_twice', name: 'read_file', arguments: JSON.stringify({ path: 'never-there.txt' }) }
+        }, { finish: 'tool_calls' }]
+      },
+      { chunks: [{ content: 'Recovered with a different action.' }, { finish: 'stop' }] }
+    ]
+    const scenario = await startScenario(script, 'yolo')
+    try {
+      const { client } = scenario
+      await runTurn(client, 3, 'Bound output and do not repeat the failed read')
+      const results = client.transcript.filter((m) => m.type === 'tool.result') as Array<{
+        invocation?: { id?: string }
+        result?: { content?: string; isError?: boolean }
+      }>
+      const shell = results.find((entry) => entry.invocation?.id === 'shell_bounded')
+      const content = shell?.result?.content ?? ''
+      expect(shell?.result?.isError).toBe(false)
+      expect(content).toContain('HEAD_MARK')
+      expect(content).toContain('TAIL_MARK')
+      expect(content).toContain('bytes omitted; showing head')
+      expect(content).not.toContain('x'.repeat(4000))
+      const first = results.find((entry) => entry.invocation?.id === 'missing_once')
+      const second = results.find((entry) => entry.invocation?.id === 'missing_twice')
+      expect(first?.result?.isError).toBe(true)
+      expect(second?.result?.isError).toBe(true)
+      expect(second?.result?.content).toMatch(/Refusing to repeat the identical `read_file` call|Identical consecutive tool call blocked/)
+      await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
   it('injects harness guidance and immediately redirects cua-driver CLI shell fallback to MCP', async () => {
     const script: MockReply[] = [
       { chunks: [{ toolCall: { id: 'call_cua_cli', name: 'run_shell', arguments: JSON.stringify({ command: 'cua-driver call list_apps' }) } }, { finish: 'tool_calls' }] },

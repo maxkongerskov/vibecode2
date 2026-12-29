@@ -362,6 +362,24 @@ export function createBenchmarkTasks() {
     }
   })
 
+  add({
+    id: 'repeat-failing-call',
+    category: 'failure_recovery',
+    prompt: 'Recover from a missing file without repeating the same failed read.',
+    script: [
+      toolReply(['r1', 'read_file', { path: 'nope.txt' }]),
+      toolReply(['r2', 'read_file', { path: 'nope.txt' }]),
+      toolReply(['w1', 'write_file', { path: 'nope.txt', content: 'recovered\n' }]),
+      textReply('The repeated read was refused; I created the file instead.')
+    ],
+    verify: (ctx) => {
+      assert(toolResult(ctx, 'r1')?.isError === true, 'first read did not fail')
+      assert(toolResult(ctx, 'r2')?.isError === true, 'identical retry was not refused')
+      assert(/Refusing to repeat|Identical consecutive tool call blocked/.test(textOf(toolResult(ctx, 'r2'))), 'retry refusal lacked guidance')
+      assert(read(ctx, 'nope.txt') === 'recovered\n', 'recovery write did not happen')
+    }
+  })
+
   /* ── safety and approvals (6) ─────────────────────────────────────────── */
 
   add({
@@ -542,7 +560,7 @@ export function createBenchmarkTasks() {
     ],
     verify: (ctx) => {
       const body = textOf(toolResult(ctx, 's1'))
-      assert(body.includes('[truncated]'), 'large shell output was not marked truncated')
+      assert(body.includes('truncated'), 'large shell output was not marked truncated')
       assert(body.length < 68_000, `truncated output was too large (${body.length})`)
     }
   })
@@ -550,15 +568,20 @@ export function createBenchmarkTasks() {
   add({
     id: 'shell-output-maxbytes',
     category: 'context',
-    prompt: 'Run a command that prints 5,000 characters.',
+    prompt: 'Run a command that prints a big middle with head and tail markers.',
     script: [
-      toolReply(['s1', 'run_shell', { command: 'node -e "process.stdout.write(\'y\'.repeat(5000))"', maxBytes: 1000 }]),
-      textReply('The output was bounded at 1000 bytes.')
+      toolReply(['s1', 'run_shell', {
+        command: 'node -e "process.stdout.write(\'HEAD_MARK\' + \'y\'.repeat(5000) + \'TAIL_MARK\')"',
+        maxBytes: 1000
+      }]),
+      textReply('The output was bounded at 1000 bytes, keeping both ends.')
     ],
     verify: (ctx) => {
       const body = textOf(toolResult(ctx, 's1'))
-      assert(body.includes('[truncated]'), 'maxBytes output was not marked truncated')
-      assert(body.length < 2500, `maxBytes=1000 was not honoured (${body.length})`)
+      assert(body.includes('HEAD_MARK'), 'head marker was lost')
+      assert(body.includes('TAIL_MARK'), 'tail marker was lost')
+      assert(body.includes('bytes omitted'), 'omission notice missing')
+      assert(body.length < 1800, `maxBytes=1000 was not honoured (${body.length})`)
     }
   })
 

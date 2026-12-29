@@ -347,10 +347,7 @@ enum ExecuteCodeRunner {
 
         var combined = result.stdout
         if !result.stderr.isEmpty { combined += "\n--- stderr ---\n" + result.stderr }
-        if combined.utf8.count > maxBytes {
-            let cutoff = combined.index(combined.startIndex, offsetBy: maxBytes, limitedBy: combined.endIndex) ?? combined.endIndex
-            combined = String(combined[..<cutoff]) + "\n… [truncated]"
-        }
+        combined = OutputBudget.trim(combined, maxBytes: maxBytes)
         let cancelled = result.exitCode == 130 || combined.contains("[cancelled by user")
         let header = "execute_code \(language) [seatbelt: on] [exit \(result.exitCode)]\n"
         return ToolResult(

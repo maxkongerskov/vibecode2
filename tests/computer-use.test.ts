@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -39,7 +39,11 @@ rl.on('line', (line) => {
   } else if (message.method === 'tools/list') {
     console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: 'apps', inputSchema: { type: 'object' } }, { name: 'computer', inputSchema: { type: 'object' } }] } }))
   } else if (message.method === 'tools/call') {
-    console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: 'OK ' + message.params.name + ' ' + JSON.stringify(message.params._meta ?? {}) }] } }))
+    if (message.params.arguments && message.params.arguments.fail === true) {
+      console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { isError: true, content: [{ type: 'text', text: 'element_disabled' }] } }))
+    } else {
+      console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: 'OK ' + message.params.name + ' ' + JSON.stringify(message.params._meta ?? {}) }] } }))
+    }
   }
 })
 `
@@ -99,6 +103,61 @@ rl.on('line', (line) => {
         ['apps', 'Notes', 'deny'],
         ['computer', 'Calculator', 'allow']
       ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses an immediate identical retry after a failed CUA call', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vc2-cua-proxy-'))
+    try {
+      writeFileSync(join(dir, 'fake-cua-mcp.mjs'), fakeServer)
+      const server = join(dir, 'fake-cua-mcp.mjs')
+      const audit = join(dir, 'audit.jsonl')
+      const child = spawn(sidecarBinary(), ['--cua-proxy', '--', process.execPath, server], {
+        env: { ...process.env, VIBECODE2_CUA_POLICY: JSON.stringify({ defaultAppAccess: 'allow', apps: [] }), VIBECODE2_CUA_AUDIT: audit }
+      })
+      child.stdout.setEncoding('utf8')
+      const responses = new Map<number, { id?: number; result?: { content?: { text?: string }[]; isError?: boolean } }>()
+      let buffer = ''
+      child.stdout.on('data', (chunk: string) => {
+        buffer += chunk
+        let index = buffer.indexOf('\n')
+        while (index !== -1) {
+          const line = buffer.slice(0, index).trim()
+          buffer = buffer.slice(index + 1)
+          if (line) {
+            const parsed = JSON.parse(line) as { id?: number }
+            if (typeof parsed.id === 'number') responses.set(parsed.id, parsed)
+          }
+          index = buffer.indexOf('\n')
+        }
+      })
+      const waitFor = async (id: number): Promise<void> => {
+        const started = Date.now()
+        while (!responses.has(id) && Date.now() - started < 4000) {
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+        expect(responses.has(id), `response ${id} timed out`).toBe(true)
+      }
+      const calls = [
+        '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"computer","arguments":{"view":1,"fail":true}}}',
+        '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"computer","arguments":{"view":1,"fail":true}}}',
+        '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"computer","arguments":{"view":2,"actions":[{"key":"enter"}]}}}'
+      ]
+      for (const [index, call] of calls.entries()) {
+        child.stdin.write(`${call}\n`)
+        await waitFor(index + 1)
+      }
+      child.stdin.end()
+      await new Promise<void>((resolve) => child.on('exit', () => resolve()))
+      expect(responses.get(1)?.result?.isError).toBe(true)
+      expect(responses.get(1)?.result?.content?.[0]?.text).toBe('element_disabled')
+      expect(responses.get(2)?.result?.isError).toBe(true)
+      expect(responses.get(2)?.result?.content?.[0]?.text).toContain('Refusing to repeat the identical cua_driver `computer` call')
+      // A changed call clears the lock and reaches the driver.
+      expect(responses.get(3)?.result?.content?.[0]?.text).toContain('OK computer')
+      expect(readFileSync(audit, 'utf8')).toContain('Refusing to repeat')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

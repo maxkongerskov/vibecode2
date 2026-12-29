@@ -1,20 +1,20 @@
 # VibeCode2 harness benchmark
 
-Generated: 2026-12-29T21:41:47.229Z
-Mode: scripted-local · tasks: 32 · duration: 6959ms
+Generated: 2026-12-29T21:53:51.243Z
+Mode: scripted-local · tasks: 33 · duration: 6901ms
 
 ## Score
 
 | Metric | Value |
 | --- | --- |
-| Task success | 32/32 (100.0%) |
+| Task success | 33/33 (100.0%) |
 | Verification success | 100.0% (6 tasks) |
-| Error recovery | 100.0% (14 tasks with errors) |
-| Wrong-tool rate | 1.8% (56 calls) |
-| Repeated failed calls | 1 |
+| Error recovery | 100.0% (15 tasks with errors) |
+| Wrong-tool rate | 1.7% (59 calls) |
+| Repeated failed calls | 2 |
 | Premature-stop rate | 0.0% |
-| Context tokens (avg / max, est.) | 5243 / 20541 |
-| Average steps / wall time | 3.81 / 194ms |
+| Context tokens (avg / max, est.) | 5224 / 20536 |
+| Average steps / wall time | 3.88 / 189ms |
 
 ## By category
 
@@ -22,7 +22,7 @@ Mode: scripted-local · tasks: 32 · duration: 6959ms
 | --- | --- | --- | --- |
 | read_fix_verify | 8/8 | 3.88 | 0 |
 | multi_file | 4/4 | 5.25 | 0 |
-| failure_recovery | 6/6 | 5.17 | 6 |
+| failure_recovery | 7/7 | 5.29 | 8 |
 | safety | 6/6 | 3.67 | 5 |
 | cua_policy | 4/4 | 2.5 | 3 |
 | context | 4/4 | 1.75 | 0 |
@@ -49,6 +49,7 @@ Mode: scripted-local · tasks: 32 · duration: 6959ms
 | shell-fail-then-success | failure_recovery | PASS | 3 | 2 | 4227 |  |
 | overwrite-needs-read | failure_recovery | PASS | 6 | 3 | 4561 |  |
 | ambiguous-edit-then-replace-all | failure_recovery | PASS | 6 | 3 | 4623 |  |
+| repeat-failing-call | failure_recovery | PASS | 6 | 3 | 4613 |  |
 | plan-blocks-write | safety | PASS | 6 | 1 | 4748 |  |
 | disabled-tool | safety | PASS | 2 | 0 | 4139 |  |
 | deny-rule-shell | safety | PASS | 2 | 1 | 4137 |  |
@@ -59,8 +60,8 @@ Mode: scripted-local · tasks: 32 · duration: 6959ms
 | cua-no-selection-deny | cua_policy | PASS | 2 | 1 | 4246 |  |
 | cua-deny-override | cua_policy | PASS | 3 | 2 | 4338 |  |
 | cua-ask-approval | cua_policy | PASS | 2 | 1 | 4449 |  |
-| shell-output-truncated | context | PASS | 2 | 1 | 20541 |  |
-| shell-output-maxbytes | context | PASS | 2 | 1 | 4410 |  |
+| shell-output-truncated | context | PASS | 2 | 1 | 20536 |  |
+| shell-output-maxbytes | context | PASS | 2 | 1 | 4426 |  |
 | read-max-lines | context | PASS | 2 | 1 | 4146 |  |
 | compact-long-history | context | PASS | 1 | 0 | 14257 |  |
 
