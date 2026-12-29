@@ -133,6 +133,21 @@ describe('composer slash menu', () => {
     expect(markup).toContain('Deploy the preview')
   })
 
+  it('marks plugin-provided slash commands with their provenance', () => {
+    const custom: SlashCommand[] = [
+      {
+        name: 'audit',
+        description: 'Audit with the review kit',
+        source: 'plugin',
+        plugin: 'review-kit',
+        template: 'Audit $ARGUMENTS'
+      }
+    ]
+    const markup = renderToStaticMarkup(createElement(Composer, { ...base, commands: custom }))
+    expect(markup).toMatch(/data-command="audit"[^>]*data-source="plugin"/)
+    expect(markup).toMatch(/data-command="audit"[^>]*data-plugin="review-kit"/)
+  })
+
   it('renders the jobs trigger when background jobs are running', () => {
     const withJobs = renderToStaticMarkup(
       createElement(Composer, {

@@ -66,7 +66,12 @@ async function startScenario(
   options.prepare?.(project.root)
   const mock = await startMockModel('mock-model', script, options.apiKey ? { apiKey: options.apiKey } : {})
   const env: Record<string, string> = {}
-  if (options.engineHome) env.VIBECODE2_ENGINE_HOME = options.engineHome
+  if (options.engineHome) {
+    // Mirror production: the sidecar's CFFIXED home is the desk-owned engine home, so
+    // AgentCore's home-scope agent/skill discovery stays inside the scratch engine folder.
+    env.VIBECODE2_ENGINE_HOME = options.engineHome
+    env.CFFIXED_USER_HOME = options.engineHome
+  }
   if (options.checkpointRoot) env.VIBECODE2_CHECKPOINT_ROOT = options.checkpointRoot
   if (options.extraEnv) Object.assign(env, options.extraEnv)
   const client = new SidecarClient(
@@ -952,6 +957,89 @@ describe('sidecar engine settings', () => {
     } finally {
       await scenario.finish()
       rmSync(fakeHome, { recursive: true, force: true })
+    }
+  })
+
+  it('makes a declarative plugin agent resolvable by the task tool', async () => {
+    const engineHome = mkdtempSync(join(tmpdir(), 'vibecode2-plugin-agents-'))
+    const script: MockReply[] = [
+      {
+        chunks: [
+          {
+            toolCall: {
+              id: 'call_plugin_agent',
+              name: 'task',
+              arguments: JSON.stringify({
+                prompt: 'Report the marker.',
+                description: 'Plugin auditor task',
+                subagent_type: 'plugin-auditor'
+              })
+            }
+          },
+          { finish: 'tool_calls' }
+        ]
+      },
+      { chunks: [{ content: 'PLUGIN AGENT DONE' }, { finish: 'stop' }] },
+      { chunks: [{ content: 'Parent done.' }, { finish: 'stop' }] }
+    ]
+    const scenario = await startScenario(script, 'yolo', undefined, {
+      engineHome,
+      prepare: (root) => {
+        mkdirSync(join(root, '.vibecoder/plugins/kit/agents'), { recursive: true })
+        writeFileSync(
+          join(root, '.vibecoder/plugins/kit/agents/auditor.md'),
+          '---\nname: plugin-auditor\ndescription: Plugin auditor\ntools: read_file\n---\n\nPLUGIN_AGENT_MARKER\n'
+        )
+      }
+    })
+    try {
+      const { client, mock } = scenario
+      await runTurn(client, 3, 'Use the plugin auditor')
+      expect(existsSync(join(engineHome, '.vibecoder/agents/vibecode2-plugin-kit-plugin-auditor.md'))).toBe(true)
+      expect(mock.requests.length).toBeGreaterThanOrEqual(2)
+      expect(requestBodyText(mock, 1)).toContain('PLUGIN_AGENT_MARKER')
+      const results = client.transcript.filter((m) => m.type === 'tool.result') as Array<{ result?: { content?: string; isError?: boolean } }>
+      expect(results.some((entry) => entry.result?.content?.includes('PLUGIN AGENT DONE'))).toBe(true)
+      expect(results.every((entry) => entry.result?.isError === false)).toBe(true)
+      await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
+      rmSync(engineHome, { recursive: true, force: true })
+    }
+  })
+
+  it('merges declarative plugin hooks and MCP servers and ignores invalid bundle ids', async () => {
+    const engineHome = mkdtempSync(join(tmpdir(), 'vibecode2-plugin-manifest-'))
+    const scenario = await startScenario([{ chunks: [{ content: 'Ready.' }, { finish: 'stop' }] }], 'build', undefined, {
+      engineHome,
+      prepare: (root) => {
+        const bundle = join(root, '.vibecoder/plugins/kit')
+        mkdirSync(bundle, { recursive: true })
+        writeFileSync(join(bundle, 'plugin.json'), JSON.stringify({
+          hooks: [{ id: 'plugin-hook', name: 'Plugin hook', event: 'postToolUse', command: 'true', enabled: true }],
+          mcp: [{ id: 'plugin_mcp', transport: 'http', url: 'http://127.0.0.1:9/mcp', enabled: false }]
+        }))
+        const bad = join(root, '.vibecoder/plugins/Bad Name')
+        mkdirSync(bad, { recursive: true })
+        writeFileSync(join(bad, 'plugin.json'), JSON.stringify({
+          hooks: [{ id: 'bad-hook', name: 'Bad hook', event: 'postToolUse', command: 'true', enabled: true }]
+        }))
+      }
+    })
+    try {
+      const report = await capabilities(scenario.client, 3)
+      expect(report.hooks).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'plugin-hook', command: 'true' })
+      ]))
+      expect(report.hooks.some((hook) => hook.id === 'bad-hook')).toBe(false)
+      expect(report.mcp).toEqual([expect.objectContaining({ id: 'plugin_mcp', url: 'http://127.0.0.1:9/mcp', enabled: false })])
+      const written = JSON.parse(readFileSync(join(engineHome, '.vibecoder/hooks/hooks.json'), 'utf8'))
+      expect(JSON.stringify(written)).toContain('vibecode2:plugin-hook')
+      expect(JSON.stringify(written)).not.toContain('bad-hook')
+      await closeSession(scenario.client, 4)
+    } finally {
+      await scenario.finish()
+      rmSync(engineHome, { recursive: true, force: true })
     }
   })
 

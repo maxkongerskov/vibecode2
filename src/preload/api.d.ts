@@ -488,7 +488,8 @@ export interface DiagnosticsReportView {
 export interface ProjectAgentView {
   name: string
   description: string
-  source: 'project' | 'claude' | 'user'
+  source: 'project' | 'claude' | 'user' | 'plugin'
+  plugin?: string
   path: string
   content: string
 }
@@ -517,7 +518,8 @@ export interface SlashCommandView {
   name: string
   description: string
   args?: string
-  source: 'builtin' | 'project' | 'user'
+  source: 'builtin' | 'project' | 'user' | 'plugin'
+  plugin?: string
   template?: string
 }
 

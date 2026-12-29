@@ -1,16 +1,18 @@
-// Custom subagent definitions: Markdown files in `.vibecoder/agents/*.md` and compatible
-// `.claude/agents/*.md` plus the store's global `agents/` folder. AgentCore's
-// AgentDefinitionDiscovery reads these for the `task` tool.
+// Custom subagent definitions: Markdown files in `.vibecoder/agents/*.md`, compatible
+// `.claude/agents/*.md`, declarative plugin bundles under `.vibecoder/plugins/<id>/agents/`,
+// and the store's global `agents/` folder. Main surfaces them for Settings and the task tool.
 import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
-import { pluginBundleDirs } from './plugins'
+import { basename, dirname, join } from 'node:path'
+import { isPathInside, pluginBundleDirs } from './plugins'
 
-export type ProjectAgentSource = 'project' | 'claude' | 'user'
+export type ProjectAgentSource = 'project' | 'claude' | 'user' | 'plugin'
 
 export interface ProjectAgent {
   name: string
   description: string
   source: ProjectAgentSource
+  /** Bundle id when `source` is `plugin`. */
+  plugin?: string
   path: string
   content: string
 }
@@ -37,7 +39,15 @@ function parseFrontmatter(text: string): Record<string, string> {
   return front
 }
 
-async function readAgentDir(dir: string, source: ProjectAgentSource, max: number): Promise<ProjectAgent[]> {
+async function readAgentDir(
+  dir: string,
+  source: ProjectAgentSource,
+  max: number,
+  containmentRoot: string,
+  plugin?: string
+): Promise<ProjectAgent[]> {
+  // The directory itself must resolve inside its owning root (rejects a symlinked agents/).
+  if (!(await isPathInside(containmentRoot, dir))) return []
   let entries: string[]
   try {
     entries = await readdir(dir)
@@ -51,6 +61,7 @@ async function readAgentDir(dir: string, source: ProjectAgentSource, max: number
     try {
       const info = await stat(path)
       if (!info.isFile() || info.size > MAX_AGENT_BYTES) continue
+      if (!(await isPathInside(dir, path))) continue
       const content = await readFile(path, 'utf8')
       const front = parseFrontmatter(content)
       const fallback = entry.slice(0, -3).toLowerCase()
@@ -60,6 +71,7 @@ async function readAgentDir(dir: string, source: ProjectAgentSource, max: number
         name,
         description: front.description?.trim() || 'Custom subagent',
         source,
+        ...(source === 'plugin' && plugin ? { plugin } : {}),
         path,
         content
       })
@@ -70,20 +82,29 @@ async function readAgentDir(dir: string, source: ProjectAgentSource, max: number
   return out
 }
 
-/** List custom agents; precedence: user store < .claude < .vibecoder. */
+/**
+ * List custom agents; precedence (later wins): plugin bundles (lowest) < user store
+ * < `.claude/agents` < `.vibecoder/agents` (local project highest). Within plugins,
+ * alphabetical first bundle wins.
+ */
 export async function listProjectAgents(projectRoot: string, storeDir?: string): Promise<ProjectAgent[]> {
   const byName = new Map<string, ProjectAgent>()
-  if (storeDir) {
-    for (const agent of await readAgentDir(join(storeDir, 'agents'), 'user', MAX_AGENTS)) byName.set(agent.name, agent)
-  }
-  for (const agent of await readAgentDir(join(projectRoot, '.claude', 'agents'), 'claude', MAX_AGENTS)) {
-    byName.set(agent.name, agent)
-  }
-  for (const agent of await readAgentDir(join(projectRoot, '.vibecoder', 'agents'), 'project', MAX_AGENTS)) {
-    byName.set(agent.name, agent)
-  }
   for (const pluginDir of await pluginBundleDirs(projectRoot)) {
-    for (const agent of await readAgentDir(join(pluginDir, 'agents'), 'project', MAX_AGENTS)) byName.set(agent.name, agent)
+    const pluginId = basename(pluginDir)
+    for (const agent of await readAgentDir(join(pluginDir, 'agents'), 'plugin', MAX_AGENTS, pluginDir, pluginId)) {
+      if (!byName.has(agent.name)) byName.set(agent.name, agent)
+    }
+  }
+  if (storeDir) {
+    for (const agent of await readAgentDir(join(storeDir, 'agents'), 'user', MAX_AGENTS, storeDir)) {
+      byName.set(agent.name, agent)
+    }
+  }
+  for (const agent of await readAgentDir(join(projectRoot, '.claude', 'agents'), 'claude', MAX_AGENTS, projectRoot)) {
+    byName.set(agent.name, agent)
+  }
+  for (const agent of await readAgentDir(join(projectRoot, '.vibecoder', 'agents'), 'project', MAX_AGENTS, projectRoot)) {
+    byName.set(agent.name, agent)
   }
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name))
 }

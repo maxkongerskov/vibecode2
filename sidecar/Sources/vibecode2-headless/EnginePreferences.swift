@@ -186,13 +186,16 @@ struct EnginePreferences: Sendable {
         // Declarative plugin bundles can ship hooks and MCP servers in plugin.json;
         // merge them after the desk's own entries (desk ids win on conflicts).
         let pluginHooks = EnginePlugins.hooks(projectRoot: projectRoot)
-        for hook in pluginHooks where !hooks.contains(where: { $0.id == hook.id }) {
+        for hook in pluginHooks where hooks.count < EnginePreferences.maxHooks && !hooks.contains(where: { $0.id == hook.id }) {
             hooks.append(hook)
         }
         let pluginMcp = EnginePlugins.mcp(projectRoot: projectRoot)
-        for server in pluginMcp where !mcp.contains(where: { $0.id == server.id }) {
+        for server in pluginMcp where mcp.count < EnginePreferences.maxServers && !mcp.contains(where: { $0.id == server.id }) {
             mcp.append(server)
         }
+        // Plugin agents are Markdown definitions; stage them in the desk-owned engine home so
+        // AgentCore's discovery can resolve them for `task` (project-local agents still win).
+        EnginePlugins.syncAgents(projectRoot: projectRoot)
         if !hooks.isEmpty || !pluginHooks.isEmpty {
             try EngineHooks.write(hooks, to: EngineHome.hooksFile)
         } else if FileManager.default.fileExists(atPath: EngineHome.hooksFile.path) {
@@ -451,19 +454,78 @@ struct EnginePreferences: Sendable {
 }
 
 enum EnginePlugins {
-    private static func pluginDirs(_ projectRoot: URL) -> [URL] {
+    static let maxPlugins = 50
+    static let maxManifestBytes = 128 * 1024
+    static let maxAgentBytes = 64 * 1024
+    static let maxStagedAgents = 300
+    static let managedAgentPrefix = "vibecode2-plugin-"
+
+    /// Canonical filesystem path (resolves symlinks) for containment checks.
+    static func canonical(_ url: URL) -> String {
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        if realpath(url.path, &buffer) != nil { return String(cString: buffer) }
+        return url.standardizedFileURL.path
+    }
+
+    static func isInside(_ path: String, _ root: String) -> Bool {
+        path == root || path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
+    }
+
+    /// Same bundle-id rule as main: `^[a-z0-9][a-z0-9_-]{0,63}$`.
+    static func isPluginID(_ name: String) -> Bool {
+        guard !name.isEmpty, name.count <= 64 else { return false }
+        var first = true
+        for scalar in name.unicodeScalars {
+            let v = scalar.value
+            let alphaNum = (v >= 97 && v <= 122) || (v >= 48 && v <= 57)
+            if first {
+                guard alphaNum else { return false }
+                first = false
+            } else {
+                guard alphaNum || v == 45 || v == 95 else { return false }
+            }
+        }
+        return true
+    }
+
+    /// Regular plugin directories confined to the project (no symlinked escapes, bounded count).
+    static func pluginDirs(_ projectRoot: URL) -> [URL] {
         let root = projectRoot.appendingPathComponent(".vibecoder/plugins", isDirectory: true)
-        guard let entries = try? FileManager.default.contentsOfDirectory(
+        let fm = FileManager.default
+        let projectCanonical = canonical(projectRoot)
+        guard isInside(canonical(root), projectCanonical) else { return [] }
+        guard let entries = try? fm.contentsOfDirectory(
             at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return [] }
-        return entries.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        var out: [URL] = []
+        for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            let name = entry.lastPathComponent
+            guard isPluginID(name) else { continue }
+            guard let attrs = try? fm.attributesOfItem(atPath: entry.path),
+                  (attrs[.type] as? FileAttributeType) == .typeDirectory else { continue }
+            guard isInside(canonical(entry), projectCanonical) else { continue }
+            out.append(entry)
+            if out.count >= maxPlugins { break }
+        }
+        return out
+    }
+
+    private static func manifest(_ dir: URL) -> [String: Any]? {
+        let file = dir.appendingPathComponent("plugin.json", isDirectory: false)
+        let fm = FileManager.default
+        guard let attrs = try? fm.attributesOfItem(atPath: file.path),
+              (attrs[.type] as? FileAttributeType) == .typeRegular,
+              let size = attrs[.size] as? NSNumber,
+              size.intValue <= maxManifestBytes else { return nil }
+        guard isInside(canonical(file), canonical(dir)) else { return nil }
+        guard let data = try? Data(contentsOf: file),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return root
     }
 
     private static func decode<T: Decodable>(_ type: T.Type, key: String, projectRoot: URL) -> [T] {
         var out: [T] = []
         for dir in pluginDirs(projectRoot) {
-            let manifest = dir.appendingPathComponent("plugin.json", isDirectory: false)
-            guard let data = try? Data(contentsOf: manifest),
-                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            guard let root = manifest(dir),
                   let raw = root[key],
                   let list = raw as? [[String: Any]] else { continue }
             for item in list {
@@ -477,11 +539,66 @@ enum EnginePlugins {
     }
 
     static func hooks(projectRoot: URL) -> [ProtocolV0.HookSpec] {
-        decode(ProtocolV0.HookSpec.self, key: "hooks", projectRoot: projectRoot)
+        Array(decode(ProtocolV0.HookSpec.self, key: "hooks", projectRoot: projectRoot).prefix(EnginePreferences.maxHooks))
     }
 
     static func mcp(projectRoot: URL) -> [ProtocolV0.MCPServerSpec] {
-        decode(ProtocolV0.MCPServerSpec.self, key: "mcp", projectRoot: projectRoot)
+        Array(decode(ProtocolV0.MCPServerSpec.self, key: "mcp", projectRoot: projectRoot).prefix(EnginePreferences.maxServers))
+    }
+
+    /// Stage plugin-provided agents under the desk-owned engine home's `.vibecoder/agents/`
+    /// so AgentCore's `AgentDefinitionDiscovery` sees them from the home scan. Files carry a
+    /// fixed prefix and are reconciled on every settings apply; project-local agents win by
+    /// discovery order. Only regular, bounded, parseable Markdown inside the bundle is staged.
+    static func syncAgents(projectRoot: URL) {
+        let fm = FileManager.default
+        let agentsDir = EngineHome.directory.appendingPathComponent(".vibecoder/agents", isDirectory: true)
+        var staged: [(name: String, data: Data)] = []
+        var seen = Set<String>()
+        for dir in pluginDirs(projectRoot) {
+            let pluginID = dir.lastPathComponent
+            let pluginCanonical = canonical(dir)
+            let agentsRoot = dir.appendingPathComponent("agents", isDirectory: true)
+            guard isInside(canonical(agentsRoot), pluginCanonical) else { continue }
+            guard let entries = try? fm.contentsOfDirectory(
+                at: agentsRoot, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { continue }
+            let agentsCanonical = canonical(agentsRoot)
+            for file in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                guard staged.count < maxStagedAgents else { break }
+                guard file.pathExtension.lowercased() == "md" else { continue }
+                guard let attrs = try? fm.attributesOfItem(atPath: file.path),
+                      (attrs[.type] as? FileAttributeType) == .typeRegular,
+                      let size = attrs[.size] as? NSNumber,
+                      size.intValue <= maxAgentBytes else { continue }
+                guard isInside(canonical(file), agentsCanonical) else { continue }
+                guard let data = try? Data(contentsOf: file),
+                      let text = String(data: data, encoding: .utf8),
+                      let definition = AgentDefinitionDiscovery.parse(markdown: text, fileURL: file) else { continue }
+                let key = definition.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard isPluginID(key), seen.insert(key).inserted else { continue }
+                staged.append(("\(managedAgentPrefix)\(pluginID)-\(key).md", data))
+            }
+        }
+        let desired = Set(staged.map { $0.name })
+        if let existing = try? fm.contentsOfDirectory(at: agentsDir, includingPropertiesForKeys: nil) {
+            for url in existing {
+                let name = url.lastPathComponent
+                guard name.hasPrefix(managedAgentPrefix), name.hasSuffix(".md"),
+                      !desired.contains(name) else { continue }
+                guard isInside(canonical(url), canonical(agentsDir)) else { continue }
+                try? fm.removeItem(at: url)
+            }
+        }
+        guard !staged.isEmpty else { return }
+        do {
+            try fm.createDirectory(at: agentsDir, withIntermediateDirectories: true)
+            for item in staged {
+                let target = agentsDir.appendingPathComponent(item.name, isDirectory: false)
+                try? item.data.write(to: target, options: .atomic)
+            }
+        } catch {
+            // Best effort: a staging failure leaves the built-in catalog intact.
+        }
     }
 }
 
@@ -749,19 +866,19 @@ Use this when the user asks you to operate or automate a real Mac app through cu
             }
         }
         // Plugin bundles may ship skills in `.vibecoder/plugins/<id>/skills/<name>/SKILL.md`.
-        let pluginsRoot = projectRoot.appendingPathComponent(".vibecoder/plugins", isDirectory: true)
-        if let plugins = try? fm.contentsOfDirectory(at: pluginsRoot, includingPropertiesForKeys: nil) {
-            for plugin in plugins.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-                let skillsDir = plugin.appendingPathComponent("skills", isDirectory: true)
-                guard let skillDirs = try? fm.contentsOfDirectory(at: skillsDir, includingPropertiesForKeys: nil) else { continue }
-                for dir in skillDirs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-                    let file = dir.appendingPathComponent("SKILL.md", isDirectory: false)
-                    guard fm.fileExists(atPath: file.path),
-                          let skill = SkillDiscovery.parseMetadata(file: file, source: .project) else { continue }
-                    let key = skill.name.lowercased()
-                    guard seen.insert(key).inserted else { continue }
-                    found.append(skill)
-                }
+        for plugin in EnginePlugins.pluginDirs(projectRoot) {
+            let pluginCanonical = EnginePlugins.canonical(plugin)
+            let skillsDir = plugin.appendingPathComponent("skills", isDirectory: true)
+            guard EnginePlugins.isInside(EnginePlugins.canonical(skillsDir), pluginCanonical) else { continue }
+            guard let skillDirs = try? fm.contentsOfDirectory(at: skillsDir, includingPropertiesForKeys: nil) else { continue }
+            for dir in skillDirs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                let file = dir.appendingPathComponent("SKILL.md", isDirectory: false)
+                guard EnginePlugins.isInside(EnginePlugins.canonical(file), pluginCanonical),
+                      fm.fileExists(atPath: file.path),
+                      let skill = SkillDiscovery.parseMetadata(file: file, source: .project) else { continue }
+                let key = skill.name.lowercased()
+                guard seen.insert(key).inserted else { continue }
+                found.append(skill)
             }
         }
         return found.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }

@@ -248,6 +248,7 @@ export function DeskView({
             name: command.name,
             description: command.description,
             source: command.source,
+            ...(command.plugin ? { plugin: command.plugin } : {}),
             ...(command.args ? { args: command.args } : {}),
             ...(command.template !== undefined ? { template: command.template } : {})
           }))

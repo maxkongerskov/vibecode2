@@ -3,7 +3,7 @@
 // commands/*.md` (and compatible `.claude/commands`, `.opencode/commands`) or the store's
 // global `commands/` folder via main IPC.
 
-export type SlashCommandSource = 'builtin' | 'project' | 'user'
+export type SlashCommandSource = 'builtin' | 'project' | 'user' | 'plugin'
 
 export interface SlashCommand {
   /** Canonical command name without the leading slash. */
@@ -12,6 +12,8 @@ export interface SlashCommand {
   /** Placeholder shown after the command, e.g. `off|low|medium|high|max`. */
   args?: string
   source: SlashCommandSource
+  /** Bundle id for commands supplied by a declarative plugin. */
+  plugin?: string
   /** Markdown template for custom commands; expanded with `$ARGUMENTS`. */
   template?: string
 }

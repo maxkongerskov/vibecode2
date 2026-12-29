@@ -437,13 +437,15 @@ export function Composer({
           <div className="vc-slash" data-testid="slash-menu" role="listbox" aria-label="Slash commands">
             {slashItems.map((command, index) => (
               <button
-                key={`${command.source}:${command.name}`}
+                key={`${command.source}:${command.plugin ?? ''}:${command.name}`}
                 type="button"
                 role="option"
                 aria-selected={index === activeSlashIndex}
                 className={`vc-slash__item${index === activeSlashIndex ? ' is-active' : ''}`}
                 data-testid="slash-item"
                 data-command={command.name}
+                data-source={command.source}
+                data-plugin={command.plugin ?? undefined}
                 onMouseDown={(event) => {
                   event.preventDefault()
                   chooseSlash(command)

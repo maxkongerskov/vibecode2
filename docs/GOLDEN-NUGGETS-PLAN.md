@@ -85,7 +85,7 @@ Goal: make VibeCode2 the best local-first coding agent — frontier workflow cap
 
 ### I. Skills, plugins, MCP lifecycle — *Hermes + OpenCode + Claude + Codex*
 - Skills: discovery across `.vibecoder`, `.claude`, `.agents`; Skills Hub/install from URL/repo/folder with security scan + confirmation; agent-created skills review/promote; enable/disable per project/user; progressive disclosure.
-- Declarative plugin bundles (`plugin.json` + commands/agents/skills/hooks/MCP) installable from folder/GitHub; optional sandboxed JS plugin host for hooks/custom tools with explicit trust and permissions.
+- Declarative plugin bundles (`plugin.json` + commands/agents/skills/hooks/MCP) are loaded from project `.vibecoder/plugins/<id>/` (see `docs/PLUGINS.md`); folder/GitHub install and an optional sandboxed JS plugin host for hooks/custom tools with explicit trust and permissions remain future work.
 - MCP: per-server state (`connected`, `disabled`, `needs_auth`, `error`), contributed tool inventory, reconnect/restart, OAuth/PKCE browser flow, long-running MCP tasks surfaced as jobs, clear error/logs.
 - **Source nuggets:** Hermes Skills Hub/connections (MIT); OpenCode plugins/custom tools/skills paths (MIT); Claude plugin marketplace/MCP tasks/OAuth/forms (behaviour only); Codex plugin host/rmcp OAuth/elicitation (Apache-2.0).
 

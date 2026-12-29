@@ -586,9 +586,12 @@ export function PluginsPanel({ projectRoot }: { projectRoot: string }) {
   return (
     <>
       <p className="vc-engine__note">
-        Declarative plugin bundles live in <code>.vibecoder/plugins/&lt;id&gt;/plugin.json</code> with{' '}
-        <code>commands/*.md</code> and <code>agents/*.md</code>. Their commands and subagents appear in the
-        composer and task tool automatically; plugin hooks/MCP loading is still managed in their own panels.
+        Declarative plugin bundles live in <code>.vibecoder/plugins/&lt;id&gt;/</code> with optional{' '}
+        <code>plugin.json</code> plus <code>commands/*.md</code>, <code>agents/*.md</code> and{' '}
+        <code>skills/&lt;name&gt;/SKILL.md</code>. Plugin commands appear in the composer, agents are
+        discovered for the task tool, and plugin skills/hooks/MCP merge with the desk&apos;s own settings.
+        Local project commands and agents win on name clashes. Only Markdown and JSON data are read —
+        no plugin code is executed.
       </p>
       {error ? <div className="vc-engine__notice" role="alert">{error}</div> : null}
       {plugins.length === 0 ? (
@@ -1507,8 +1510,10 @@ export function AgentsPanel({ projectRoot }: { projectRoot: string }) {
     <div className="vc-docs" data-testid="agents-panel">
       <h4 className="vc-engine__subheading">Subagents</h4>
       <p className="vc-engine__note">
-        Custom agents live in .vibecoder/agents/*.md and are available to the task tool as
-        subagent_type. Include an <code>agent</code> name in frontmatter and optional <code>tools</code>.
+        Custom agents live in .vibecoder/agents/*.md (or compatible .claude/agents and plugin
+        bundles) and are available to the task tool as subagent_type. Include an <code>agent</code>{' '}
+        name in frontmatter and optional <code>tools</code>. Local project agents win over plugin
+        agents with the same name.
       </p>
       <div className="vc-agents__layout">
         <div className="vc-agents__list">
@@ -1520,10 +1525,15 @@ export function AgentsPanel({ projectRoot }: { projectRoot: string }) {
               className={`vc-agents__item${agent.name === selected ? ' is-active' : ''}`}
               data-testid="agent-item"
               data-agent={agent.name}
+              data-source={agent.source}
+              data-plugin={agent.plugin ?? undefined}
               onClick={() => pick(agent)}
             >
               <span className="vc-agents__name">{agent.name}</span>
-              <span className="vc-agents__desc">{agent.description}</span>
+              <span className="vc-agents__desc">
+                {agent.description}
+                {agent.source === 'plugin' && agent.plugin ? ` · plugin ${agent.plugin}` : ''}
+              </span>
             </button>
           ))}
         </div>

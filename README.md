@@ -111,6 +111,7 @@ turn on the local Unsloth Studio or Ollama model (the Studio Qwen4 gate passed).
 - [DIRECTION.md](./DIRECTION.md) — purpose, visual system, the instrument, modes. *Design authority.*
 - [PLAN.md](./PLAN.md) — phases, gates, progress log.
 - [ASSETS.md](./ASSETS.md) — what we bring from VibeCoder and what we leave behind.
+- [docs/PLUGINS.md](./docs/PLUGINS.md) — declarative plugin bundles (commands, agents, skills, hooks, MCP).
 
 ## Develop
 
