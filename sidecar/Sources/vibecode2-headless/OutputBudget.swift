@@ -5,13 +5,14 @@ import Foundation
 /// headers live at the top. The marker states exactly how many bytes were omitted.
 enum OutputBudget {
     static func trim(_ text: String, maxBytes: Int) -> String {
-        let limit = max(64, maxBytes)
+        let limit = max(0, maxBytes)
         let data = Data(text.utf8)
         guard data.count > limit else { return text }
 
         // Reserve enough room for an informative marker; for tiny limits fall back to a short
         // head with the simple marker so the bound is still honoured.
         let minimumMarker = "\n… [truncated]"
+        guard limit >= minimumMarker.utf8.count else { return safePrefix(data, bytes: limit) }
         let markerBudgetProbe = "\n… [output truncated: \(data.count) bytes omitted; showing head + tail] …\n"
         if limit < minimumMarker.utf8.count + 32 || markerBudgetProbe.utf8.count + 32 >= limit {
             // Compact marker that still states the omitted byte count, bounded for tiny limits.
