@@ -10,6 +10,7 @@ import {
   type ComputerUseSettings,
   MAX_BROWSER_HOSTS,
   normalizedBrowserHost,
+  redactSecrets,
   validateBackendURL
 } from '@modules/protocol'
 import {
@@ -590,11 +591,21 @@ export function sanitizeBlockedEntry(raw: unknown): BlockedEntry | null {
   const tool = trimmedString(raw.tool, 120)
   const subject = typeof raw.subject === 'string' && raw.subject.length <= 2000 ? raw.subject.trim() : null
   const reason = trimmedString(raw.reason, 2000)
+  const redactedSubject = subject ? redactSecrets(subject) : null
+  const redactedReason = reason ? redactSecrets(reason) : null
   const projectRoot = sanitizeAbsolutePath(raw.projectRoot, 1000)
-  if (!id || !timestamp || !tool || !subject || !reason || !projectRoot) return null
+  if (!id || !timestamp || !tool || !redactedSubject || !redactedReason || !projectRoot) return null
   if (!Number.isFinite(Date.parse(timestamp))) return null
   if (raw.outcome !== 'denied' && raw.outcome !== 'ask_denied') return null
-  const entry: BlockedEntry = { id, timestamp, tool, subject, outcome: raw.outcome, reason, projectRoot }
+  const entry: BlockedEntry = {
+    id,
+    timestamp,
+    tool,
+    subject: redactedSubject,
+    outcome: raw.outcome,
+    reason: redactedReason,
+    projectRoot
+  }
   if (raw.sessionId !== undefined) {
     const sessionId = sanitizeSessionId(raw.sessionId)
     if (!sessionId) return null

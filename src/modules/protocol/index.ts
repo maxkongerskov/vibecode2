@@ -27,6 +27,7 @@ export {
   type BackendEndpointVerdict,
   type CloudProvider
 } from './engine'
+export { containsSecret, redactSecrets } from './redact'
 export {
   encodeClientMessage,
   kindOf,

@@ -163,6 +163,33 @@ rl.on('line', (line) => {
     }
   })
 
+  it('redacts credentials from CUA audit reasons and proxy args', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vc2-cua-proxy-'))
+    try {
+      const bearer = 'qwertyuiopasdfghjklzxcvbnm123456'
+      const skKey = 'sk-proj-abcdefghijklmnopqrstuvwx1234'
+      const { audit } = runFake(
+        [
+          `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"apps","arguments":{"launch":"Bearer ${bearer}"}}}`,
+          `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"apps","arguments":{"launch":"${skKey}"}}}`
+        ],
+        { defaultAppAccess: 'deny', apps: [] },
+        dir
+      )
+      const raw = readFileSync(audit, 'utf8')
+      expect(raw).not.toContain(bearer)
+      expect(raw).not.toContain(skKey)
+      expect(raw).toContain('[REDACTED:bearer]')
+      expect(raw).toContain('[REDACTED:api-key]')
+      // Every line is still valid JSON after redaction.
+      for (const line of raw.trim().split('\n')) {
+        expect(() => JSON.parse(line)).not.toThrow()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('honours an explicit deny rule under allow-by-default and fails closed with no allowed app', () => {
     const dir = mkdtempSync(join(tmpdir(), 'vc2-cua-proxy-'))
     try {

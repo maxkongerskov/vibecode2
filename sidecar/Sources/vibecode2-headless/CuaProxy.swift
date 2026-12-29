@@ -579,7 +579,13 @@ enum CuaProxy {
     }
 
     private static func writeAudit(_ path: String, _ entry: [String: Any]) {
-        guard let data = try? JSONSerialization.data(withJSONObject: entry, options: [.sortedKeys]) else { return }
+        // Audit lines persist locally and may quote tool errors or screen text; scrub
+        // obvious credentials before writing so a token never lands in the log.
+        let redacted = entry.mapValues { value -> Any in
+            if let text = value as? String { return SecretRedactor.redact(text) }
+            return value
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: redacted, options: [.sortedKeys]) else { return }
         let url = URL(fileURLWithPath: path)
         do {
             try FileManager.default.createDirectory(

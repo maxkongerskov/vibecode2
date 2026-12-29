@@ -1,6 +1,7 @@
 // Conversation export: a session's stored transcript as one Markdown file (title +
 // project/model line, then every block the transcript rendered). Pure, so the IPC
 // handler only has to pick a path and write the string.
+import { redactSecrets } from '@modules/protocol'
 import type { SessionRecord } from './types'
 
 type LooseBlock = Record<string, unknown>
@@ -133,5 +134,7 @@ export function renderConversationMarkdown(
         break
     }
   }
-  return `${lines.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd()}\n`
+  // Exports leave the app: scrub obvious credentials from every block (and the title) in
+  // one pass rather than mutating the stored transcript.
+  return `${redactSecrets(lines.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd())}\n`
 }

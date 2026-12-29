@@ -2,6 +2,7 @@
 // user denied at the row and refusals the engine returned at dispatch (rule, plan and
 // ask-mode gates). Mirrors AgentCore's BlockedActionLog vocabulary (`denied` |
 // `ask_denied`) without writing to VibeCoder's Application Support directory.
+import { redactSecrets } from '@modules/protocol'
 import type { BlockedEntry, BlockedOutcome } from './types'
 
 export interface BlockedDraft {
@@ -63,9 +64,9 @@ export function blockedFromToolResult(
   if (!GATE_PREFIXES.some((prefix) => text.startsWith(prefix))) return null
   return {
     tool: toolName,
-    subject: subjectFromArguments(argumentsJson, toolName),
+    subject: redactSecrets(subjectFromArguments(argumentsJson, toolName)),
     outcome: 'denied',
-    reason: text.length > 400 ? `${text.slice(0, 397)}…` : text
+    reason: redactSecrets(text.length > 400 ? `${text.slice(0, 397)}…` : text)
   }
 }
 
@@ -74,15 +75,16 @@ export function blockedFromApproval(
   request: { toolName: string; command?: string; detail?: string; reason?: string },
   decision: 'deny' | 'never'
 ): BlockedDraft {
-  const subject = (request.command ?? request.detail ?? request.reason ?? request.toolName).trim().slice(0, 300)
+  const subject = redactSecrets((request.command ?? request.detail ?? request.reason ?? request.toolName).trim().slice(0, 300))
   return {
     tool: request.toolName,
     subject,
     outcome: 'ask_denied',
-    reason:
+    reason: redactSecrets(
       decision === 'never'
         ? `User chose Never allow for '${request.toolName}'`
         : `User denied '${request.toolName}': ${request.reason ?? 'approval declined'}`
+    )
   }
 }
 
