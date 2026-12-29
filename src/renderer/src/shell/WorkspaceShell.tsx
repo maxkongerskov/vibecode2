@@ -141,7 +141,7 @@ function DeskHost({
           sessionId: session.id
         })
       }
-      hint="Local models only · this chat is saved on this Mac"
+      hint="Local servers or your own provider keys · this chat is saved on this Mac"
     />
   )
 }
@@ -621,6 +621,7 @@ export function WorkspaceShell() {
         onBackendURL={(url: string) => void controller.setBackendURL(url)}
         onTheme={(theme: ThemeChoice) => void controller.setTheme(theme)}
         onFontScale={(scale) => void controller.setFontScale(scale)}
+        onSandbox={(enabled) => void controller.setSandbox(enabled)}
         onModelContext={(modelId, tokens) => void controller.setModelContext(modelId, tokens)}
         onOpenPermissions={() => {
           setSettingsOpen(false)

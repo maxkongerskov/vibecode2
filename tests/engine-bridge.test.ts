@@ -208,7 +208,7 @@ describe('sanitizeCommand', () => {
     expect(sanitizeCommand({ type: 'mode.set', effort: 'none' })).toBeNull()
     expect(sanitizeCommand({ type: 'model.set' })).toBeNull()
     expect(sanitizeCommand({ type: 'model.set', model: { id: '' } })).toBeNull()
-    expect(sanitizeCommand({ type: 'model.set', backend: { kind: 'openai' } })).toBeNull()
+    expect(sanitizeCommand({ type: 'model.set', backend: { kind: 'not-a-backend' } })).toBeNull()
     expect(sanitizeCommand({ type: 'approval.decision', requestId: 'r1', decision: 'maybe' })).toBeNull()
     expect(sanitizeCommand({ type: 'approval.decision', decision: 'once' })).toBeNull()
     expect(sanitizeCommand({ type: 'question.answer', requestId: 'q1', answer: '' })).toBeNull()

@@ -9,7 +9,7 @@ import {
   type BrowserSettings,
   MAX_BROWSER_HOSTS,
   normalizedBrowserHost,
-  validateLocalBackendURL
+  validateBackendURL
 } from '@modules/protocol'
 import {
   ENGINE_HOOK_EVENTS,
@@ -35,7 +35,23 @@ import {
   type WorkspaceModes
 } from './types'
 
-const BACKEND_KINDS: readonly BackendKind[] = ['ollama', 'unslothStudio', 'lmStudio', 'exo', 'omlx', 'custom']
+const BACKEND_KINDS: readonly BackendKind[] = [
+  'ollama',
+  'unslothStudio',
+  'lmStudio',
+  'exo',
+  'omlx',
+  'custom',
+  'openrouter',
+  'openai',
+  'groq',
+  'deepseek',
+  'xai',
+  'mistral',
+  'together',
+  'fireworks',
+  'google'
+]
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/
 const BRANCH_NAME = /^vibecode2\/[A-Za-z0-9._-]{1,80}$/
 const BLOCK_KINDS = new Set([
@@ -102,7 +118,7 @@ export function sanitizeBackend(raw: unknown): BackendConfig | null {
   if (raw.apiKey !== undefined) return null
   if (raw.baseURL === undefined) return { kind }
   const url = trimmedString(raw.baseURL, 400)
-  if (!url || !validateLocalBackendURL(url).ok) return null
+  if (!url || !validateBackendURL(url, kind).ok) return null
   return { kind, baseURL: url }
 }
 
@@ -262,11 +278,13 @@ export function sanitizeSettings(raw: unknown): AppSettings | null {
   if (raw.fontScale !== undefined && !FONT_SCALES.includes(raw.fontScale as FontScale)) return null
   const modelContext = sanitizeModelContext(raw.modelContext)
   if (modelContext === null) return null
+  if (raw.sandbox !== undefined && typeof raw.sandbox !== 'boolean') return null
   return {
     backend,
     theme: raw.theme as AppSettings['theme'],
     fontScale: (raw.fontScale as FontScale | undefined) ?? 'default',
-    modelContext
+    modelContext,
+    sandbox: raw.sandbox === undefined ? true : raw.sandbox
   }
 }
 

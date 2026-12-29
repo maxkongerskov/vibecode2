@@ -1,7 +1,7 @@
 // EngineSessionPool — one sidecar process per open chat, keyed by a chat key supplied by
 // the renderer. Each chat keeps its own engine session, model, cwd and event stream, so
 // opening chat B no longer closes chat A's running turn or folds B's tokens into A.
-import type { ServerMessage } from '@modules/protocol'
+import type { BackendKind, ServerMessage } from '@modules/protocol'
 import {
   EngineHost,
   type EngineCommand,
@@ -21,6 +21,8 @@ export interface EngineSessionPoolOptions {
   /** Sandboxed spawn configuration. Tests can inject a no-op runtime factory. */
   sandbox?: SandboxRuntimeOptions
   sandboxRuntimeFactory?: (chatKey: string) => SandboxRuntime
+  /** Live sandbox switch (false launches new sidecars without Seatbelt). */
+  sandboxEnabled?: () => boolean
   onEvent(chatKey: string, message: ServerMessage): void
   onExit(chatKey: string, info: { code: number | null; signal: string | null; stderr: string; reason?: string }): void
 }
@@ -79,6 +81,7 @@ export class EngineSessionPool {
       clientVersion: this.options.clientVersion,
       ...(this.options.sandbox ? { sandbox: this.options.sandbox } : {}),
       ...(sandbox ? { sandboxRuntime: sandbox } : {}),
+      ...(this.options.sandboxEnabled ? { sandboxEnabled: this.options.sandboxEnabled } : {}),
       onEvent: (message) => this.options.onEvent(chatKey, message),
       onExit: (info) => {
         if (this.hosts.get(chatKey) === host) {
@@ -148,7 +151,7 @@ export class EngineSessionPool {
     this.disposeSandbox(chatKey)
   }
 
-  probe(baseURL: string, options?: { apiKey?: string }): Promise<ModelsProbe> {
+  probe(baseURL: string, options?: { apiKey?: string; kind?: BackendKind }): Promise<ModelsProbe> {
     return probeModels(baseURL, options)
   }
 

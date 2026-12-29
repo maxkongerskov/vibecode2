@@ -3,7 +3,9 @@
 // operations only ever act on the session record's own checkout under the store's
 // worktrees directory — the renderer passes ids, never paths, for anything git touches.
 import { createHash, randomUUID } from 'node:crypto'
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { homedir } from 'node:os'
+import { promisify } from 'node:util'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -66,6 +68,8 @@ export interface WorkspaceIpcOptions {
 export interface WorkspaceIpc {
   /** The same store's key file, for the engine IPC. Presence and set/clear only; never a read-back. */
   apiKeys: ApiKeyStore
+  /** Whether new engine sessions should be sandboxed (default true). */
+  sandboxEnabled(): boolean
   dispose(): void
 }
 
@@ -106,7 +110,8 @@ const CHANNELS = [
   'workspace:skill:create',
   'workspace:terminal:start',
   'workspace:terminal:input',
-  'workspace:terminal:stop'
+  'workspace:terminal:stop',
+  'workspace:computer-use:probe'
 ] as const
 
 const SYNC_CHANNELS = ['workspace:session:put-sync'] as const
@@ -418,6 +423,41 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     return canonicalCommandRoot(root, allowed)
   }
 
+  const runCua = promisify(execFile)
+  const findCuaDriver = (): string | null => {
+    const candidates = [
+      process.env.CUA_DRIVER_PATH,
+      join(homedir(), '.local/bin/cua-driver'),
+      '/opt/homebrew/bin/cua-driver',
+      '/usr/local/bin/cua-driver',
+      '/Applications/CuaDriver.app/Contents/MacOS/cua-driver'
+    ].filter((entry): entry is string => typeof entry === 'string' && entry.length > 0)
+    for (const candidate of candidates) {
+      if (existsSync(candidate)) return candidate
+    }
+    return null
+  }
+
+  ipcMain.handle('workspace:computer-use:probe', async () => {
+    const path = findCuaDriver()
+    if (!path) return { installed: false, path: null, version: null, permissions: null }
+    let version: string | null
+    let permissions: string | null
+    try {
+      const result = await runCua(path, ['--version'], { timeout: 4000 })
+      version = String(result.stdout).trim().split('\n')[0] ?? null
+    } catch {
+      version = null
+    }
+    try {
+      const result = await runCua(path, ['permissions', 'status'], { timeout: 4000 })
+      permissions = `${result.stdout}${result.stderr}`.trim() || null
+    } catch (error) {
+      permissions = error instanceof Error ? error.message : null
+    }
+    return { installed: true, path, version, permissions }
+  })
+
   ipcMain.handle('workspace:terminal:start', (event, rawCwd: unknown) => {
     const cwd = commandRoot(rawCwd)
     if (!cwd) return { ok: false, error: 'No project is bound.' }
@@ -549,6 +589,9 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
 
   return {
     apiKeys: apiKeyStore(store),
+    sandboxEnabled() {
+      return store.readSettings().sandbox !== false
+    },
     dispose() {
       for (const child of terminals.values()) child.kill()
       terminals.clear()

@@ -2,23 +2,28 @@
 // custom /v1). Lists the active backend's /v1/models and resolves context length from
 // advertised metadata with AgentCore's ModelContextLengthResolver rules — never invents
 // a window when the server and the catalog both say nothing.
-import { validateLocalBackendURL } from '@modules/protocol'
+import { CLOUD_PROVIDERS, validateBackendURL, type BackendKind } from '@modules/protocol'
 
 export interface BackendDefaults {
-  kind: 'ollama' | 'unslothStudio' | 'lmStudio' | 'exo' | 'omlx' | 'custom'
+  kind: BackendKind
   label: string
   /** Default OpenAI-compatible base URL (includes /v1); custom has none. */
   baseURL?: string
 }
 
-/** Default ports mirror AgentCore's backends (Ollama 11434, Studio 8888, LM Studio 1234, EXO 52415, oMLX 8080). */
+/** Local servers mirror AgentCore's defaults; cloud providers are OpenAI-compatible APIs. */
 export const BACKENDS: BackendDefaults[] = [
   { kind: 'ollama', label: 'Ollama', baseURL: 'http://127.0.0.1:11434/v1' },
   { kind: 'unslothStudio', label: 'Unsloth Studio', baseURL: 'http://127.0.0.1:8888/v1' },
   { kind: 'lmStudio', label: 'LM Studio', baseURL: 'http://127.0.0.1:1234/v1' },
   { kind: 'exo', label: 'EXO', baseURL: 'http://127.0.0.1:52415/v1' },
   { kind: 'omlx', label: 'oMLX', baseURL: 'http://127.0.0.1:8080/v1' },
-  { kind: 'custom', label: 'Custom' }
+  { kind: 'custom', label: 'Custom' },
+  ...CLOUD_PROVIDERS.map((provider) => ({
+    kind: provider.kind,
+    label: provider.label,
+    baseURL: provider.baseURL
+  }))
 ]
 
 export interface ProbedModel {
@@ -49,20 +54,23 @@ export interface ProbeOptions {
    * is not evidence the backend is down, only evidence it wants a key.
    */
   apiKey?: string
+  /** Which provider kind the URL belongs to; cloud kinds may use their own public host. */
+  kind?: BackendKind
 }
 
 /**
  * Normalize a user-entered base URL: allow http/https only, strip query/hash/trailing
- * slashes, append /v1 when missing (the protocol's BackendConfig.baseURL includes /v1).
+ * slashes, append /v1 when missing for local servers (the protocol's BackendConfig.baseURL
+ * includes /v1); cloud providers keep their own API path.
  */
-export function normalizeBaseURL(raw: string): string | null {
-  return validateLocalBackendURL(raw).baseURL ?? null
+export function normalizeBaseURL(raw: string, kind?: BackendKind): string | null {
+  return validateBackendURL(raw, kind).baseURL ?? null
 }
 
-/** Why a base URL is refused (null when it is a usable local/LAN endpoint). */
-export function backendURLProblem(raw: string): string | null {
-  const verdict = validateLocalBackendURL(raw)
-  return verdict.ok ? null : (verdict.reason ?? 'Not a local backend URL.')
+/** Why a base URL is refused (null when it is usable for the provider kind). */
+export function backendURLProblem(raw: string, kind?: BackendKind): string | null {
+  const verdict = validateBackendURL(raw, kind)
+  return verdict.ok ? null : (verdict.reason ?? 'Not a usable backend URL.')
 }
 
 export function modelsEndpoint(baseURL: string): string {
@@ -95,7 +103,8 @@ export function advertisedContextLength(item: Record<string, unknown>): number |
     intField(item, ['native_context_length', 'nativeContextLength']),
     intField(item, ['max_context_length', 'maxContextLength']),
     intField(item, ['context_length', 'contextLength']),
-    intField(item, ['max_model_len', 'maxModelLen'])
+    intField(item, ['max_model_len', 'maxModelLen']),
+    intField(item, ['inputTokenLimit', 'input_token_limit'])
   )
   if (direct !== undefined) return direct
   const meta = item['metadata']
@@ -183,7 +192,7 @@ async function refusalMessage(response: Response): Promise<string> {
 /** Connection test: GET {baseURL}/models with a short timeout; never throws. */
 export async function probeModels(rawBaseURL: string, options: ProbeOptions = {}): Promise<ModelsProbe> {
   const probedAt = Date.now()
-  const verdict = validateLocalBackendURL(rawBaseURL)
+  const verdict = validateBackendURL(rawBaseURL, options.kind)
   const baseURL = verdict.baseURL ?? null
   if (!baseURL) {
     return {

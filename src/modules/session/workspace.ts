@@ -99,7 +99,8 @@ const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = {
   backend: { kind: 'ollama' },
   theme: 'system',
   fontScale: 'default',
-  modelContext: {}
+  modelContext: {},
+  sandbox: true
 }
 
 function errorText(error: unknown, fallback: string): string {
@@ -440,6 +441,12 @@ export class WorkspaceController {
     applyTheme(theme)
     if (this.state.settings.theme === theme) return
     await this.putSettings({ ...this.state.settings, theme })
+  }
+
+  /** Enable or disable the engine sidecar's Seatbelt sandbox for new sessions. */
+  async setSandbox(enabled: boolean): Promise<void> {
+    if (this.state.settings.sandbox === enabled) return
+    await this.putSettings({ ...this.state.settings, sandbox: enabled })
   }
 
   /** Text size for the whole desk (Appearance). */

@@ -99,7 +99,7 @@ describe('validateMessage', () => {
       'session.start.model.contextLength: expected integer'
     ])
     expect(validateMessage({ ...base, backend: { kind: 'cloud' } })).toContain(
-      'session.start.backend.kind: expected one of ollama | unslothStudio | lmStudio | exo | omlx | custom'
+      `session.start.backend.kind: expected one of ${raw.enums.BackendKind.join(' | ')}`
     )
     expect(validateMessage({ type: 'question.asked', id: 'q', question: 'Pick', options: ['a', 2] })).toEqual([
       'question.asked.options[1]: expected string'

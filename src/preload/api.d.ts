@@ -158,6 +158,7 @@ export interface AppSettingsView {
   theme: 'system' | 'light' | 'dark'
   fontScale?: 'small' | 'default' | 'large'
   modelContext?: Record<string, number>
+  sandbox?: boolean
 }
 
 export interface ConversationView {
@@ -328,6 +329,7 @@ export interface WorkspaceBridge {
   terminalStop(id: string): Promise<boolean>
   onTerminalData?(listener: (id: string, data: string) => void): () => void
   onTerminalExit?(listener: (id: string, code: number | null) => void): () => void
+  computerUseProbe(): Promise<{ installed: boolean; path: string | null; version: string | null; permissions: string | null }>
 }
 
 export type ProjectDocKindView = 'instructions' | 'agents' | 'claude' | 'memory' | 'decisions'

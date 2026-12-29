@@ -122,7 +122,8 @@ describe('projects validation', () => {
       backend: { kind: 'ollama' },
       theme: 'dark',
       fontScale: 'default',
-      modelContext: {}
+      modelContext: {},
+      sandbox: true
     })
     expect(sanitizeSettings({ backend: { kind: 'ollama' }, theme: 'dark', fontScale: 'large' })).toMatchObject({
       fontScale: 'large'
@@ -160,7 +161,7 @@ describe('WorkspaceStore', () => {
     store.writeProjects([sampleProject()])
     store.writeSessions([sampleSession()])
     store.writeModes({ '/Users/max/Projects/alpha': '{"think":"low"}' })
-    store.writeSettings({ backend: { kind: 'lmStudio', baseURL: 'http://127.0.0.1:1234/v1' }, theme: 'light', fontScale: 'large', modelContext: { 'glm-4.7': 200_000 } })
+    store.writeSettings({ backend: { kind: 'lmStudio', baseURL: 'http://127.0.0.1:1234/v1' }, theme: 'light', fontScale: 'large', modelContext: { 'glm-4.7': 200_000 }, sandbox: true })
     store.writeConversation({
       version: 1,
       id: 's-1',
@@ -195,7 +196,7 @@ describe('WorkspaceStore', () => {
     const after = new WorkspaceStore(dir).load()
     expect(after.sessions).toEqual([])
     expect(after.projects).toEqual([])
-    expect(after.settings).toEqual({ backend: { kind: 'ollama' }, theme: 'system', fontScale: 'default', modelContext: {} })
+    expect(after.settings).toEqual({ backend: { kind: 'ollama' }, theme: 'system', fontScale: 'default', modelContext: {}, sandbox: true })
   })
 })
 

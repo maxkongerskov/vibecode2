@@ -12,15 +12,20 @@ export {
   SKILL_SCOPES,
   SKILL_SCOPE_LABELS,
   MAX_BROWSER_HOSTS,
+  CLOUD_PROVIDERS,
+  cloudProvider,
   hookEventLabel,
+  isCloudBackendKind,
   isCloudModelHost,
   isLocalBackendHost,
   isLocalBrowserHost,
   mcpTransportLabel,
   normalizedBrowserHost,
   skillScopeLabel,
+  validateBackendURL,
   validateLocalBackendURL,
-  type BackendEndpointVerdict
+  type BackendEndpointVerdict,
+  type CloudProvider
 } from './engine'
 export {
   encodeClientMessage,

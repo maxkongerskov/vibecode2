@@ -836,6 +836,8 @@ actor Sidecar {
         case .exo: return .exo
         case .omlx: return .omlx
         case .custom: return .custom
+        case .openrouter, .openai, .groq, .deepseek, .xai, .mistral, .together, .fireworks, .google:
+            return .custom
         }
     }
 

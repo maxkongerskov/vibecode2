@@ -37,7 +37,16 @@
       "lmStudio",
       "exo",
       "omlx",
-      "custom"
+      "custom",
+      "openrouter",
+      "openai",
+      "groq",
+      "deepseek",
+      "xai",
+      "mistral",
+      "together",
+      "fireworks",
+      "google"
     ],
     "ErrorCode": [
       "bad_json",

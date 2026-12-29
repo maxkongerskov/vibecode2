@@ -113,7 +113,7 @@ export function DeskView({
   onOpenPermissions,
   onBlocked,
   onBrowseVisit,
-  hint = 'Phase 7 gate · live desk · local models only',
+  hint = 'Phase 7 gate · live desk · local or provider models',
   onFirstMessage
 }: DeskViewProps) {
   const blockedRef = useRef(onBlocked)
@@ -447,7 +447,7 @@ export function DeskView({
           modelName={displayModel}
           empty={
             state.status === 'connecting'
-              ? 'Connecting to your local backend…'
+              ? 'Connecting to your provider…'
               : state.status === 'error'
                 ? 'The session could not be opened.'
                 : state.status === 'idle'

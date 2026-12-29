@@ -387,7 +387,7 @@ export async function runModesSmoke(win: BrowserWindow, options: DeskSmokeOption
       ['connection reads ok', ready.connectionState === 'ok' && ready.connection !== null],
       ['connection says 1 model', (ready.connection ?? '').includes('Connected · 1 model')],
       ['no error line', ready.error === null],
-      ['model menu titled by the backend', menu.title === 'Models from the local backend'],
+      ['model menu titled by the provider', menu.title === 'Models from the active provider'],
       ['model menu lists the probed model',
         menu.items.length === 1 &&
           menu.items[0]?.label === 'qwen3-8k' &&

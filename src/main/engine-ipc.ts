@@ -27,6 +27,8 @@ export interface EngineIpcOptions {
   apiKeys?: ApiKeyStore
   /** Tests may cap/alter the pool; production uses the default bounded pool. */
   maxSessions?: number
+  /** Live sandbox switch read from the workspace setting. */
+  sandboxEnabled?: () => boolean
 }
 
 export interface EngineIpc {
@@ -47,6 +49,7 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
     // Production always fences the sidecar in Seatbelt. Tests inject DirectSandboxRuntime
     // into EngineSessionPool directly; engine-ipc only ever runs in the real app.
     sandbox: { storeDir: options.storeDir },
+    ...(options.sandboxEnabled ? { sandboxEnabled: options.sandboxEnabled } : {}),
     onEvent: (chatKey, message) => {
       if (trace) {
         console.log(
@@ -91,7 +94,8 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
         error: 'Base URL must be an http(s) URL'
       }
     }
-    return pool.probe(baseURL, { apiKey: keyFor(record?.kind) })
+    const kind = typeof record?.kind === 'string' ? (record.kind as BackendKind) : undefined
+    return pool.probe(baseURL, { apiKey: keyFor(record?.kind), ...(kind ? { kind } : {}) })
   })
 
   ipcMain.handle('engine:start', (_event, raw: unknown) => {

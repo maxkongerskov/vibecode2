@@ -2,7 +2,7 @@
 // the ordered lists and the words the settings surface shows live here, keyed by the generated
 // enums: `satisfies Record<…>` makes a missing or renamed enum member a compile error rather
 // than a silently missing row in Settings. Main and renderer both read this file.
-import type { HookEventName, MCPServerTransport, SkillScope } from './generated'
+import type { BackendKind, HookEventName, MCPServerTransport, SkillScope } from './generated'
 
 export const HOOK_EVENT_LABELS = {
   sessionStart: 'Session start',
@@ -85,13 +85,107 @@ export function isLocalBrowserHost(host: string): boolean {
 /** At most this many hosts per project (same cap as the sidecar). */
 export const MAX_BROWSER_HOSTS = 60
 
-/* ── Local-only backend endpoint policy (DIRECTION §1) ──────────────────────── */
+/* ── Provider catalog + backend endpoint policy ─────────────────────────────── */
 
 /**
- * VibeCode2 never talks to a cloud model host. The desk's named backends all run on
- * loopback or on the user's own LAN (EXO can be multi-node); the custom endpoint is for
- * a local OpenAI-compatible server. This is a default-deny list of known model clouds
- * plus a network-shape rule, not an allow-list of the six named servers.
+ * OpenAI-compatible cloud providers the desk can talk to with a user-supplied API key.
+ * Named providers may only point at their own host; the key main injects for a kind can
+ * therefore never be redirected to another server.
+ */
+export interface CloudProvider {
+  kind: BackendKind
+  label: string
+  /** Default OpenAI-compatible base URL (includes the provider's API path). */
+  baseURL: string
+  /** Host the provider's API (and any user override) must stay on. */
+  host: string
+  /** Copy shown beside the API-key field. */
+  keyHint: string
+}
+
+export const CLOUD_PROVIDERS: readonly CloudProvider[] = [
+  {
+    kind: 'openrouter',
+    label: 'OpenRouter',
+    baseURL: 'https://openrouter.ai/api/v1',
+    host: 'openrouter.ai',
+    keyHint: 'OpenRouter API key (starts with sk-or-). One key reaches models from many labs.'
+  },
+  {
+    kind: 'openai',
+    label: 'OpenAI',
+    baseURL: 'https://api.openai.com/v1',
+    host: 'api.openai.com',
+    keyHint: 'OpenAI API key (starts with sk-).'
+  },
+  {
+    kind: 'groq',
+    label: 'Groq',
+    baseURL: 'https://api.groq.com/openai/v1',
+    host: 'api.groq.com',
+    keyHint: 'Groq API key (starts with gsk_).'
+  },
+  {
+    kind: 'deepseek',
+    label: 'DeepSeek',
+    baseURL: 'https://api.deepseek.com/v1',
+    host: 'api.deepseek.com',
+    keyHint: 'DeepSeek API key.'
+  },
+  {
+    kind: 'xai',
+    label: 'xAI',
+    baseURL: 'https://api.x.ai/v1',
+    host: 'api.x.ai',
+    keyHint: 'xAI API key (Grok models).'
+  },
+  {
+    kind: 'mistral',
+    label: 'Mistral',
+    baseURL: 'https://api.mistral.ai/v1',
+    host: 'api.mistral.ai',
+    keyHint: 'Mistral API key.'
+  },
+  {
+    kind: 'together',
+    label: 'Together',
+    baseURL: 'https://api.together.xyz/v1',
+    host: 'api.together.xyz',
+    keyHint: 'Together AI API key.'
+  },
+  {
+    kind: 'fireworks',
+    label: 'Fireworks',
+    baseURL: 'https://api.fireworks.ai/inference/v1',
+    host: 'api.fireworks.ai',
+    keyHint: 'Fireworks AI API key.'
+  },
+  {
+    kind: 'google',
+    label: 'Google Gemini',
+    baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    host: 'generativelanguage.googleapis.com',
+    keyHint: 'Google AI Studio API key (starts with AIza).'
+  }
+]
+
+const CLOUD_PROVIDER_BY_KIND = new Map<BackendKind, CloudProvider>(
+  CLOUD_PROVIDERS.map((provider) => [provider.kind, provider])
+)
+
+export function cloudProvider(kind: BackendKind): CloudProvider | undefined {
+  return CLOUD_PROVIDER_BY_KIND.get(kind)
+}
+
+export function isCloudBackendKind(kind: BackendKind): boolean {
+  return CLOUD_PROVIDER_BY_KIND.has(kind)
+}
+
+/**
+ * VibeCode2's local endpoints run on loopback or the user's own LAN (EXO can be multi-node).
+ * The custom endpoint is for a local OpenAI-compatible server; named cloud providers go
+ * through `CLOUD_PROVIDERS` above. This is a default-deny list of known model clouds plus
+ * a network-shape rule, not an allow-list of the local servers.
  */
 const CLOUD_MODEL_HOST_SUFFIXES: readonly string[] = [
   'api.openai.com',
@@ -161,11 +255,18 @@ export interface BackendEndpointVerdict {
   baseURL?: string
 }
 
+function hostMatches(host: string, allowed: string): boolean {
+  const h = host.trim().toLowerCase().replace(/\.$/, '')
+  const a = allowed.trim().toLowerCase()
+  return h === a || h.endsWith(`.${a}`)
+}
+
 /**
- * Check a backend base URL the way the desk and sidecar must both accept it:
- * http(s), exact host preserved, `/v1` appended when missing, and no cloud model host.
+ * Check a backend base URL the way the desk and sidecar must both accept it.
+ * Local/custom kinds: http(s), loopback/LAN only, `/v1` appended when missing.
+ * Named cloud providers: http(s) on that provider's own host, default path when omitted.
  */
-export function validateLocalBackendURL(raw: string): BackendEndpointVerdict {
+export function validateBackendURL(raw: string, kind?: BackendKind | null): BackendEndpointVerdict {
   const trimmed = raw.trim()
   if (!trimmed) return { ok: false, reason: 'Base URL must be an http(s) URL' }
   let parsed: URL
@@ -179,8 +280,24 @@ export function validateLocalBackendURL(raw: string): BackendEndpointVerdict {
   }
   const host = parsed.hostname.toLowerCase()
   if (!host) return { ok: false, reason: 'Base URL must be an http(s) URL' }
+
+  const provider = kind ? cloudProvider(kind) : undefined
+  if (provider) {
+    if (!hostMatches(host, provider.host)) {
+      return {
+        ok: false,
+        reason: `${host} is not ${provider.label}. Use ${provider.baseURL} (or a ${provider.host} host).`
+      }
+    }
+    let path = parsed.pathname.replace(/\/+$/, '')
+    if (!path) {
+      path = new URL(provider.baseURL).pathname.replace(/\/+$/, '')
+    }
+    return { ok: true, baseURL: `${parsed.protocol}//${parsed.host}${path}` }
+  }
+
   if (isCloudModelHost(host)) {
-    return { ok: false, reason: `${host} is a cloud model API. VibeCode2 only talks to local models.` }
+    return { ok: false, reason: `${host} is a cloud model API. Choose its provider, or use a local model server.` }
   }
   if (!isLocalBackendHost(host)) {
     return {
@@ -191,4 +308,9 @@ export function validateLocalBackendURL(raw: string): BackendEndpointVerdict {
   let path = parsed.pathname.replace(/\/+$/, '')
   if (!/\/v1$/i.test(path)) path = `${path}/v1`
   return { ok: true, baseURL: `${parsed.protocol}//${parsed.host}${path}` }
+}
+
+/** Local-only check used for the custom endpoint and existing local kinds. */
+export function validateLocalBackendURL(raw: string): BackendEndpointVerdict {
+  return validateBackendURL(raw, null)
 }

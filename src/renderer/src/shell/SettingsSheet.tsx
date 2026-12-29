@@ -3,8 +3,8 @@
 // engine; Appearance and Shortcuts are the desk itself. Engine edits land in VibeCode2's own
 // store and are pushed to the running session — the sheet never writes an engine file itself.
 import { useEffect, useMemo, useState, type JSX } from 'react'
-import type { BackendKind, EngineReport } from '@modules/protocol'
-import { Badge, Button, Sheet, useToast } from '@modules/design-system'
+import { isCloudBackendKind, type BackendKind, type EngineReport } from '@modules/protocol'
+import { Badge, Button, Sheet, Switch, useToast } from '@modules/design-system'
 import {
   BACKEND_CHOICES,
   BACKEND_KEY_HINT,
@@ -24,6 +24,7 @@ import {
 import {
   AgentsPanel,
   BrowserPanel,
+  ComputerUsePanel,
   HooksPanel,
   McpPanel,
   MemoryPanel,
@@ -41,6 +42,7 @@ export type SettingsGroup =
   | 'agents'
   | 'memory'
   | 'browser'
+  | 'computer'
   | 'permissions'
   | 'appearance'
   | 'shortcuts'
@@ -61,6 +63,7 @@ export interface SettingsSheetProps {
   onBackendURL(url: string): void
   onTheme(theme: ThemeChoice): void
   onFontScale(scale: WorkspaceFontScale): void
+  onSandbox(enabled: boolean): void
   onModelContext(modelId: string, tokens: number | null): void
   onOpenPermissions(): void
   onClearBrowse(projectRoot: string): void
@@ -115,6 +118,7 @@ const GROUPS: GroupMeta[] = [
   { id: 'agents', label: 'Agents', icon: 'bolt', needsProject: true },
   { id: 'memory', label: 'Memory', icon: 'focus', needsProject: true },
   { id: 'browser', label: 'Browser', icon: 'external', needsProject: true },
+  { id: 'computer', label: 'Computer', icon: 'eye', needsProject: true },
   {
     id: 'permissions',
     label: 'Permissions',
@@ -159,6 +163,7 @@ export function SettingsSheet({
   onBackendURL,
   onTheme,
   onFontScale,
+  onSandbox,
   onModelContext,
   onOpenPermissions,
   onClearBrowse
@@ -286,6 +291,27 @@ export function SettingsSheet({
   const meta = GROUPS.find((entry) => entry.id === group)
   const scoped = meta?.needsProject === true && projectRoot !== ''
   const engineSummary = scoped ? engineSettingsSummary(engine) : ''
+  const localBackends = BACKEND_CHOICES.filter((choice) => !isCloudBackendKind(choice.kind))
+  const cloudBackends = BACKEND_CHOICES.filter((choice) => isCloudBackendKind(choice.kind))
+  const backendButton = (choice: (typeof BACKEND_CHOICES)[number]) => {
+    const active = backend.kind === choice.kind
+    const url = choice.baseURL ?? (active ? baseURL : CUSTOM_BASE_URL_DEFAULT)
+    return (
+      <li key={choice.kind}>
+        <button
+          type="button"
+          className={`vc-settings__backend${active ? ' is-active' : ''}`}
+          aria-pressed={active}
+          data-testid="settings-backend"
+          data-backend={choice.kind}
+          onClick={() => onDefaultBackend(choice.kind)}
+        >
+          <span className="vc-settings__backend-label">{choice.label}</span>
+          <span className="vc-settings__backend-url">{url}</span>
+        </button>
+      </li>
+    )
+  }
 
   const panel = (): JSX.Element => {
     if (meta?.needsProject && projectRoot === '') return <NoProject />
@@ -294,38 +320,34 @@ export function SettingsSheet({
         return (
           <>
             <p className="vc-engine__note">
-              New chats start on this backend. It is a local OpenAI-compatible
-              endpoint — nothing in this app talks to a cloud model.
+              New chats start on this backend. Local servers run on this Mac or
+              your LAN; cloud providers use an API key stored below and send
+              requests only to the provider you choose.
             </p>
-            <ul
-              className="vc-settings__backends"
-              role="group"
-              aria-label="Default backend"
-            >
-              {BACKEND_CHOICES.map((choice) => {
-                const active = backend.kind === choice.kind
-                const url =
-                  choice.baseURL ??
-                  (active ? baseURL : CUSTOM_BASE_URL_DEFAULT)
-                return (
-                  <li key={choice.kind}>
-                    <button
-                      type="button"
-                      className={`vc-settings__backend${active ? ' is-active' : ''}`}
-                      aria-pressed={active}
-                      data-testid="settings-backend"
-                      data-backend={choice.kind}
-                      onClick={() => onDefaultBackend(choice.kind)}
-                    >
-                      <span className="vc-settings__backend-label">
-                        {choice.label}
-                      </span>
-                      <span className="vc-settings__backend-url">{url}</span>
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
+            <div className="vc-settings__provider-group">
+              <h3 className="vc-settings__heading">Local servers</h3>
+              <ul
+                className="vc-settings__backends"
+                role="group"
+                aria-label="Local servers"
+              >
+                {localBackends.map(backendButton)}
+              </ul>
+            </div>
+            <div className="vc-settings__provider-group">
+              <h3 className="vc-settings__heading">Cloud providers</h3>
+              <p className="vc-settings__note vc-settings__note--tight">
+                Save an API key below, then Check now to load the provider&apos;s
+                models.
+              </p>
+              <ul
+                className="vc-settings__backends"
+                role="group"
+                aria-label="Cloud providers"
+              >
+                {cloudBackends.map(backendButton)}
+              </ul>
+            </div>
             <div className="vc-settings__probe" data-testid="connection-probe">
               <label className="vc-engine__field vc-engine__field--wide">
                 <span>Endpoint</span>
@@ -381,6 +403,14 @@ export function SettingsSheet({
                   )}
                 </div>
               ) : null}
+            </div>
+            <div className="vc-settings__sandbox" data-testid="settings-sandbox">
+              <Switch
+                label="Sandbox engine sidecar"
+                hint="Seatbelt fences writes to the chat worktree and hides repo MCP/Claude permission files. Turning it off runs tools with your user permissions; new chats use the change."
+                checked={settings.sandbox !== false}
+                onChange={onSandbox}
+              />
             </div>
             {/* The key goes one way: down to main. It never comes back, so this row can only
                 say whether one is stored. */}
@@ -516,6 +546,8 @@ export function SettingsSheet({
         return <MemoryPanel {...panelProps} />
       case 'browser':
         return <BrowserPanel {...panelProps} />
+      case 'computer':
+        return <ComputerUsePanel {...panelProps} />
       case 'permissions':
         return (
           <>

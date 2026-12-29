@@ -68,6 +68,8 @@ export interface WorkspaceSettings {
   fontScale: WorkspaceFontScale
   /** Context window the user vouches for, per model id. Never guessed. */
   modelContext: Record<string, number>
+  /** Seatbelt sandbox for the engine sidecar (default on). */
+  sandbox: boolean
 }
 
 /**
@@ -267,6 +269,7 @@ export interface WorkspaceBridge {
   terminalStop?(id: string): Promise<boolean>
   onTerminalData?(listener: (id: string, data: string) => void): () => void
   onTerminalExit?(listener: (id: string, code: number | null) => void): () => void
+  computerUseProbe?(): Promise<{ installed: boolean; path: string | null; version: string | null; permissions: string | null }>
 }
 
 /** The preload workspace bridge, or null outside Electron (tests, plain browser). */

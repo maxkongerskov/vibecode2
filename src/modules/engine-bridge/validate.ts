@@ -3,6 +3,7 @@
 import {
   type ApprovalDecision,
   type BackendConfig,
+  type BackendKind,
   type BrowserSettings,
   type EngineSettings,
   type ExecutionMode,
@@ -14,7 +15,7 @@ import {
   type ThinkingEffort,
   MAX_BROWSER_HOSTS,
   normalizedBrowserHost,
-  validateLocalBackendURL
+  validateBackendURL
 } from '@modules/protocol'
 import type { EngineCommand, EngineStartInput } from './host'
 import { BACKENDS } from './models'
@@ -61,7 +62,7 @@ function backend(value: unknown): BackendConfig | null {
   if (baseURL !== undefined) {
     const url = nonEmptyString(baseURL, 400)
     if (!url) return null
-    if (!validateLocalBackendURL(url).ok) return null
+    if (!validateBackendURL(url, kind as BackendKind).ok) return null
     return { kind: kind as BackendConfig['kind'], baseURL: url }
   }
   if (kind === 'custom') return null

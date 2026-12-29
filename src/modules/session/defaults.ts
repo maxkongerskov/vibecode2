@@ -1,7 +1,7 @@
-// Local backend catalog for the renderer. Mirrors the main-side BACKENDS table
+// Backend/provider catalog for the renderer. Mirrors the main-side BACKENDS table
 // (`src/modules/engine-bridge/models.ts`): the renderer never imports main code, so the
 // small table is repeated here; a test asserts the two stay in step.
-import type { BackendConfig, BackendKind } from '@modules/protocol'
+import { CLOUD_PROVIDERS, type BackendConfig, type BackendKind } from '@modules/protocol'
 import { windowBridge, type DeskProbe } from './bridge'
 
 export interface BackendChoice {
@@ -17,7 +17,12 @@ export const BACKEND_CHOICES: BackendChoice[] = [
   { kind: 'lmStudio', label: 'LM Studio', baseURL: 'http://127.0.0.1:1234/v1' },
   { kind: 'exo', label: 'EXO', baseURL: 'http://127.0.0.1:52415/v1' },
   { kind: 'omlx', label: 'oMLX', baseURL: 'http://127.0.0.1:8080/v1' },
-  { kind: 'custom', label: 'Custom' }
+  { kind: 'custom', label: 'Custom' },
+  ...CLOUD_PROVIDERS.map((provider) => ({
+    kind: provider.kind,
+    label: provider.label,
+    baseURL: provider.baseURL
+  }))
 ]
 
 export const CUSTOM_BASE_URL_DEFAULT = 'http://127.0.0.1:1234/v1'
@@ -89,8 +94,9 @@ export const BACKEND_KEY_HINT: Record<BackendKind, string> = {
   lmStudio: 'Only needed if you turned on an API key in LM Studio.',
   exo: 'EXO answers without a key.',
   omlx: 'Only needed if oMLX is set to require one.',
-  custom: 'Only needed if your server asks for one.'
-}
+  custom: 'Only needed if your server asks for one.',
+  ...Object.fromEntries(CLOUD_PROVIDERS.map((provider) => [provider.kind, provider.keyHint]))
+} as Record<BackendKind, string>
 
 /** Which backends have a key stored (presence, never the value). Null with no main process. */
 export async function apiKeyKinds(): Promise<BackendKind[] | null> {
@@ -115,7 +121,7 @@ export async function saveApiKey(kind: BackendKind, key: string | null): Promise
 }
 
 /**
- * Probe a local backend from anywhere in the renderer (Settings → Connection and Models).
+ * Probe a backend/provider from anywhere in the renderer (Settings → Connection and Models).
  * The engine bridge owns the probe; this only reaches for the preload bridge and reports
  * null when there is none (plain browser, tests).
  */

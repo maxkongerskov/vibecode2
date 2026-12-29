@@ -8,7 +8,7 @@ export type ExecutionMode = 'plan' | 'build' | 'edit' | 'yolo'
 export type ApprovalDecision = 'once' | 'always' | 'never' | 'deny'
 export type PatchDecision = 'acceptAll' | 'rejectAll'
 export type RuleKind = 'deny' | 'ask' | 'allow'
-export type BackendKind = 'ollama' | 'unslothStudio' | 'lmStudio' | 'exo' | 'omlx' | 'custom'
+export type BackendKind = 'ollama' | 'unslothStudio' | 'lmStudio' | 'exo' | 'omlx' | 'custom' | 'openrouter' | 'openai' | 'groq' | 'deepseek' | 'xai' | 'mistral' | 'together' | 'fireworks' | 'google'
 export type ErrorCode = 'bad_json' | 'unknown_type' | 'wrong_version' | 'bad_request' | 'session_required' | 'session_active' | 'session_mismatch' | 'turn_active' | 'no_turn' | 'unsupported_backend' | 'invalid_state' | 'internal'
 export type HookEventName = 'sessionStart' | 'userPromptSubmit' | 'preToolUse' | 'postToolUse' | 'stop'
 export type SkillScope = 'project' | 'user' | 'bundled'
@@ -649,7 +649,16 @@ export const PROTOCOL_SCHEMA = {
       "lmStudio",
       "exo",
       "omlx",
-      "custom"
+      "custom",
+      "openrouter",
+      "openai",
+      "groq",
+      "deepseek",
+      "xai",
+      "mistral",
+      "together",
+      "fireworks",
+      "google"
     ],
     "ErrorCode": [
       "bad_json",

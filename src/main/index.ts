@@ -472,6 +472,7 @@ void app.whenReady().then(() => {
     storeDir,
     getWindow: () => BrowserWindow.getAllWindows()[0] ?? null,
     ...(smokeMode === 'modes' ? { onCommand: (command: EngineCommand) => smokeCommands.push(command) } : {}),
+    sandboxEnabled: () => workspaceIpc?.sandboxEnabled() ?? true,
     // Keys live in the workspace store, created just below; the engine IPC is only asked once a
     // window is up, so this forwarder can stand in for the store (and stay null before then).
     apiKeys: {

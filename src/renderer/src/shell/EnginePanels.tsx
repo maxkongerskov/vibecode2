@@ -1085,6 +1085,95 @@ export function MemoryPanel({
 }
 
 
+export function ComputerUsePanel({ settings, projectRoot, onChange, onRefresh, refreshing }: EnginePanelProps) {
+  const toast = useToast()
+  const [probe, setProbe] = useState<{ installed: boolean; path: string | null; version: string | null; permissions: string | null } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const server = settings.mcp.find((entry) => entry.id === 'cua_driver')
+  const enabled = Boolean(server?.enabled)
+
+  useEffect(() => {
+    const workspace = windowWorkspace()
+    if (!workspace?.computerUseProbe) return
+    let live = true
+    void workspace.computerUseProbe().then((result) => {
+      if (live) setProbe(result)
+    }).catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [projectRoot])
+
+  const toggle = (next: boolean): void => {
+    if (!projectRoot) return
+    if (!next) {
+      if (server) onChange(withMcpEnabled(settings, server.id, false))
+      return
+    }
+    const workspace = windowWorkspace()
+    if (!workspace?.computerUseProbe) return
+    setBusy(true)
+    void workspace.computerUseProbe().then((result) => {
+      setBusy(false)
+      setProbe(result)
+      if (!result.installed || !result.path) {
+        toast.push('Install cua-driver (trycua/cua) to enable computer use.', 'err')
+        return
+      }
+      const spec = {
+        id: 'cua_driver',
+        transport: 'stdio' as const,
+        command: result.path,
+        args: ['mcp'],
+        env: [{ name: 'CUA_DRIVER_RS_TELEMETRY_ENABLED', value: '0' }],
+        enabled: true
+      }
+      onChange({ ...settings, mcp: upsertMcp(settings.mcp, spec) })
+      toast.push('Cua computer use connects on the next turn.', 'ok')
+    }).catch(() => {
+      setBusy(false)
+      toast.push('Could not probe cua-driver.', 'err')
+    })
+  }
+
+  return (
+    <>
+      <p className="vc-engine__note">
+        Computer use is powered by Hermes Agent&apos;s recommended stack:{' '}
+        <a href="https://github.com/trycua/cua" target="_blank" rel="noreferrer">trycua/cua</a>{' '}
+        <code>cua-driver</code> over MCP. It exposes background-first window capture, the
+        accessibility tree, clicks, text, keys, drag, scroll and app launching — without stealing
+        your real cursor or focus where the target app supports it. Tools are listed by the
+        driver and remain governed by this desk&apos;s permission rules.
+      </p>
+      <Switch
+        label="Computer use (cua-driver)"
+        hint="Adds the cua_driver MCP server for this project. First use needs Accessibility and Screen Recording permission for CuaDriver."
+        checked={enabled}
+        disabled={busy || !projectRoot}
+        onChange={toggle}
+      />
+      <div className="vc-engine__files" data-testid="computer-use-status">
+        <h4 className="vc-engine__subheading">Driver status</h4>
+        {probe === null ? (
+          <div className="vc-docs__state">Checking for cua-driver…</div>
+        ) : probe.installed ? (
+          <>
+            <div className="vc-docs__state">Installed · {probe.version ?? 'cua-driver'}</div>
+            <div className="vc-docs__state"><code>{probe.path}</code></div>
+            {probe.permissions ? <pre className="vc-terminal__output">{probe.permissions}</pre> : null}
+          </>
+        ) : (
+          <div className="vc-docs__state">
+            cua-driver not found. Install CuaDriver from trycua/cua, then reopen this panel.
+          </div>
+        )}
+      </div>
+      <RefreshRow onRefresh={onRefresh} refreshing={refreshing} />
+    </>
+  )
+}
+
 /* ── Browser (Phase 9) ──────────────────────────────────────────────────────── */
 
 export function BrowserPanel({

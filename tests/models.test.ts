@@ -12,11 +12,12 @@ import {
   resolveContextLength
 } from '@modules/engine-bridge'
 import { BACKEND_CHOICES } from '@modules/session'
+import { CLOUD_PROVIDERS } from '@modules/protocol'
 import { startMockModel } from './helpers/mock-model'
 
 describe('backend catalog', () => {
-  it('offers every local backend with its AgentCore default port', () => {
-    expect(BACKENDS.map((b) => [b.kind, b.baseURL])).toEqual([
+  it('offers every local backend with its AgentCore default port plus cloud providers', () => {
+    expect(BACKENDS.slice(0, 6).map((b) => [b.kind, b.baseURL])).toEqual([
       ['ollama', 'http://127.0.0.1:11434/v1'],
       ['unslothStudio', 'http://127.0.0.1:8888/v1'],
       ['lmStudio', 'http://127.0.0.1:1234/v1'],
@@ -24,6 +25,8 @@ describe('backend catalog', () => {
       ['omlx', 'http://127.0.0.1:8080/v1'],
       ['custom', undefined]
     ])
+    expect(BACKENDS).toHaveLength(6 + CLOUD_PROVIDERS.length)
+    expect(BACKENDS.slice(6).map((b) => b.kind)).toEqual(CLOUD_PROVIDERS.map((provider) => provider.kind))
   })
 
   it('keeps the renderer copy in step with main’s BACKENDS table', () => {
@@ -39,6 +42,12 @@ describe('normalizeBaseURL', () => {
     expect(normalizeBaseURL('http://127.0.0.1:11434/V1')).toBe('http://127.0.0.1:11434/V1')
     expect(normalizeBaseURL('https://box.local:8888/api')).toBe('https://box.local:8888/api/v1')
     expect(normalizeBaseURL('127.0.0.1:1234')).toBe('http://127.0.0.1:1234/v1')
+    expect(normalizeBaseURL('https://openrouter.ai/api/v1', 'openrouter')).toBe('https://openrouter.ai/api/v1')
+    expect(normalizeBaseURL('https://api.openai.com', 'openai')).toBe('https://api.openai.com/v1')
+    expect(normalizeBaseURL('https://generativelanguage.googleapis.com', 'google')).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/openai'
+    )
+    expect(normalizeBaseURL('https://openrouter.ai/api/v1')).toBeNull()
     expect(modelsEndpoint('http://127.0.0.1:11434/v1')).toBe('http://127.0.0.1:11434/v1/models')
   })
 
@@ -174,6 +183,30 @@ describe('probeModels (connection test)', () => {
     } finally {
       await mock.close()
     }
+  })
+
+  it('probes a cloud provider with its kind and key, and refuses a redirected host', async () => {
+    const seen: string[] = []
+    const fetchImpl = (async (url: URL, init?: RequestInit) => {
+      seen.push(`${typeof url === 'string' ? url : url.href} ${new Headers(init?.headers).get('authorization')}`)
+      return new Response(
+        JSON.stringify({ data: [{ id: 'openai/gpt-4o-mini', context_length: 128_000 }] }),
+        { status: 200 }
+      )
+    }) as typeof fetch
+    const probe = await probeModels('https://openrouter.ai/api/v1', {
+      kind: 'openrouter',
+      apiKey: 'sk-or-test',
+      fetchImpl
+    })
+    expect(probe.ok).toBe(true)
+    expect(probe.baseURL).toBe('https://openrouter.ai/api/v1')
+    expect(probe.models).toEqual([{ id: 'openai/gpt-4o-mini', contextLength: 128_000 }])
+    expect(seen).toEqual(['https://openrouter.ai/api/v1/models Bearer sk-or-test'])
+
+    const redirected = await probeModels('https://evil.example/v1', { kind: 'openrouter', apiKey: 'sk-or-test', fetchImpl })
+    expect(redirected.ok).toBe(false)
+    expect(redirected.error).toContain('is not OpenRouter')
   })
 
   it('sends no Authorization header when there is no key', async () => {

@@ -57,6 +57,15 @@ public enum ProtocolV0 {
         case exo = "exo"
         case omlx = "omlx"
         case custom = "custom"
+        case openrouter = "openrouter"
+        case openai = "openai"
+        case groq = "groq"
+        case deepseek = "deepseek"
+        case xai = "xai"
+        case mistral = "mistral"
+        case together = "together"
+        case fireworks = "fireworks"
+        case google = "google"
     }
 
     public enum ErrorCode: String, Codable, Sendable, Equatable, CaseIterable {

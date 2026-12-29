@@ -4,6 +4,7 @@
 import type {
   ApprovalDecision,
   BackendConfig,
+  BackendKind,
   EngineReport,
   EngineSettings,
   ExecutionMode,
@@ -83,6 +84,8 @@ export interface EngineHostOptions {
   /** Sandboxed spawn configuration. Tests can inject a no-op runtime. */
   sandbox?: SandboxRuntimeOptions
   sandboxRuntime?: SandboxRuntime
+  /** Optional live switch; false launches the sidecar without Seatbelt. */
+  sandboxEnabled?: () => boolean
   /** Protocol events (kind 'event') in arrival order. */
   onEvent(message: ServerMessage): void
   /** The sidecar exited (finished session close is not reported here). */
@@ -119,7 +122,8 @@ export class EngineHost {
   private ensureChannel(): SidecarChannel {
     if (this.channel?.running) return this.channel
     let spawnOptions: { executable?: string; args?: string[]; env?: NodeJS.ProcessEnv } = {}
-    if (this.options.sandboxRuntime || this.options.sandbox) {
+    const sandboxActive = this.options.sandboxEnabled ? this.options.sandboxEnabled() : true
+    if ((this.options.sandboxRuntime || this.options.sandbox) && sandboxActive) {
       // A new start gets a fresh profile for the (possibly new) working root.
       this.releaseSandbox()
       this.sandbox = this.options.sandboxRuntime ?? createSandboxRuntime(this.options.sandbox!)
@@ -134,6 +138,20 @@ export class EngineHost {
         ? { executable: launch.executable, args: [...launch.args, this.options.binaryPath], env: launch.env }
         : { env: launch.env }
       this.launchCleanup = launch.cleanup
+    }
+    if (!sandboxActive) {
+      const storeDir = this.options.sandbox?.storeDir
+      if (storeDir) {
+        spawnOptions = {
+          env: {
+            ...process.env,
+            VIBECODE2_ENGINE_HOME: `${storeDir}/engine`,
+            CFFIXED_USER_HOME: `${storeDir}/engine`,
+            VIBECODER_SHELL_SEATBELT: '0',
+            VIBECODE2_SESSION_SANDBOX: '1'
+          }
+        }
+      }
     }
     const channel = new SidecarChannel({
       binaryPath: this.options.binaryPath,
@@ -347,7 +365,7 @@ export class EngineHost {
    * `GET /v1/models`. Main owns the API key: it resolves one from the backend kind and hands
    * it here, so no key ever comes back up through the bridge or the renderer.
    */
-  probe(baseURL: string, options?: { apiKey?: string }): Promise<ModelsProbe> {
+  probe(baseURL: string, options?: { apiKey?: string; kind?: BackendKind }): Promise<ModelsProbe> {
     return probeModels(baseURL, options)
   }
 

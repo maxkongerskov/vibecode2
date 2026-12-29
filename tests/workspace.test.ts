@@ -65,7 +65,7 @@ class FakeWorkspace implements WorkspaceBridge {
       projects: [],
       sessions: [],
       modes: {},
-      settings: { backend: { kind: 'ollama' }, theme: 'system', fontScale: 'default', modelContext: {} },
+      settings: { backend: { kind: 'ollama' }, theme: 'system', fontScale: 'default', modelContext: {}, sandbox: true },
       permissionRules: {},
       blocked: [],
       engineSettings: {},
@@ -289,7 +289,7 @@ describe('WorkspaceController', () => {
         { id: 's-new', title: 'New', projectId: 'p-1', projectRoot: ROOT, workdir: ROOT, worktree: null, backend: { kind: 'ollama' }, modelId: null, modes: DEFAULT_MODES, createdAt: 2, updatedAt: 9, preview: '', turns: 0 }
       ],
       modes: { [ROOT]: serializeModes({ think: 'high', verbose: 'verbose', focus: true, permission: 'plan' }) },
-      settings: { backend: { kind: 'lmStudio', baseURL: 'http://127.0.0.1:1234/v1' }, theme: 'system', fontScale: 'default', modelContext: {} }
+      settings: { backend: { kind: 'lmStudio', baseURL: 'http://127.0.0.1:1234/v1' }, theme: 'system', fontScale: 'default', modelContext: {}, sandbox: true }
     })
     const controller = makeController(bridge)
     await controller.load()

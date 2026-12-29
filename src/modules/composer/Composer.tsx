@@ -513,7 +513,7 @@ export function Composer({
               label="Model"
               value={activeModel ? activeModel.displayName ?? activeModel.id : 'None'}
               items={modelItems}
-              menuTitle="Models from the local backend"
+              menuTitle="Models from the active provider"
               ariaLabel="Model"
               up
               disabled={models.length === 0}

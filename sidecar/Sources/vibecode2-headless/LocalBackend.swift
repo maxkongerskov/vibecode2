@@ -56,7 +56,32 @@ enum LocalBackendPolicy {
         return false
     }
 
-    /// Preserve the configured URL (scheme, host, port and path); append `/v1` only when absent.
+    private static func cloudDefaultURL(_ kind: ProtocolV0.BackendKind) -> String? {
+        switch kind {
+        case .openrouter: return "https://openrouter.ai/api/v1"
+        case .openai: return "https://api.openai.com/v1"
+        case .groq: return "https://api.groq.com/openai/v1"
+        case .deepseek: return "https://api.deepseek.com/v1"
+        case .xai: return "https://api.x.ai/v1"
+        case .mistral: return "https://api.mistral.ai/v1"
+        case .together: return "https://api.together.xyz/v1"
+        case .fireworks: return "https://api.fireworks.ai/inference/v1"
+        case .google: return "https://generativelanguage.googleapis.com/v1beta/openai"
+        default: return nil
+        }
+    }
+
+    private static func cloudAllowedHost(_ kind: ProtocolV0.BackendKind) -> String? {
+        guard let raw = cloudDefaultURL(kind), let url = URL(string: raw) else { return nil }
+        return url.host?.lowercased()
+    }
+
+    private static func hostMatches(_ host: String, _ allowed: String) -> Bool {
+        let h = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        return h == allowed || h.hasSuffix("." + allowed)
+    }
+
+    /// Preserve the configured local URL (scheme, host, port and path); append `/v1` only when absent.
     static func baseURL(_ raw: String?) -> URL? {
         guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -73,6 +98,30 @@ enum LocalBackendPolicy {
         return components.url
     }
 
+    /// Cloud providers are OpenAI-compatible APIs on their own host; the provider kind fixes
+    /// the allowed host so a stored key can never be redirected elsewhere.
+    static func cloudBaseURL(_ raw: String?, kind: ProtocolV0.BackendKind) -> URL? {
+        guard let defaultRaw = cloudDefaultURL(kind),
+              let defaultURL = URL(string: defaultRaw),
+              let allowedHost = cloudAllowedHost(kind) else { return nil }
+        guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return defaultURL
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let withScheme = trimmed.range(of: #"^[a-zA-Z][a-zA-Z0-9+.-]*://"#, options: .regularExpression) == nil
+            ? "https://" + trimmed : trimmed
+        guard var components = URLComponents(string: withScheme),
+              let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = components.host, !host.isEmpty,
+              hostMatches(host, allowedHost) else { return nil }
+        var path = components.percentEncodedPath
+        while path.hasSuffix("/") { path.removeLast() }
+        if path.isEmpty { path = defaultURL.path }
+        while path.hasSuffix("/") { path.removeLast() }
+        components.percentEncodedPath = path
+        return components.url
+    }
+
     static func problem(for config: ProtocolV0.BackendConfig) -> (code: ProtocolV0.ErrorCode, message: String)? {
         guard let raw = config.baseURL, !raw.isEmpty else {
             if config.kind == .custom {
@@ -83,8 +132,14 @@ enum LocalBackendPolicy {
         guard let url = URLComponents(string: raw), let host = url.host, !host.isEmpty else {
             return (.bad_request, "backend baseURL must be an http(s) URL: \(raw)")
         }
+        if let allowed = cloudAllowedHost(config.kind) {
+            guard hostMatches(host, allowed), cloudBaseURL(raw, kind: config.kind) != nil else {
+                return (.bad_request, "\(host) is not the \(config.kind.rawValue) provider endpoint")
+            }
+            return nil
+        }
         if isCloudModelHost(host) {
-            return (.unsupported_backend, "\(host) is a cloud model API; VibeCode2 uses local models only")
+            return (.unsupported_backend, "\(host) is a cloud model API; choose its provider or use a local server")
         }
         guard baseURL(raw) != nil else {
             return (.bad_request, "\(host) is not a loopback or LAN backend URL: \(raw)")
@@ -93,6 +148,9 @@ enum LocalBackendPolicy {
     }
 
     static func resolvedBaseURL(for config: ProtocolV0.BackendConfig) -> URL? {
+        if cloudDefaultURL(config.kind) != nil {
+            return cloudBaseURL(config.baseURL, kind: config.kind)
+        }
         if let configured = baseURL(config.baseURL) { return configured }
         let port: Int
         switch config.kind {
@@ -101,7 +159,8 @@ enum LocalBackendPolicy {
         case .lmStudio: port = 1234
         case .exo: port = 52415
         case .omlx: port = 8080
-        case .custom: return nil
+        case .custom, .openrouter, .openai, .groq, .deepseek, .xai, .mistral, .together, .fireworks, .google:
+            return nil
         }
         return URL(string: "http://127.0.0.1:\(port)/v1")
     }

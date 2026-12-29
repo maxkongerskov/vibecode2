@@ -3,7 +3,7 @@
 // Chats are the recents list; Projects bind folders and own the isolate-in-worktree default;
 // Models picks the default local backend for new chats.
 import { Button, Icon, IconButton } from '@modules/design-system'
-import type { BackendKind } from '@modules/protocol'
+import { isCloudBackendKind, type BackendKind } from '@modules/protocol'
 import {
   BACKEND_CHOICES,
   CUSTOM_BASE_URL_DEFAULT,
@@ -247,36 +247,48 @@ function ModelsList({
       <div className="vc-sidebar__list-head">
         <span className="vc-sidebar__eyebrow">Default for new chats</span>
       </div>
-      <ul className="vc-backends">
-        {BACKEND_CHOICES.map((choice) => {
-          const active = current.kind === choice.kind
-          const url =
-            choice.baseURL ??
-            (choice.kind === 'custom' ? (active ? current.baseURL : undefined) ?? CUSTOM_BASE_URL_DEFAULT : '')
-          return (
-            <li key={choice.kind}>
-              <button
-                type="button"
-                className={`vc-backend${active ? ' is-active' : ''}`}
-                aria-pressed={active}
-                data-testid="backend-choice"
-                data-backend={choice.kind}
-                onClick={() => onDefaultBackend(choice.kind)}
-              >
-                <span className="vc-backend__row">
-                  <span className="vc-backend__glyph" aria-hidden="true">
-                    <Icon name="cpu" size={14} />
-                  </span>
-                  <span className="vc-backend__label">{choice.label}</span>
-                  {active ? <Icon name="check" size={14} className="vc-backend__check" /> : null}
-                </span>
-                <span className="vc-backend__url">{url}</span>
-              </button>
-            </li>
-          )
-        })}
-      </ul>
-      <p className="vc-sidebar__note">Local backends only — no cloud models, no telemetry.</p>
+      {(['local', 'cloud'] as const).map((group) => {
+        const choices = BACKEND_CHOICES.filter((choice) =>
+          group === 'cloud' ? isCloudBackendKind(choice.kind) : !isCloudBackendKind(choice.kind)
+        )
+        return (
+          <div className="vc-sidebar__provider-group" key={group}>
+            <div className="vc-sidebar__list-head">
+              <span className="vc-sidebar__eyebrow">{group === 'cloud' ? 'Cloud providers' : 'Local servers'}</span>
+            </div>
+            <ul className="vc-backends">
+              {choices.map((choice) => {
+                const active = current.kind === choice.kind
+                const url =
+                  choice.baseURL ??
+                  (choice.kind === 'custom' ? (active ? current.baseURL : undefined) ?? CUSTOM_BASE_URL_DEFAULT : '')
+                return (
+                  <li key={choice.kind}>
+                    <button
+                      type="button"
+                      className={`vc-backend${active ? ' is-active' : ''}`}
+                      aria-pressed={active}
+                      data-testid="backend-choice"
+                      data-backend={choice.kind}
+                      onClick={() => onDefaultBackend(choice.kind)}
+                    >
+                      <span className="vc-backend__row">
+                        <span className="vc-backend__glyph" aria-hidden="true">
+                          <Icon name="cpu" size={14} />
+                        </span>
+                        <span className="vc-backend__label">{choice.label}</span>
+                        {active ? <Icon name="check" size={14} className="vc-backend__check" /> : null}
+                      </span>
+                      <span className="vc-backend__url">{url}</span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        )
+      })}
+      <p className="vc-sidebar__note">Local servers or your own cloud API keys — stored on this Mac.</p>
     </div>
   )
 }

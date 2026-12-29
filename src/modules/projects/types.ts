@@ -82,6 +82,8 @@ export interface AppSettings {
   fontScale: FontScale
   /** Context window the user vouches for, per model id — the HUD never guesses one. */
   modelContext: Record<string, number>
+  /** Seatbelt sandbox for the engine sidecar (default on). */
+  sandbox: boolean
 }
 
 export interface ConversationFile {
@@ -255,5 +257,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   backend: { kind: 'ollama' },
   theme: 'system',
   fontScale: 'default',
-  modelContext: {}
+  modelContext: {},
+  sandbox: true
 }
