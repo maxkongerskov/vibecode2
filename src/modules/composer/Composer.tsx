@@ -15,6 +15,7 @@ import {
   slashQuery,
   type SlashCommand
 } from './commands'
+import { applyMention, matchingFiles, mentionQuery } from './mentions'
 import {
   PERMISSION_OPTIONS,
   THINK_CHIP_VALUES,
@@ -88,6 +89,8 @@ export interface ComposerProps {
   onCompactContext?(): void
   /** Project/user custom slash commands (built-ins are always included). */
   commands?: SlashCommand[]
+  /** Workspace-relative file paths for the `@` mention picker. */
+  files?: string[]
   /** Run a built-in slash command; the composer clears the draft. */
   onCommand?(name: string, args: string): void
   onAttach?(): void
@@ -144,6 +147,7 @@ export function Composer({
   contextCompacting = false,
   onCompactContext,
   commands = [],
+  files = [],
   onCommand,
   onAttach,
   onMention,
@@ -155,16 +159,22 @@ export function Composer({
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const [slashIndex, setSlashIndex] = useState(0)
   const [slashDismissed, setSlashDismissed] = useState<string | null>(null)
+  const [mentionIndex, setMentionIndex] = useState(0)
+  const [mentionDismissed, setMentionDismissed] = useState<string | null>(null)
   const trimmed = value.trim()
   const activeModel = models.find((model) => model.id === activeModelId) ?? null
   const allCommands = [...BUILTIN_COMMANDS, ...commands]
   const query = disabled ? null : slashQuery(value)
   const slashItems = query !== null && slashDismissed !== value ? matchingCommands(allCommands, query) : []
   const activeSlashIndex = slashItems.length > 0 ? Math.min(slashIndex, slashItems.length - 1) : 0
+  const mention = disabled ? null : mentionQuery(value)
+  const mentionItems = mention !== null && mentionDismissed !== value ? matchingFiles(files, mention.query) : []
+  const activeMentionIndex = mentionItems.length > 0 ? Math.min(mentionIndex, mentionItems.length - 1) : 0
 
   useEffect(() => {
     if (slashDismissed !== null && slashDismissed !== value) setSlashDismissed(null)
-  }, [value, slashDismissed])
+    if (mentionDismissed !== null && mentionDismissed !== value) setMentionDismissed(null)
+  }, [value, slashDismissed, mentionDismissed])
 
   // Auto-grow the textarea up to six lines (layout effect-free: runs after each edit).
   useEffect(() => {
@@ -189,6 +199,13 @@ export function Composer({
   const chooseSlash = (command: SlashCommand) => {
     onChange(`/${command.name}${command.args ? ' ' : ''}`)
     setSlashIndex(0)
+    inputRef.current?.focus()
+  }
+
+  const chooseMention = (path: string) => {
+    if (!mention) return
+    onChange(applyMention(value, mention, path))
+    setMentionIndex(0)
     inputRef.current?.focus()
   }
 
@@ -245,6 +262,28 @@ export function Composer({
           chooseSlash(slashItems[activeSlashIndex]!)
           return
         }
+      }
+    }
+    if (mentionItems.length > 0) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        setMentionIndex((activeMentionIndex + 1) % mentionItems.length)
+        return
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        setMentionIndex((activeMentionIndex - 1 + mentionItems.length) % mentionItems.length)
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setMentionDismissed(value)
+        return
+      }
+      if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing)) {
+        event.preventDefault()
+        chooseMention(mentionItems[activeMentionIndex]!)
+        return
       }
     }
     // Return sends (or queues while a turn runs); Shift-Return inserts a newline.
@@ -322,6 +361,27 @@ export function Composer({
               </button>
             ))}
           </div>
+        ) : mentionItems.length > 0 ? (
+          <div className="vc-slash vc-mention" data-testid="mention-menu" role="listbox" aria-label="Mention a file">
+            {mentionItems.map((path, index) => (
+              <button
+                key={path}
+                type="button"
+                role="option"
+                aria-selected={index === activeMentionIndex}
+                className={`vc-slash__item${index === activeMentionIndex ? ' is-active' : ''}`}
+                data-testid="mention-item"
+                data-path={path}
+                onMouseDown={(event) => {
+                  event.preventDefault()
+                  chooseMention(path)
+                }}
+                onMouseEnter={() => setMentionIndex(index)}
+              >
+                <span className="vc-slash__name">@{path}</span>
+              </button>
+            ))}
+          </div>
         ) : null}
         <div className="vc-composer__entry">
           <textarea
@@ -335,6 +395,7 @@ export function Composer({
             aria-label="Message"
             onChange={(event) => {
               setSlashIndex(0)
+              setMentionIndex(0)
               onChange(event.target.value)
             }}
             onKeyDown={onKeyDown}

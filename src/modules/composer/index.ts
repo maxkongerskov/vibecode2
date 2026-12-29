@@ -17,6 +17,16 @@ export {
   type SlashCommandSource
 } from './commands'
 export {
+  applyMention,
+  expandContextRefs,
+  extractContextRefs,
+  matchingFiles,
+  mentionQuery,
+  type ContextRefExpansion,
+  type ContextRefMatch,
+  type MentionQuery
+} from './mentions'
+export {
   Composer,
   contextLabel,
   modelDescription,

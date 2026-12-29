@@ -40,7 +40,7 @@ export interface EngineStartResultView {
 }
 
 export type EngineCommandView = (
-  | { type: 'user.message'; text: string }
+  | { type: 'user.message'; text: string; displayText?: string }
   | { type: 'mode.set'; permission?: ExecutionMode; effort?: ThinkingEffort }
   | { type: 'model.set'; model?: ModelSpec; backend?: BackendConfig }
   | { type: 'approval.decision'; requestId: string; decision: ApprovalDecision }
@@ -308,6 +308,15 @@ export interface WorkspaceBridge {
   recordBrowse(entry: BrowserVisitEntryView): Promise<boolean>
   clearBrowse(projectRoot: string): Promise<boolean>
   listCommands(root: string): Promise<SlashCommandView[]>
+  listFiles(root: string): Promise<string[]>
+  expandContext(root: string, ref: string): Promise<ContextExpansionView>
+}
+
+export interface ContextExpansionView {
+  ok: boolean
+  label: string
+  content?: string
+  error?: string
 }
 
 export interface SlashCommandView {

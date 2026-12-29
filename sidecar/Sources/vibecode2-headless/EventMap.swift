@@ -14,10 +14,12 @@ struct EventEmitter: Sendable {
     let turnId: String
     let outbox: Outbox
     private let finish = FinishRecorder()
+    private let display = DisplayOverride()
 
-    init(turnId: String, outbox: Outbox) {
+    init(turnId: String, outbox: Outbox, displayText: String? = nil) {
         self.turnId = turnId
         self.outbox = outbox
+        display.set(displayText)
     }
 
     /// The loop's terminal reason, if it reached `.finished`. The line itself is written by
@@ -43,7 +45,7 @@ struct EventEmitter: Sendable {
         case .userMessage(let message):
             emit(ProtocolV0.MessageUserEvent(
                 id: message.id.uuidString,
-                content: message.content,
+                content: display.consume() ?? message.content,
                 timestamp: Self.iso8601(message.timestamp)))
 
         case .contentDelta(let text):
@@ -177,5 +179,26 @@ final class FinishRecorder: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return stored
+    }
+}
+
+/// One-shot transcript display override: the first `message.user` event shows the
+/// user's draft while the model receives the expanded context text.
+final class DisplayOverride: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: String?
+
+    func set(_ text: String?) {
+        lock.lock()
+        stored = text
+        lock.unlock()
+    }
+
+    func consume() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        let value = stored
+        stored = nil
+        return value
     }
 }

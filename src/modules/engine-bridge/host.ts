@@ -48,7 +48,7 @@ export interface EngineStartResult {
 }
 
 export type EngineCommand = (
-  | { type: 'user.message'; text: string }
+  | { type: 'user.message'; text: string; displayText?: string }
   | { type: 'mode.set'; permission?: ExecutionMode; effort?: ThinkingEffort }
   | { type: 'model.set'; model?: ModelSpec; backend?: BackendConfig }
   | { type: 'approval.decision'; requestId: string; decision: ApprovalDecision }
@@ -221,7 +221,8 @@ export class EngineHost {
           type: 'user.message',
           id,
           sessionId,
-          text: command.text
+          text: command.text,
+          ...(command.displayText !== undefined ? { displayText: command.displayText } : {})
         }))
         if (!result.ok) return { ok: false, code: result.code, message: result.message }
         if (result.reply.type !== 'turn.accepted') {

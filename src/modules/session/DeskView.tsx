@@ -9,7 +9,7 @@ import type { BackendConfig, EngineReport, EngineSettings, PermissionRule,
   EventMessage
 } from '@modules/protocol'
 import { Badge, Icon } from '@modules/design-system'
-import { Composer, type SlashCommand } from '@modules/composer'
+import { Composer, expandContextRefs, type SlashCommand } from '@modules/composer'
 import { HudPill, StateLine, contextView, isInstrumentActive } from '@modules/instrument'
 import {
   THINK_EFFORTS,
@@ -131,6 +131,7 @@ export function DeskView({
   const state = useSyncExternalStore(ctrl.subscribe, ctrl.getSnapshot, ctrl.getSnapshot)
   const [draft, setDraft] = useState('')
   const [customCommands, setCustomCommands] = useState<SlashCommand[]>([])
+  const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([])
   const rootRef = useRef<string | null>(null)
   const restoreRef = useRef<DeskRestore | undefined>(restore)
   const blockedBrowseRef = useRef(onBrowseVisit)
@@ -246,6 +247,27 @@ export function DeskView({
     }
   }, [projectRoot, mainCheckout])
 
+  // Workspace file index for the composer's @ mention picker.
+  useEffect(() => {
+    const workspace = windowWorkspace()
+    if (!workspace?.listFiles) {
+      setWorkspaceFiles([])
+      return
+    }
+    let live = true
+    void workspace
+      .listFiles(mainCheckout ?? projectRoot)
+      .then((files) => {
+        if (live) setWorkspaceFiles(files)
+      })
+      .catch(() => {
+        if (live) setWorkspaceFiles([])
+      })
+    return () => {
+      live = false
+    }
+  }, [projectRoot, mainCheckout])
+
   // The shell reads capabilities through the desk that owns the session.
   useEffect(() => {
     onCapabilitiesReady?.(() => ctrl.inspectCapabilities())
@@ -271,12 +293,24 @@ export function DeskView({
   )
 
   const submit = (text: string): void => {
-    void ctrl.send(text).then((result) => {
-      if (result.ok) {
-        setDraft((current) => (current.trim() === text.trim() ? '' : current))
-        firstMessageRef.current?.(text)
-      }
-    })
+    const displayText = text
+    const send = (modelText: string, attached: number): void => {
+      void ctrl.send(modelText, attached > 0 ? { displayText } : {}).then((result) => {
+        if (result.ok) {
+          setDraft((current) => (current.trim() === displayText.trim() ? '' : current))
+          firstMessageRef.current?.(displayText)
+        }
+      })
+    }
+    const workspace = windowWorkspace()
+    const root = mainCheckout ?? projectRoot
+    if (!workspace?.expandContext || !text.includes('@')) {
+      send(text, 0)
+      return
+    }
+    void expandContextRefs(text, (ref) => workspace.expandContext!(root, ref))
+      .then(({ text: expanded, attached }) => send(expanded, attached))
+      .catch(() => send(text, 0))
   }
 
   const runCommand = (name: string, args: string): void => {
@@ -424,7 +458,11 @@ export function DeskView({
               void ctrl.compactContext()
             }}
             commands={customCommands}
+            files={workspaceFiles}
             onCommand={runCommand}
+            onMention={() => {
+              setDraft((current) => `${current}${current && !/\s$/.test(current) ? ' ' : ''}@`)
+            }}
             disabled={!ready}
           />
           <span className="vc-desk__hint" data-testid="desk-hint">

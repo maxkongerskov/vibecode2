@@ -374,7 +374,11 @@ function parseCommand(value: Record<string, unknown>): EngineCommand | null {
   switch (value.type) {
     case 'user.message': {
       const text = nonEmptyString(value.text, 200_000)
-      return text ? { type: 'user.message', text } : null
+      if (!text) return null
+      if (value.displayText === undefined) return { type: 'user.message', text }
+      if (typeof value.displayText !== 'string' || value.displayText.length > 20_000) return null
+      const displayText = value.displayText.trim()
+      return { type: 'user.message', text, ...(displayText ? { displayText: value.displayText } : {}) }
     }
     case 'mode.set': {
       const permissionValue = value.permission === undefined ? undefined : permission(value.permission)

@@ -39,6 +39,13 @@ export {
   type WorkspaceSnapshot
 } from './types'
 export { WorkspaceStore } from './store'
+export {
+  MAX_CONTEXT_CHARS,
+  MAX_INDEX_FILES,
+  expandContextRef,
+  listProjectFiles,
+  type ContextExpansion
+} from './files'
 export { exportFileName, renderConversationMarkdown } from './export'
 export {
   canonicalCommandRoot,

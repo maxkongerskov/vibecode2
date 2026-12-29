@@ -187,6 +187,13 @@ export interface WorkspaceCommand {
   template?: string
 }
 
+export interface WorkspaceContextExpansion {
+  ok: boolean
+  label: string
+  content?: string
+  error?: string
+}
+
 export interface WorkspaceBridge {
   load(): Promise<WorkspaceSnapshot>
   pickFolder(): Promise<string | null>
@@ -212,6 +219,8 @@ export interface WorkspaceBridge {
   recordBrowse?(entry: WorkspaceBrowserVisit): Promise<boolean>
   clearBrowse?(projectRoot: string): Promise<boolean>
   listCommands?(root: string): Promise<WorkspaceCommand[]>
+  listFiles?(root: string): Promise<string[]>
+  expandContext?(root: string, ref: string): Promise<WorkspaceContextExpansion>
 }
 
 /** The preload workspace bridge, or null outside Electron (tests, plain browser). */

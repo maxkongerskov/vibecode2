@@ -29,7 +29,9 @@ import {
   sanitizeProjectRoot,
   sanitizeSessionId,
   canonicalCommandRoot,
+  expandContextRef,
   listProjectCommands,
+  listProjectFiles,
   sanitizeSessionPut,
   sanitizeSettings,
   worktreeBranch,
@@ -79,7 +81,9 @@ const CHANNELS = [
   'workspace:engine:set',
   'workspace:browse:record',
   'workspace:browse:clear',
-  'workspace:commands'
+  'workspace:commands',
+  'workspace:files',
+  'workspace:context'
 ] as const
 
 const SYNC_CHANNELS = ['workspace:session:put-sync'] as const
@@ -371,16 +375,31 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     return store.recordBrowse(entry)
   })
 
-  ipcMain.handle('workspace:commands', async (_event, rawRoot: unknown) => {
+  const commandRoot = (rawRoot: unknown): string | null => {
     const root = sanitizeProjectRoot(rawRoot)
-    if (!root) return []
+    if (!root) return null
     const allowed = [
       ...store.readProjects().map((project) => project.root),
       ...store.readSessions().map((session) => session.workdir)
     ]
-    const resolved = canonicalCommandRoot(root, allowed)
-    if (!resolved) return []
-    return listProjectCommands(resolved, store.storePath)
+    return canonicalCommandRoot(root, allowed)
+  }
+
+  ipcMain.handle('workspace:files', async (_event, rawRoot: unknown) => {
+    const root = commandRoot(rawRoot)
+    return root ? listProjectFiles(root) : []
+  })
+
+  ipcMain.handle('workspace:context', async (_event, rawRoot: unknown, rawRef: unknown) => {
+    const root = commandRoot(rawRoot)
+    const ref = typeof rawRef === 'string' ? rawRef.trim() : ''
+    if (!root || !ref || ref.length > 400) return { ok: false, label: '@', error: 'Invalid context reference.' }
+    return expandContextRef(root, ref)
+  })
+
+  ipcMain.handle('workspace:commands', async (_event, rawRoot: unknown) => {
+    const resolved = commandRoot(rawRoot)
+    return resolved ? listProjectCommands(resolved, store.storePath) : []
   })
 
   ipcMain.handle('workspace:browse:clear', (_event, rawRoot: unknown) => {

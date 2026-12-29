@@ -417,11 +417,13 @@ public enum ProtocolV0 {
         public var id: Int?
         public var sessionId: String
         public var text: String
+        public var displayText: String?
 
-        public init(id: Int? = nil, sessionId: String, text: String) {
+        public init(id: Int? = nil, sessionId: String, text: String, displayText: String? = nil) {
             self.id = id
             self.sessionId = sessionId
             self.text = text
+            self.displayText = displayText
         }
     }
 

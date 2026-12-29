@@ -185,6 +185,7 @@ export interface UserMessageRequest {
   id?: number
   sessionId: string
   text: string
+  displayText?: string
 }
 
 export interface ApprovalDecisionRequest {
@@ -786,10 +787,11 @@ export const PROTOCOL_SCHEMA = {
       }
     },
     "user.message": {
-      "note": "Starts a turn. The turn.accepted reply precedes the first event.",
+      "note": "Starts a turn. The turn.accepted reply precedes the first event. Optional displayText keeps the user's original draft (with @mentions/commands) in the transcript while text carries expanded context to the model.",
       "fields": {
         "sessionId": "string",
-        "text": "string"
+        "text": "string",
+        "displayText?": "string"
       }
     },
     "approval.decision": {

@@ -666,7 +666,7 @@ export class DeskController {
 
   /* ── Turns ─────────────────────────────────────────────────────────────────── */
 
-  async send(text: string): Promise<DeskSendResult> {
+  async send(text: string, options: { displayText?: string } = {}): Promise<DeskSendResult> {
     const trimmed = text.trim()
     if (!trimmed) return { ok: false, error: 'Nothing to send' }
     if (!this.bridge || this.state.status !== 'ready') return { ok: false, error: 'No session is open' }
@@ -677,7 +677,11 @@ export class DeskController {
     }
     const stamp = this.now()
     this.set({ instrument: beginSend(this.state.instrument, stamp), lastError: null })
-    const result = await this.command({ type: 'user.message', text: trimmed })
+    const result = await this.command({
+      type: 'user.message',
+      text: trimmed,
+      ...(options.displayText ? { displayText: options.displayText } : {})
+    })
     if (!result.ok) {
       const message = result.message ?? result.code ?? 'Could not send the message'
       const instrument = applyInstrumentEvent(this.state.instrument, { type: 'turn.error', description: message }, this.now())

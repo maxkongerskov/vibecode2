@@ -366,7 +366,7 @@ actor Sidecar {
         outbox.send(ProtocolV0.TurnAcceptedReply(replyTo: replyTo ?? 0, turnId: turnId))
         activeTurnId = turnId
         let task = Task {
-            await self.runTurn(turnId: turnId, text: request.text, snapshot: live)
+            await self.runTurn(turnId: turnId, text: request.text, displayText: request.displayText, snapshot: live)
         }
         activeTask = task
     }
@@ -622,8 +622,8 @@ actor Sidecar {
         try data.write(to: file, options: .atomic)
     }
 
-    private func runTurn(turnId: String, text: String, snapshot: LiveSession) async {
-        let emitter = EventEmitter(turnId: turnId, outbox: outbox)
+    private func runTurn(turnId: String, text: String, displayText: String?, snapshot: LiveSession) async {
+        let emitter = EventEmitter(turnId: turnId, outbox: outbox, displayText: displayText)
         currentEmitter = emitter
         emitter.emit(ProtocolV0.TurnStartedEvent(turnId: turnId))
         var nextConversation: Conversation?

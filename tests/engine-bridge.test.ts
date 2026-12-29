@@ -155,6 +155,12 @@ describe('sanitizeStartInput', () => {
 describe('sanitizeCommand', () => {
   it('accepts every engine command shape', () => {
     expect(sanitizeCommand({ type: 'user.message', text: '  hi  ' })).toEqual({ type: 'user.message', text: 'hi' })
+    expect(sanitizeCommand({ type: 'user.message', text: 'expanded', displayText: '/review @file:src/a.ts' })).toEqual({
+      type: 'user.message',
+      text: 'expanded',
+      displayText: '/review @file:src/a.ts'
+    })
+    expect(sanitizeCommand({ type: 'user.message', text: 'expanded', displayText: 42 })).toBeNull()
     expect(sanitizeCommand({ type: 'mode.set', permission: 'plan' })).toEqual({ type: 'mode.set', permission: 'plan' })
     expect(sanitizeCommand({ type: 'mode.set', effort: 'max', permission: 'yolo' })).toEqual({
       type: 'mode.set',
