@@ -10,6 +10,7 @@ import {
   isInstrumentActive,
   stateLineView,
   tokensPerSecond,
+  turnCompletionTokens,
   type InstrumentState
 } from './instrument'
 
@@ -25,13 +26,32 @@ export interface StateLineProps {
 }
 
 /**
+ * Three-dot streaming indicator, matched to Claude Desktop: the terracotta dots
+ * bunch, spread and orbit while the model is generating. Static layout under
+ * reduced-motion (see stream-dots.css).
+ */
+export const StreamDots = memo(function StreamDots() {
+  return (
+    <span className="vc-stream-dots" data-testid="stream-dots" aria-hidden="true">
+      <span className="vc-stream-dots__dot" />
+      <span className="vc-stream-dots__dot" />
+      <span className="vc-stream-dots__dot" />
+    </span>
+  )
+})
+
+/**
  * State line above the composer: state word + active tool + turn timer.
- * The word is the spinner — it crossfades on phase change; there is no spinner icon.
+ * While the model works, the three-dot streaming indicator replaces the static pulse;
+ * the word crossfades on phase change.
  */
 export const StateLine = memo(function StateLine({ state, nowMs, className }: StateLineProps) {
   const now = nowMs ?? Date.now()
   const active = isInstrumentActive(state)
   const view = stateLineView(state, now)
+  const streaming = active && state.phase !== 'waiting' && state.phase !== 'compacting'
+  const streamingText = state.phase === 'thinking' || state.phase === 'writing'
+  const tokens = Math.round(turnCompletionTokens(state))
   return (
     <div
       className={cx('vc-stateline', `vc-stateline--${state.phase}`, active && 'is-active', className)}
@@ -41,7 +61,7 @@ export const StateLine = memo(function StateLine({ state, nowMs, className }: St
       role="status"
       aria-live="polite"
     >
-      <span className="vc-stateline__pulse" aria-hidden="true" />
+      {streaming ? <StreamDots /> : <span className="vc-stateline__pulse" aria-hidden="true" />}
       <span key={view.word} className="vc-stateline__word">
         {view.word}
       </span>
@@ -52,6 +72,16 @@ export const StateLine = memo(function StateLine({ state, nowMs, className }: St
           </span>
           <span className="vc-stateline__detail" title={state.activeToolLabel ?? undefined}>
             {view.detail}
+          </span>
+        </>
+      ) : null}
+      {streamingText ? (
+        <>
+          <span className="vc-stateline__sep" aria-hidden="true">
+            ·
+          </span>
+          <span className="vc-stateline__tokens" data-testid="state-tokens">
+            {formatTokens(tokens)} {tokens === 1 ? 'token' : 'tokens'}
           </span>
         </>
       ) : null}

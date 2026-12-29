@@ -22,6 +22,8 @@
   --vc-err: #C03A2C;
   --vc-think: #7C6BD9;
   --vc-tool: #5B5648;
+  /* Streaming indicator — Claude Desktop's warm terracotta dots (light/dark tuned). */
+  --vc-stream-dot: light-dark(#C15F3C, #D97757);
 
   /* Derived fills — quiet surfaces for state and hover, derived from the palette */
   --vc-surface-hover: light-dark(#F1EEE7, #25241F);

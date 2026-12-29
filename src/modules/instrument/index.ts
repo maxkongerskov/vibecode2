@@ -3,6 +3,7 @@
 // odometer, tok/s, context meter; plus the #/instrument gate stage.
 
 import './instrument.css'
+import './stream-dots.css'
 
 export {
   activeToolDetail,

@@ -297,6 +297,26 @@ describe('instrument surfaces (SSR)', () => {
     expect(waiting).toContain('vc-stateline--waiting')
   })
 
+  it('active streaming shows the three-dot Claude indicator with a live token count', () => {
+    let state = createInstrument()
+    state = applyInstrumentEvent(state, { type: 'turn.started', turnId: 't' }, 0)
+    state = applyInstrumentEvent(state, { type: 'iteration.started', iteration: 1 }, 10)
+    state = applyInstrumentEvent(state, { type: 'text.delta', text: 'hello world' }, 100)
+    const html = renderToStaticMarkup(createElement(StateLine, { state, nowMs: 1000 }))
+    expect(html).toContain('vc-stateline--writing')
+    expect(html).toContain('vc-stream-dots')
+    expect(html.match(/vc-stream-dots__dot/g)).toHaveLength(3)
+    expect(html).toContain('data-testid="state-tokens"')
+    expect(html).toContain('3 tokens')
+    expect(html).toContain('00:01')
+
+    // Waiting for the user is not model streaming: keep the quiet warn pulse only.
+    const waiting = snapshotScenario(approvalTurn, { at: 7, stepMs: 1000 })
+    const waitingHtml = renderToStaticMarkup(createElement(StateLine, { state: waiting.instrument, nowMs: waiting.nowMs }))
+    expect(waitingHtml).not.toContain('vc-stream-dots')
+    expect(waitingHtml).toContain('vc-stateline__pulse')
+  })
+
   it('interrupted snapshot shows Interrupted and a frozen timer with no streaming caret', () => {
     const at = indexOf(cancelTurn.events, 'text.delta') + 1
     const snapshot = snapshotScenario(cancelTurn, { at, cancel: true, stepMs: 1000 })
