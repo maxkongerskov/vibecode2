@@ -114,6 +114,8 @@ actor Sidecar {
             await handleSessionStart(request, replyTo: replyTo)
         case .userMessage(let request):
             await handleUserMessage(request, replyTo: replyTo)
+        case .userSteer(let request):
+            await handleUserSteer(request, replyTo: replyTo)
         case .approvalDecision(let request):
             await handleApprovalDecision(request, replyTo: replyTo)
         case .questionAnswer(let request):
@@ -379,6 +381,31 @@ actor Sidecar {
             await self.runTurn(turnId: turnId, text: request.text, displayText: request.displayText, imagePaths: request.images ?? [], snapshot: live)
         }
         activeTask = task
+    }
+
+    /// Mid-turn follow-up: inject into AgentCore's InterjectionBuffer rather than starting a
+    /// second loop. AgentCore drains it at the next safe checkpoint (iteration start, after the
+    /// current assistant stream, or before natural finish), appends it to the live conversation
+    /// plus a system reminder, and continues the same turn so tool results/context are preserved.
+    private func handleUserSteer(_ request: ProtocolV0.UserSteerRequest, replyTo: Int?) async {
+        guard let live = requireSession(request.sessionId, replyTo: replyTo) else { return }
+        guard activeTask != nil else {
+            sendError(replyTo, .no_turn, "no turn is active; send user.message instead")
+            return
+        }
+        let text = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            sendError(replyTo, .bad_request, "text must not be empty")
+            return
+        }
+        let accepted = await InterjectionBuffer.shared.enqueueCurrentEpoch(
+            conversationId: live.conversation.id,
+            text: text)
+        guard accepted else {
+            sendError(replyTo, .invalid_state, "the running turn is no longer accepting steers")
+            return
+        }
+        ack(replyTo)
     }
 
     private func handleCancel(_ request: ProtocolV0.CancelRequest, replyTo: Int?) async {

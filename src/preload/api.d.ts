@@ -41,6 +41,7 @@ export interface EngineStartResultView {
 
 export type EngineCommandView = (
   | { type: 'user.message'; text: string; displayText?: string; images?: string[] }
+  | { type: 'user.steer'; text: string }
   | { type: 'mode.set'; permission?: ExecutionMode; effort?: ThinkingEffort }
   | { type: 'model.set'; model?: ModelSpec; backend?: BackendConfig }
   | { type: 'approval.decision'; requestId: string; decision: ApprovalDecision }

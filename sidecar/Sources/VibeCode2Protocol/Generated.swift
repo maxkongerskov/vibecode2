@@ -523,6 +523,19 @@ public enum ProtocolV0 {
         }
     }
 
+    public struct UserSteerRequest: Codable, Sendable, Equatable {
+        public var type: String = "user.steer"
+        public var id: Int?
+        public var sessionId: String
+        public var text: String
+
+        public init(id: Int? = nil, sessionId: String, text: String) {
+            self.id = id
+            self.sessionId = sessionId
+            self.text = text
+        }
+    }
+
     public struct ApprovalDecisionRequest: Codable, Sendable, Equatable {
         public var type: String = "approval.decision"
         public var id: Int?
@@ -1165,6 +1178,7 @@ public enum ProtocolV0 {
         case permissionsSet(PermissionsSetRequest)
         case patchDecision(PatchDecisionRequest)
         case userMessage(UserMessageRequest)
+        case userSteer(UserSteerRequest)
         case approvalDecision(ApprovalDecisionRequest)
         case questionAnswer(QuestionAnswerRequest)
         case cancel(CancelRequest)
@@ -1193,6 +1207,7 @@ public enum ProtocolV0 {
             case "permissions.set": return .permissionsSet(try JSONDecoder().decode(PermissionsSetRequest.self, from: data))
             case "patch.decision": return .patchDecision(try JSONDecoder().decode(PatchDecisionRequest.self, from: data))
             case "user.message": return .userMessage(try JSONDecoder().decode(UserMessageRequest.self, from: data))
+            case "user.steer": return .userSteer(try JSONDecoder().decode(UserSteerRequest.self, from: data))
             case "approval.decision": return .approvalDecision(try JSONDecoder().decode(ApprovalDecisionRequest.self, from: data))
             case "question.answer": return .questionAnswer(try JSONDecoder().decode(QuestionAnswerRequest.self, from: data))
             case "cancel": return .cancel(try JSONDecoder().decode(CancelRequest.self, from: data))

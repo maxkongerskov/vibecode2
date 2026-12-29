@@ -275,6 +275,13 @@
         "images?": "[string]"
       }
     },
+    "user.steer": {
+      "note": "Injects a follow-up user steer into the running turn (AgentCore InterjectionBuffer). The steer is appended to the live conversation plus a system reminder at the next safe checkpoint, so the model keeps prior tool results and conversation context while changing course. Answers ack, or error no_turn when no turn is active.",
+      "fields": {
+        "sessionId": "string",
+        "text": "string"
+      }
+    },
     "approval.decision": {
       "fields": {
         "sessionId": "string",

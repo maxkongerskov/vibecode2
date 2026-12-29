@@ -467,6 +467,61 @@ describe('round-trip: TS client ↔ Swift sidecar ↔ mock backend', () => {
     }
   })
 
+  it('steers a running turn with live context and keeps the conversation history', async () => {
+    const script: MockReply[] = [
+      {
+        chunks: [
+          { toolCall: { id: 'steer_read', name: 'read_file', arguments: JSON.stringify({ path: 'hello.txt' }) } },
+          { finish: 'tool_calls' }
+        ]
+      },
+      { chunks: [{ content: 'Initial draft answer.', delayMs: 500 }, { finish: 'stop' }] },
+      { chunks: [{ content: 'Steered final answer.' }, { finish: 'stop' }] }
+    ]
+    const scenario = await startScenario(script, 'yolo')
+    try {
+      const { client, mock } = scenario
+      // No turn yet: steer is refused instead of starting or queueing a turn.
+      const idle = await client.request(
+        { type: 'user.steer', id: 3, sessionId: SESSION, text: 'too early' },
+        (m) => m.type === 'error' && m.replyTo === 3
+      )
+      expect(idle).toMatchObject({ code: 'no_turn' })
+
+      client.send({ type: 'user.message', id: 4, sessionId: SESSION, text: 'Read the fixture file.' })
+      await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 4)
+      await client.next((m) => m.type === 'iteration.started' && (m as { iteration?: number }).iteration === 2)
+      const acked = await client.request(
+        { type: 'user.steer', id: 5, sessionId: SESSION, text: 'Actually summarize it in one word.' },
+        (m) => (m.type === 'ack' || m.type === 'error') && m.replyTo === 5
+      )
+      expect(acked).toMatchObject({ type: 'ack' })
+      expect(client.transcript.some((m) => m.type === 'turn.finished')).toBe(false)
+
+      await client.next((m) => m.type === 'turn.finished', 20_000)
+      const userMessages = client.transcript.filter((m) => m.type === 'message.user') as Array<{ content?: string }>
+      expect(userMessages.map((m) => m.content)).toEqual(expect.arrayContaining([
+        'Read the fixture file.',
+        'Actually summarize it in one word.'
+      ]))
+      const info = client.transcript.find((m) => m.type === 'info') as { message?: string } | undefined
+      expect(info?.message).toContain('interjection received')
+      expect(mock.requests.length).toBeGreaterThanOrEqual(3)
+      const steeredRequest = requestBodyText(mock, 2)
+      expect(steeredRequest).toContain('Actually summarize it in one word.')
+      expect(steeredRequest).toContain('user interjection mid-turn')
+      // The previous tool result is still present — steering does not reset context.
+      expect(steeredRequest).toContain('hello from the fixture project')
+      const historyMessage = [...client.transcript].reverse().find((m) => m.type === 'session.history') as { messages?: string } | undefined
+      const history = JSON.parse(historyMessage?.messages ?? '[]') as Array<{ role?: string; content?: string }>
+      expect(history.some((m) => m.role === 'user' && m.content === 'Actually summarize it in one word.')).toBe(true)
+      expect(history.some((m) => m.role === 'tool')).toBe(true)
+      await closeSession(client, 6)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
   it('blocks on an approval request until approval.decision arrives', async () => {
     const scenario = await startScenario([
       {

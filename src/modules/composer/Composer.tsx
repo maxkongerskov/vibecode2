@@ -73,6 +73,8 @@ export interface ComposerProps {
   onSubmit(text: string): void
   /** Queue a follow-up while a turn is running. */
   onQueue?(text: string): void
+  /** Interrupt and steer the running turn with a follow-up (keeps live context). */
+  onSteer?(text: string): void
   queued?: string | null
   onClearQueue?(): void
   busy: boolean
@@ -146,6 +148,7 @@ export function Composer({
   onChange,
   onSubmit,
   onQueue,
+  onSteer,
   queued = null,
   onClearQueue,
   busy,
@@ -242,8 +245,12 @@ export function Composer({
       const command = findCommand(allCommands, parsed.name)
       if (command?.template !== undefined) {
         const expanded = expandCommandTemplate(command.template, parsed.args)
-        if (busy) onQueue?.(expanded)
-        else onSubmit(expanded)
+        if (busy) {
+          if (onSteer) onSteer(expanded)
+          else onQueue?.(expanded)
+        } else {
+          onSubmit(expanded)
+        }
         return
       }
       if (command?.source === 'builtin' && onCommand) {
@@ -253,7 +260,8 @@ export function Composer({
       }
     }
     if (busy) {
-      onQueue?.(trimmed)
+      if (onSteer) onSteer(trimmed)
+      else onQueue?.(trimmed)
       return
     }
     onSubmit(trimmed)
@@ -312,7 +320,7 @@ export function Composer({
         return
       }
     }
-    // Return sends (or queues while a turn runs); Shift-Return inserts a newline.
+    // Return sends, or steers while a turn runs; Shift-Return inserts a newline.
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault()
       submitDraft()
@@ -476,17 +484,31 @@ export function Composer({
             {onAttach ? <IconButton icon={attachAffordance} label="Attach a file" size="sm" onClick={onAttach} /> : null}
             {onMention ? <IconButton icon="at" label="Mention a file" size="sm" onClick={onMention} /> : null}
             {busy ? (
-              <button
-                type="button"
-                className="vc-composer__send vc-composer__send--stop"
-                aria-label="Stop"
-                title="Stop"
-                onClick={onStop}
-                disabled={!onStop}
-                data-testid="composer-stop"
-              >
-                <Icon name="stop" size={15} />
-              </button>
+              <>
+                {onSteer ? (
+                  <button
+                    type="button"
+                    className="vc-composer__steer"
+                    onClick={submitDraft}
+                    disabled={disabled || trimmed.length === 0}
+                    title="Interrupt and steer the running turn (keeps context)"
+                    data-testid="composer-steer"
+                  >
+                    Steer
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="vc-composer__send vc-composer__send--stop"
+                  aria-label="Stop"
+                  title="Stop"
+                  onClick={onStop}
+                  disabled={!onStop}
+                  data-testid="composer-stop"
+                >
+                  <Icon name="stop" size={15} />
+                </button>
+              </>
             ) : (
               <button
                 type="button"

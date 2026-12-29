@@ -129,6 +129,16 @@ describe('Composer actions and readouts', () => {
     expect(busy).toContain('follow up')
   })
 
+  it('shows a Steer action while busy when steering is enabled', () => {
+    const markup = html({ busy: true, value: 'change course', onSteer: () => undefined, onStop: () => undefined })
+    expect(markup).toContain('data-testid="composer-steer"')
+    expect(markup).toContain('Steer')
+    expect(markup).toContain('data-testid="composer-stop"')
+    const empty = html({ busy: true, value: '   ', onSteer: () => undefined, onStop: () => undefined })
+    expect(empty).toContain('data-testid="composer-steer"')
+    expect(empty).toContain('disabled=""')
+  })
+
   it('shows the connection readout in each state with a test button', () => {
     const probing = html({ connection: { state: 'probing' }, onTestConnection: () => undefined })
     expect(probing).toContain('data-testid="connection-status"')

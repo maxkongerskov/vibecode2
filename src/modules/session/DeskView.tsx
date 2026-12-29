@@ -332,18 +332,19 @@ export function DeskView({
     [lastPromptTokens, contextLength, lastCompactedAtMs, state.engineHistory]
   )
 
-  const submit = (text: string): void => {
+  const dispatch = (text: string, mode: 'send' | 'steer'): void => {
     const displayText = text
     const send = (modelText: string, attached: number): void => {
       const options = {
         ...(attached > 0 ? { displayText } : {}),
         ...(attachments.length > 0 ? { images: attachments.map((entry) => entry.path) } : {})
       }
-      void ctrl.send(modelText, options).then((result) => {
+      const pending = mode === 'steer' ? ctrl.steer(modelText, options) : ctrl.send(modelText, options)
+      void pending.then((result) => {
         if (result.ok) {
           setDraft((current) => (current.trim() === displayText.trim() ? '' : current))
-          if (!result.queued && attachments.length > 0) setAttachments([])
-          firstMessageRef.current?.(displayText)
+          if (mode === 'send' && !result.queued && attachments.length > 0) setAttachments([])
+          if (mode === 'send') firstMessageRef.current?.(displayText)
         }
       })
     }
@@ -357,6 +358,8 @@ export function DeskView({
       .then(({ text: expanded, attached }) => send(expanded, attached))
       .catch(() => send(text, 0))
   }
+  const submit = (text: string): void => dispatch(text, 'send')
+  const steer = (text: string): void => dispatch(text, 'steer')
 
   const refreshDiagnostics = (): void => {
     const workspace = windowWorkspace()
@@ -562,7 +565,7 @@ export function DeskView({
             value={draft}
             onChange={setDraft}
             onSubmit={submit}
-            onQueue={submit}
+            onSteer={steer}
             queued={state.queued}
             onClearQueue={() => ctrl.clearQueue()}
             busy={busy}

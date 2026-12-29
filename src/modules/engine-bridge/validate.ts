@@ -395,6 +395,10 @@ function parseCommand(value: Record<string, unknown>): EngineCommand | null {
         ...(images !== undefined ? { images } : {})
       }
     }
+    case 'user.steer': {
+      const text = nonEmptyString(value.text, 200_000)
+      return text ? { type: 'user.steer', text } : null
+    }
     case 'mode.set': {
       const permissionValue = value.permission === undefined ? undefined : permission(value.permission)
       const effortValue = value.effort === undefined ? undefined : effort(value.effort)

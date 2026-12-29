@@ -51,6 +51,7 @@ export interface EngineStartResult {
 
 export type EngineCommand = (
   | { type: 'user.message'; text: string; displayText?: string; images?: string[] }
+  | { type: 'user.steer'; text: string }
   | { type: 'mode.set'; permission?: ExecutionMode; effort?: ThinkingEffort }
   | { type: 'model.set'; model?: ModelSpec; backend?: BackendConfig }
   | { type: 'approval.decision'; requestId: string; decision: ApprovalDecision }
@@ -257,6 +258,15 @@ export class EngineHost {
           return { ok: false, code: 'protocol', message: `user.message answered with ${result.reply.type}` }
         }
         return { ok: true, turnId: result.reply.turnId }
+      }
+      case 'user.steer': {
+        const result = await channel.request((id) => ({
+          type: 'user.steer',
+          id,
+          sessionId,
+          text: command.text
+        }))
+        return ackResult(result)
       }
       case 'mode.set': {
         const permission = command.permission

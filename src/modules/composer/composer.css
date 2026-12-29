@@ -1142,3 +1142,37 @@
     animation: none;
   }
 }
+
+.vc-composer__steer {
+  flex: none;
+  height: 30px;
+  padding: 0 10px;
+  border: var(--vc-hairline-width) solid var(--vc-composer-border);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--vc-ink-soft);
+  cursor: pointer;
+  font-family: var(--vc-font-ui);
+  font-size: 12px;
+  font-weight: 550;
+  transition:
+    background-color var(--vc-t-fast) var(--vc-ease),
+    color var(--vc-t-fast) var(--vc-ease),
+    border-color var(--vc-t-fast) var(--vc-ease);
+}
+
+.vc-composer__steer:hover:not(:disabled) {
+  background: var(--vc-composer-hover);
+  border-color: var(--vc-composer-border-hover);
+  color: var(--vc-ink);
+}
+
+.vc-composer__steer:focus-visible {
+  outline: 2px solid var(--vc-accent);
+  outline-offset: 1px;
+}
+
+.vc-composer__steer:disabled {
+  opacity: 0.45;
+  cursor: default;
+}

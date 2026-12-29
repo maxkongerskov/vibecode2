@@ -703,6 +703,25 @@ export class DeskController {
     return { ok: true }
   }
 
+  /**
+   * Send a mid-turn steer: injects into the running turn instead of starting another
+   * loop or queueing for later. The sidecar does not interrupt/clear context — AgentCore
+   * appends the steer to the live conversation plus a system reminder at its next checkpoint.
+   */
+  async steer(text: string, options: { displayText?: string; images?: string[] } = {}): Promise<DeskSendResult> {
+    const trimmed = text.trim()
+    if (!trimmed) return { ok: false, error: 'Nothing to send' }
+    if (!this.bridge || this.state.status !== 'ready') return { ok: false, error: 'No session is open' }
+    if (!isInstrumentActive(this.state.instrument)) return this.send(text, options)
+    const result = await this.command({ type: 'user.steer', text: trimmed })
+    if (!result.ok) {
+      const message = result.message ?? result.code ?? 'Could not steer the running turn'
+      this.set({ lastError: message })
+      return { ok: false, error: message }
+    }
+    return { ok: true }
+  }
+
   clearQueue(): void {
     if (this.state.queued !== null) this.set({ queued: null })
   }

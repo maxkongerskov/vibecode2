@@ -206,6 +206,8 @@ describe('sanitizeCommand', () => {
     expect(sanitizeCommand(null)).toBeNull()
     expect(sanitizeCommand({ type: 'shell.exec', command: 'rm -rf /' })).toBeNull()
     expect(sanitizeCommand({ type: 'user.message', text: '   ' })).toBeNull()
+    expect(sanitizeCommand({ type: 'user.steer', text: '  focus now  ' })).toEqual({ type: 'user.steer', text: 'focus now' })
+    expect(sanitizeCommand({ type: 'user.steer', text: '   ' })).toBeNull()
     expect(sanitizeCommand({ type: 'mode.set' })).toBeNull()
     expect(sanitizeCommand({ type: 'mode.set', permission: 'god' })).toBeNull()
     expect(sanitizeCommand({ type: 'mode.set', effort: 'none' })).toBeNull()

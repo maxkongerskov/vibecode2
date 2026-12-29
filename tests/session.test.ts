@@ -455,6 +455,22 @@ describe('DeskController turns', () => {
     controller.dispose()
   })
 
+  it('steers the active turn via user.steer instead of queueing, and sends normally when idle', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    await controller.send('first')
+    bridge.emit(event('turn.started', { turnId: 'turn-1' }))
+    expect(await controller.steer('change course')).toEqual({ ok: true })
+    expect(bridge.ofType('user.steer')).toEqual([{ type: 'user.steer', text: 'change course' }])
+    expect(controller.getSnapshot().queued).toBeNull()
+    bridge.emit(event('turn.finished', { reason: 'completed' }))
+    // Idle steer falls back to a normal user.message.
+    expect(await controller.steer('next task')).toEqual({ ok: true })
+    expect(bridge.ofType('user.message').at(-1)).toEqual({ type: 'user.message', text: 'next task' })
+    controller.dispose()
+  })
+
   it('clearQueue drops the pending follow-up without sending it', async () => {
     const bridge = new FakeBridge()
     const controller = makeController(bridge)

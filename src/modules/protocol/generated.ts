@@ -230,6 +230,14 @@ export interface UserMessageRequest {
   images?: string[]
 }
 
+export interface UserSteerRequest {
+  type: 'user.steer'
+  /** Request correlation id; the reply carries the same value as replyTo. */
+  id?: number
+  sessionId: string
+  text: string
+}
+
 export interface ApprovalDecisionRequest {
   type: 'approval.decision'
   /** Request correlation id; the reply carries the same value as replyTo. */
@@ -594,6 +602,7 @@ export type ClientMessage =
   | PermissionsSetRequest
   | PatchDecisionRequest
   | UserMessageRequest
+  | UserSteerRequest
   | ApprovalDecisionRequest
   | QuestionAnswerRequest
   | CancelRequest
@@ -931,6 +940,13 @@ export const PROTOCOL_SCHEMA = {
         "text": "string",
         "displayText?": "string",
         "images?": "[string]"
+      }
+    },
+    "user.steer": {
+      "note": "Injects a follow-up user steer into the running turn (AgentCore InterjectionBuffer). The steer is appended to the live conversation plus a system reminder at the next safe checkpoint, so the model keeps prior tool results and conversation context while changing course. Answers ack, or error no_turn when no turn is active.",
+      "fields": {
+        "sessionId": "string",
+        "text": "string"
       }
     },
     "approval.decision": {
