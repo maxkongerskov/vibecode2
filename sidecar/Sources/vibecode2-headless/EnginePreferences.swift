@@ -230,15 +230,14 @@ struct EnginePreferences: Sendable {
         case .stdio:
             let command = spec.command ?? ""
             let args = spec.args ?? []
-            // Wrap cua_driver in VibeCode2's own stdio proxy. The proxy enforces the per-app
-            // allow/deny policy before any tools/call reaches the driver, adds the Codex-style
-            // confirmation policy metadata, and writes a local audit trail. Other MCP servers
-            // pass through untouched.
-            if spec.id == "cua_driver", !command.isEmpty,
-               let policy = try? encodeComputerUsePolicy(computerUse) {
-                let executable = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.path
-                if FileManager.default.isExecutableFile(atPath: executable) {
-                    var proxyEnv = env
+            // Wrap every stdio MCP server in VibeCode2's own stdio proxy. cua_driver gets the
+            // per-app allow/deny policy and Codex-style confirmation metadata; every server gets
+            // bounded text output and the repeat-failure guard. HTTP/SSE servers keep their
+            // native transport and auth headers untouched.
+            let executable = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.path
+            if !command.isEmpty, FileManager.default.isExecutableFile(atPath: executable) {
+                var proxyEnv = env
+                if spec.id == "cua_driver", let policy = try? encodeComputerUsePolicy(computerUse) {
                     proxyEnv["VIBECODE2_CUA_POLICY"] = policy
                     proxyEnv["VIBECODE2_CUA_AUDIT"] = EngineHome.directory
                         .appendingPathComponent("cua-audit.jsonl", isDirectory: false).path
@@ -248,7 +247,13 @@ struct EnginePreferences: Sendable {
                         args: ["--cua-proxy", "--", command] + args,
                         env: proxyEnv)
                 } else {
-                    config = .stdio(name: spec.id, command: command, args: args, env: env)
+                    proxyEnv["VIBECODE2_MCP_AUDIT"] = EngineHome.directory
+                        .appendingPathComponent("mcp-audit.jsonl", isDirectory: false).path
+                    config = .stdio(
+                        name: spec.id,
+                        command: executable,
+                        args: ["--mcp-proxy", "--", command] + args,
+                        env: proxyEnv)
                 }
             } else {
                 config = .stdio(name: spec.id, command: command, args: args, env: env)

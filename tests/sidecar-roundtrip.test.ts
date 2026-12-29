@@ -1019,6 +1019,74 @@ rl.on('line', (line) => {
     }
   })
 
+  it('wraps non-cua stdio MCP servers in the generic proxy with bounded output and audit', async () => {
+    const engineHome = mkdtempSync(join(tmpdir(), 'vibecode2-mcp-engine-'))
+    const fakeServer = `import readline from 'node:readline'
+const rl = readline.createInterface({ input: process.stdin })
+rl.on('line', (line) => {
+  const message = JSON.parse(line)
+  if (message.method === 'initialize') console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'fake-demo', version: '1' } } }))
+  else if (message.method === 'tools/list') console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: 'echo', inputSchema: { type: 'object' } }, { name: 'huge', inputSchema: { type: 'object' } }] } }))
+  else if (message.method === 'tools/call') {
+    if (message.params.name === 'huge') {
+      console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: 'HEAD_MARK' + 'x'.repeat(100000) + 'TAIL_MARK' }] } }))
+    } else {
+      const text = 'ECHO_OK env=' + (process.env.DEMO_TOKEN ?? '') + ' args=' + process.argv.slice(2).join(',')
+      console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text }] } }))
+    }
+  }
+})
+`
+    const fakeScript = join(engineHome, 'fake-demo-mcp.mjs')
+    writeFileSync(fakeScript, fakeServer)
+    const engine = {
+      mcp: [{
+        id: 'demo',
+        transport: 'stdio' as const,
+        command: process.execPath,
+        args: [fakeScript, '--from-test'],
+        env: [{ name: 'DEMO_TOKEN', value: 'server-secret' }],
+        enabled: true
+      }]
+    }
+    const script: MockReply[] = [
+      { chunks: [{ toolCall: { id: 'demo_echo', name: 'demo__echo', arguments: JSON.stringify({ value: 'hello' }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ toolCall: { id: 'demo_huge', name: 'demo__huge', arguments: JSON.stringify({}) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'MCP checked.' }, { finish: 'stop' }] }
+    ]
+    const scenario = await startScenario(script, 'yolo', undefined, { engineHome, engine })
+    try {
+      const { client } = scenario
+      await runTurn(client, 3, 'Use the demo MCP server')
+      const results = client.transcript.filter((m) => m.type === 'tool.result') as Array<{
+        invocation?: { id?: string; name?: string }
+        result?: { content?: string; isError?: boolean }
+      }>
+      const echo = results.find((entry) => entry.invocation?.id === 'demo_echo')
+      expect(echo?.result?.isError).toBe(false)
+      expect(echo?.result?.content).toContain('ECHO_OK')
+      expect(echo?.result?.content).toContain('env=server-secret')
+      expect(echo?.result?.content).toContain('args=--from-test')
+
+      const huge = results.find((entry) => entry.invocation?.id === 'demo_huge')
+      expect(huge?.result?.isError).toBe(false)
+      const hugeContent = huge?.result?.content ?? ''
+      expect(hugeContent).toContain('HEAD_MARK')
+      expect(hugeContent).toContain('TAIL_MARK')
+      expect(hugeContent).toContain('bytes omitted; showing head')
+      expect(hugeContent).not.toContain('x'.repeat(70_000))
+      expect(Buffer.byteLength(hugeContent, 'utf8')).toBeLessThan(70_000)
+
+      const audit = readFileSync(join(engineHome, 'mcp-audit.jsonl'), 'utf8')
+      expect(audit).toContain('"tool":"echo"')
+      expect(audit).toContain('"tool":"huge"')
+      await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
+      rmSync(engineHome, { recursive: true, force: true })
+    }
+  })
+
   it('routes a CUA call through Ask approval and refuses it in Plan mode', async () => {
     const engineHome = mkdtempSync(join(tmpdir(), 'vibecode2-cua-modes-'))
     const fakeServer = `import readline from 'node:readline'

@@ -2,15 +2,22 @@ import AppKit
 import Foundation
 import VibeCode2Protocol
 
-/// A stdio MCP proxy placed between AgentCore and cua-driver. It is deliberately a separate
+/// A stdio MCP proxy placed between AgentCore and an MCP server. It is deliberately a separate
 /// executable mode of the sidecar so the pinned AgentCore checkout stays untouched.
 ///
-/// Responsibilities:
-///   • enforce VibeCode2's per-app computer-use policy before forwarding any `tools/call`
-///     (`apps` selection, `computer` actions, and `browser` targeting);
-///   • add the Codex-style confirmation-policy / app-identity metadata to every forwarded call;
-///   • append a local audit line for allowed and denied calls.
+/// Modes:
+///   • computer use (`--cua-proxy`): enforce VibeCode2's per-app computer-use policy before
+///     forwarding any `tools/call` (`apps` selection, `computer` actions, and `browser` targeting),
+///     add the Codex-style confirmation-policy / app-identity metadata, and append a local audit
+///     line for allowed and denied calls;
+///   • generic stdio MCP (`--mcp-proxy`): forward calls unchanged while bounding huge tool text
+///     output, refusing an immediate identical failed retry, and optionally auditing decisions.
 enum CuaProxy {
+    enum Mode {
+        case computerUse
+        case generic
+    }
+
     /// Thread-safe request/response correlation for the proxy's repeat-failure guard.
     private final class Tracker: @unchecked Sendable {
         private let lock = NSLock()
@@ -44,10 +51,12 @@ enum CuaProxy {
             lock.unlock()
         }
 
-        func observe(_ line: Data) {
+        /// Records the tool-call outcome and returns a bounded rewrite of the response line
+        /// (without trailing newline) when its text content was too large, or nil to pass through.
+        func observe(_ line: Data, maxOutputBytes: Int, failureFallback: String) -> String? {
             guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
                   let responseKey = key(object["id"]),
-                  let signature = pending.removeValue(forKey: responseKey) else { return }
+                  let signature = pending.removeValue(forKey: responseKey) else { return nil }
             let result = object["result"] as? [String: Any]
             let error = object["error"] as? [String: Any]
             let isError = (result?["isError"] as? Bool == true) || error != nil
@@ -56,9 +65,9 @@ enum CuaProxy {
                 let content = (result?["content"] as? [[String: Any]] ?? [])
                     .compactMap { $0["text"] as? String }
                     .joined(separator: " ")
-                let message = !content.isEmpty
+                let message = SecretRedactor.redact(!content.isEmpty
                     ? content
-                    : (error?["message"] as? String ?? "CUA tool call failed")
+                    : (error?["message"] as? String ?? failureFallback))
                 let oneLine = message
                     .replacingOccurrences(of: "\n", with: " ")
                     .split(whereSeparator: { $0 == " " || $0 == "\t" })
@@ -68,6 +77,10 @@ enum CuaProxy {
                 lastFailure = nil
             }
             lock.unlock()
+            guard let bounded = MCPOutputBudget.boundToolResult(object, maxBytes: maxOutputBytes) else {
+                return nil
+            }
+            return CuaProxy.encode(bounded)
         }
     }
 
@@ -87,10 +100,31 @@ enum CuaProxy {
         private var pending = Data()
         private let tracker: Tracker
         private let done: DispatchSemaphore
+        private let maxOutputBytes: Int
+        private let failureFallback: String
 
-        init(tracker: Tracker, done: DispatchSemaphore) {
+        init(
+            tracker: Tracker,
+            done: DispatchSemaphore,
+            maxOutputBytes: Int,
+            failureFallback: String
+        ) {
             self.tracker = tracker
             self.done = done
+            self.maxOutputBytes = maxOutputBytes
+            self.failureFallback = failureFallback
+        }
+
+        private func writeLine(_ lineData: Data, originalPacket: Data) {
+            if let rewritten = tracker.observe(
+                lineData,
+                maxOutputBytes: maxOutputBytes,
+                failureFallback: failureFallback),
+               let data = (rewritten + "\n").data(using: .utf8) {
+                FileHandle.standardOutput.write(data)
+            } else {
+                FileHandle.standardOutput.write(originalPacket)
+            }
         }
 
         func consume(_ chunk: Data) {
@@ -98,8 +132,7 @@ enum CuaProxy {
             defer { lock.unlock() }
             if chunk.isEmpty {
                 if !pending.isEmpty {
-                    tracker.observe(pending)
-                    FileHandle.standardOutput.write(pending)
+                    writeLine(pending, originalPacket: pending)
                     pending = Data()
                 }
                 done.signal()
@@ -110,23 +143,27 @@ enum CuaProxy {
                 let endOffset = newline - pending.startIndex
                 let lineData = Data(pending.prefix(endOffset))
                 let packet = Data(pending.prefix(endOffset + 1))
-                tracker.observe(lineData)
-                FileHandle.standardOutput.write(packet)
+                writeLine(lineData, originalPacket: packet)
                 pending = Data(pending.dropFirst(endOffset + 1))
             }
         }
     }
 
-    static func run(arguments: [String]) -> Int32 {
+    static func run(arguments: [String], mode: Mode = .computerUse) -> Int32 {
         guard let separator = arguments.firstIndex(of: "--"), separator + 1 < arguments.count else {
-            FileHandle.standardError.write(Data("vibecode2-cua-proxy: missing command after --\n".utf8))
+            let label = mode == .computerUse ? "vibecode2-cua-proxy" : "vibecode2-mcp-proxy"
+            FileHandle.standardError.write(Data("\(label): missing command after --\n".utf8))
             return 2
         }
         let command = arguments[separator + 1]
         let childArguments = Array(arguments[(separator + 2)...])
         let environment = ProcessInfo.processInfo.environment
         let policy = decodePolicy(environment["VIBECODE2_CUA_POLICY"])
-        let auditPath = environment["VIBECODE2_CUA_AUDIT"]
+        let auditPath = mode == .computerUse
+            ? environment["VIBECODE2_CUA_AUDIT"]
+            : environment["VIBECODE2_MCP_AUDIT"]
+        let maxOutputBytes = MCPOutputBudget.limit(environment["VIBECODE2_MCP_MAX_OUTPUT_BYTES"])
+        let failureFallback = mode == .computerUse ? "CUA tool call failed" : "MCP tool call failed"
         auditEvent(auditPath, tool: "_proxy", app: command, decision: "start", reason: childArguments.joined(separator: " "))
 
         let process = Process()
@@ -149,15 +186,21 @@ enum CuaProxy {
         do {
             try process.run()
         } catch {
-            FileHandle.standardError.write(Data("vibecode2-cua-proxy: could not launch \(command): \(error)\n".utf8))
+            let label = mode == .computerUse ? "vibecode2-cua-proxy" : "vibecode2-mcp-proxy"
+            FileHandle.standardError.write(Data("\(label): could not launch \(command): \(error)\n".utf8))
             return 127
         }
 
-        // Copy child stdout to our stdout verbatim. MCP framing is one JSON object per line;
-        // passing bytes through avoids re-encoding responses (including image payloads).
+        // Copy child stdout to our stdout, rewriting only tool-call responses whose text
+        // output exceeds the budget. MCP framing is one JSON object per line; passing
+        // untouched packets through avoids re-encoding responses (including image payloads).
         let tracker = Tracker()
         let outputDone = DispatchSemaphore(value: 0)
-        let relay = OutputRelay(tracker: tracker, done: outputDone)
+        let relay = OutputRelay(
+            tracker: tracker,
+            done: outputDone,
+            maxOutputBytes: maxOutputBytes,
+            failureFallback: failureFallback)
         let reader = outputPipe.fileHandleForReading
         reader.readabilityHandler = { handle in
             let chunk = handle.availableData
@@ -171,6 +214,7 @@ enum CuaProxy {
             if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
             let (outgoing, localReply) = processLine(
                 line,
+                mode: mode,
                 policy: policy,
                 selectedApp: &selectedApp,
                 auditPath: auditPath,
@@ -218,6 +262,7 @@ enum CuaProxy {
 
     private static func processLine(
         _ line: String,
+        mode: Mode,
         policy: ProtocolV0.ComputerUseSettings,
         selectedApp: inout Target?,
         auditPath: String?,
@@ -233,9 +278,15 @@ enum CuaProxy {
         let arguments = (params["arguments"] as? [String: Any]) ?? [:]
         let signature = callSignature(tool: tool, arguments: arguments)
         if let lastMessage = tracker.repeatRefusal(signature: signature) {
-            let reason = "Refusing to repeat the identical cua_driver `\(tool)` call that just failed. Last error: \(lastMessage). Take a fresh observation or change the action instead."
+            let label = mode == .computerUse ? "cua_driver" : "MCP"
+            let reason = "Refusing to repeat the identical \(label) `\(tool)` call that just failed. Last error: \(lastMessage). Take a fresh observation or change the action instead."
             auditEvent(auditPath, tool: tool, app: "", decision: "deny", reason: reason)
             return (nil, localErrorReply(id: message["id"], reason: reason))
+        }
+        if mode == .generic {
+            auditEvent(auditPath, tool: tool, app: "", decision: "allow", reason: "")
+            tracker.register(id: message["id"], signature: signature)
+            return (line, nil)
         }
         let decision = evaluate(
             tool: tool,
@@ -522,7 +573,7 @@ enum CuaProxy {
             "tool": tool,
             "app": app,
             "decision": decision,
-            "reason": reason
+            "reason": SecretRedactor.redact(reason)
         ]
         writeAudit(path, entry)
     }
@@ -554,7 +605,7 @@ enum CuaProxy {
             "tool": tool,
             "app": decision.target?.label ?? "",
             "decision": decision.allowed ? "allow" : "deny",
-            "reason": decision.reason ?? ""
+            "reason": SecretRedactor.redact(decision.reason ?? "")
         ]
         writeAudit(path, entry)
     }
