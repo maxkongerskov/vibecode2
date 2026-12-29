@@ -7,6 +7,7 @@ export type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'max'
 export type ExecutionMode = 'plan' | 'build' | 'edit' | 'yolo'
 export type ApprovalDecision = 'once' | 'always' | 'never' | 'deny'
 export type PatchDecision = 'acceptAll' | 'rejectAll'
+export type TurnOutcome = 'completed' | 'cancelled' | 'max_turn_requests' | 'max_tokens' | 'error'
 export type RuleKind = 'deny' | 'ask' | 'allow'
 export type BackendKind = 'ollama' | 'unslothStudio' | 'lmStudio' | 'exo' | 'omlx' | 'custom' | 'openrouter' | 'openai' | 'groq' | 'deepseek' | 'xai' | 'mistral' | 'together' | 'fireworks' | 'google'
 export type ErrorCode = 'bad_json' | 'unknown_type' | 'wrong_version' | 'bad_request' | 'session_required' | 'session_active' | 'session_mismatch' | 'turn_active' | 'no_turn' | 'unsupported_backend' | 'invalid_state' | 'internal'
@@ -496,6 +497,7 @@ export interface IterationCapHitEvent {
 export interface TurnFinishedEvent {
   type: 'turn.finished'
   reason: string
+  outcome?: TurnOutcome
 }
 
 export interface TurnErrorEvent {
@@ -693,6 +695,13 @@ export const PROTOCOL_SCHEMA = {
     "PatchDecision": [
       "acceptAll",
       "rejectAll"
+    ],
+    "TurnOutcome": [
+      "completed",
+      "cancelled",
+      "max_turn_requests",
+      "max_tokens",
+      "error"
     ],
     "RuleKind": [
       "deny",
@@ -1194,7 +1203,8 @@ export const PROTOCOL_SCHEMA = {
     },
     "turn.finished": {
       "fields": {
-        "reason": "string"
+        "reason": "string",
+        "outcome?": "TurnOutcome"
       }
     },
     "turn.error": {

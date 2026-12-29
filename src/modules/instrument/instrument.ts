@@ -287,11 +287,13 @@ export function applyInstrumentEvent(state: InstrumentState, event: EventMessage
 
     case 'turn.finished': {
       const wasCancelled = state.cancelRequested || event.reason === 'cancelled'
-      const phase: InstrumentPhase = wasCancelled
-        ? 'interrupted'
-        : event.reason === 'stop' && state.phase !== 'error'
-          ? 'done'
-          : 'error'
+      const outcome = event.outcome ?? (event.reason === 'stop' ? 'completed' : wasCancelled ? 'cancelled' : 'error')
+      const phase: InstrumentPhase =
+        wasCancelled || outcome === 'cancelled'
+          ? 'interrupted'
+          : outcome === 'completed' && state.phase !== 'error'
+            ? 'done'
+            : 'error'
       return {
         ...state,
         phase,

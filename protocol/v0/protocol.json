@@ -26,6 +26,13 @@
       "acceptAll",
       "rejectAll"
     ],
+    "TurnOutcome": [
+      "completed",
+      "cancelled",
+      "max_turn_requests",
+      "max_tokens",
+      "error"
+    ],
     "RuleKind": [
       "deny",
       "ask",
@@ -526,7 +533,8 @@
     },
     "turn.finished": {
       "fields": {
-        "reason": "string"
+        "reason": "string",
+        "outcome?": "TurnOutcome"
       }
     },
     "turn.error": {

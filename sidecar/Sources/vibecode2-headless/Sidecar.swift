@@ -801,7 +801,8 @@ actor Sidecar {
             finalReason = "error: \(failure ?? "turn ended without a terminal event")"
             turnedError = failure ?? "turn ended without a terminal event"
         }
-        journal.finish(reason: finalReason, outcome: TurnOutcome.classify(reason: finalReason, cancelled: cancelled))
+        let outcome = TurnOutcome.classify(reason: finalReason, cancelled: cancelled)
+        journal.finish(reason: finalReason, outcome: outcome)
         finishTurn(turnId: turnId, conversation: nextConversation)
         if let live = session, let json = try? PortableHistory.encode(live.conversation) {
             emitter.emit(ProtocolV0.SessionHistoryEvent(messages: json))
@@ -809,7 +810,9 @@ actor Sidecar {
         if let turnedError {
             emitter.emit(ProtocolV0.TurnErrorEvent(description: turnedError))
         }
-        emitter.emit(ProtocolV0.TurnFinishedEvent(reason: finalReason))
+        emitter.emit(ProtocolV0.TurnFinishedEvent(
+            reason: finalReason,
+            outcome: ProtocolV0.TurnOutcome(rawValue: outcome.rawValue)))
     }
 
     /// Actor-isolated state update only — no awaits, so no other client line can interleave

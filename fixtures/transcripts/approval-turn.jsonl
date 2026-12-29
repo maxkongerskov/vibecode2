@@ -14,4 +14,4 @@
 {"text":"Skipped the command.","type":"text.delta"}
 {"content":"Skipped the command.","id":"<uuid:5>","timestamp":"<timestamp>","toolCalls":[],"type":"message.assistant"}
 {"messages":"[{\"content\":\"Run echo\",\"id\":\"<uuid:2>\",\"images\":[],\"role\":\"user\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[]},{\"content\":\"\",\"id\":\"<uuid:3>\",\"images\":[],\"role\":\"assistant\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[{\"arguments\":\"{\\\"command\\\":\\\"touch SHOULD_NOT_RUN\\\"}\",\"id\":\"call_shell\",\"name\":\"run_shell\"}]},{\"content\":\"Tool error: Permission denied: Permission denied: User denied 'run_shell': Ask mode requires approval for 'run_shell'\",\"id\":\"<uuid:6>\",\"images\":[],\"role\":\"tool\",\"timestamp\":\"<timestamp>\",\"toolCallID\":\"call_shell\",\"toolCalls\":[]},{\"content\":\"Skipped the command.\",\"id\":\"<uuid:5>\",\"images\":[],\"role\":\"assistant\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[]}]","type":"session.history"}
-{"reason":"stop","type":"turn.finished"}
+{"outcome":"completed","reason":"stop","type":"turn.finished"}

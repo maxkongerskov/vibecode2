@@ -5,7 +5,7 @@
 {"text":"Partial thought…","type":"text.delta"}
 {"content":"Partial thought…","id":"<uuid:3>","timestamp":"<timestamp>","toolCalls":[],"type":"message.assistant"}
 {"messages":"[{\"content\":\"Think forever\",\"id\":\"<uuid:2>\",\"images\":[],\"role\":\"user\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[]},{\"content\":\"Partial thought…\",\"id\":\"<uuid:3>\",\"images\":[],\"role\":\"assistant\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[]}]","type":"session.history"}
-{"reason":"cancelled","type":"turn.finished"}
+{"outcome":"cancelled","reason":"cancelled","type":"turn.finished"}
 {"turnId":"<uuid:4>","type":"turn.started"}
 {"content":"Are you there?","id":"<uuid:5>","timestamp":"<timestamp>","type":"message.user"}
 {"iteration":1,"type":"iteration.started"}
@@ -13,4 +13,4 @@
 {"text":"Back online.","type":"text.delta"}
 {"content":"Back online.","id":"<uuid:6>","timestamp":"<timestamp>","toolCalls":[],"type":"message.assistant"}
 {"messages":"[{\"content\":\"Think forever\",\"id\":\"<uuid:2>\",\"images\":[],\"role\":\"user\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[]},{\"content\":\"Partial thought…\",\"id\":\"<uuid:3>\",\"images\":[],\"role\":\"assistant\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[]},{\"content\":\"Are you there?\",\"id\":\"<uuid:5>\",\"images\":[],\"role\":\"user\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[]},{\"content\":\"Back online.\",\"id\":\"<uuid:6>\",\"images\":[],\"role\":\"assistant\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[]}]","type":"session.history"}
-{"reason":"stop","type":"turn.finished"}
+{"outcome":"completed","reason":"stop","type":"turn.finished"}

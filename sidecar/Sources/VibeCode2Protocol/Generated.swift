@@ -44,6 +44,14 @@ public enum ProtocolV0 {
         case rejectAll = "rejectAll"
     }
 
+    public enum TurnOutcome: String, Codable, Sendable, Equatable, CaseIterable {
+        case completed = "completed"
+        case cancelled = "cancelled"
+        case max_turn_requests = "max_turn_requests"
+        case max_tokens = "max_tokens"
+        case error = "error"
+    }
+
     public enum RuleKind: String, Codable, Sendable, Equatable, CaseIterable {
         case deny = "deny"
         case ask = "ask"
@@ -984,9 +992,11 @@ public enum ProtocolV0 {
     public struct TurnFinishedEvent: Codable, Sendable, Equatable {
         public var type: String = "turn.finished"
         public var reason: String
+        public var outcome: TurnOutcome?
 
-        public init(reason: String) {
+        public init(reason: String, outcome: TurnOutcome? = nil) {
             self.reason = reason
+            self.outcome = outcome
         }
     }
 

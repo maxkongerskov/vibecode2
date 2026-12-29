@@ -7,4 +7,4 @@
 {"completionTokens":7,"promptTokens":42,"type":"usage"}
 {"content":"Hello from the mock model.","id":"<uuid:3>","timestamp":"<timestamp>","toolCalls":[],"type":"message.assistant"}
 {"messages":"[{\"content\":\"Say hello\",\"id\":\"<uuid:2>\",\"images\":[],\"role\":\"user\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[]},{\"content\":\"Hello from the mock model.\",\"id\":\"<uuid:3>\",\"images\":[],\"role\":\"assistant\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[]}]","type":"session.history"}
-{"reason":"stop","type":"turn.finished"}
+{"outcome":"completed","reason":"stop","type":"turn.finished"}

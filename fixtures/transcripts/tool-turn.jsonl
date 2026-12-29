@@ -14,4 +14,4 @@
 {"completionTokens":9,"promptTokens":80,"type":"usage"}
 {"content":"The folder contains hello.txt.","id":"<uuid:4>","timestamp":"<timestamp>","toolCalls":[],"type":"message.assistant"}
 {"messages":"[{\"content\":\"What is in this folder?\",\"id\":\"<uuid:2>\",\"images\":[],\"role\":\"user\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[]},{\"content\":\"\",\"id\":\"<uuid:3>\",\"images\":[],\"role\":\"assistant\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[{\"arguments\":\"{\\\"path\\\":\\\".\\\"}\",\"id\":\"call_list\",\"name\":\"list_directory\"}]},{\"content\":\"VC_LIST\\t<sub:1>\\nfile\\t31\\thello.txt\\t1767225600\",\"id\":\"<uuid:5>\",\"images\":[],\"role\":\"tool\",\"timestamp\":\"<timestamp>\",\"toolCallID\":\"call_list\",\"toolCalls\":[]},{\"content\":\"The folder contains hello.txt.\",\"id\":\"<uuid:4>\",\"images\":[],\"role\":\"assistant\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[]}]","type":"session.history"}
-{"reason":"stop","type":"turn.finished"}
+{"outcome":"completed","reason":"stop","type":"turn.finished"}

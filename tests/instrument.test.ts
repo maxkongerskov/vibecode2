@@ -177,6 +177,17 @@ describe('instrument state machine', () => {
     expect(direct.phase).toBe('error')
   })
 
+  it('uses a typed outcome when present and computes it from legacy reasons otherwise', () => {
+    let typed = createInstrument()
+    typed = applyInstrumentEvent(typed, { type: 'turn.started', turnId: 't' }, 0)
+    typed = applyInstrumentEvent(typed, { type: 'turn.finished', reason: 'stop', outcome: 'max_turn_requests' } as never, 100)
+    expect(typed.phase).toBe('error')
+    let completed = createInstrument()
+    completed = applyInstrumentEvent(completed, { type: 'turn.started', turnId: 't' }, 0)
+    completed = applyInstrumentEvent(completed, { type: 'turn.finished', reason: 'anything', outcome: 'completed' } as never, 100)
+    expect(completed.phase).toBe('done')
+  })
+
   it('only clean stop is Done; caps, timeouts and unknown finish reasons are errors', () => {
     for (const reason of ['tool call limit (24)', 'iteration cap (16)', 'timeout', 'length', 'completed']) {
       let state = createInstrument()
