@@ -79,10 +79,17 @@ export function IconButton({
 
 /* ── Chip + dropdown ────────────────────────────────────────────────────── */
 
+export interface ChipItemBadge {
+  label: string
+  tone?: 'default' | 'ok'
+}
+
 export interface ChipItem {
   id: string
   label: string
   description?: string
+  /** Small status pill shown before the description (e.g. green "Loaded"). */
+  badge?: ChipItemBadge
   shortcut?: string
   selected?: boolean
   disabled?: boolean
@@ -118,7 +125,7 @@ export interface ChipProps {
 export function filterChipItems(items: ChipItem[], rawQuery: string): ChipItem[] {
   const query = rawQuery.trim().toLowerCase()
   if (!query) return items
-  return items.filter((item) => `${item.label} ${item.description ?? ''} ${item.id}`.toLowerCase().includes(query))
+  return items.filter((item) => `${item.label} ${item.badge?.label ?? ''} ${item.description ?? ''} ${item.id}`.toLowerCase().includes(query))
 }
 
 export function Chip({
@@ -246,7 +253,20 @@ export function Chip({
               >
                 <span className="vc-menu__item-body">
                   <span className="vc-menu__item-label">{item.label}</span>
-                  {item.description ? <span className="vc-menu__item-desc">{item.description}</span> : null}
+                  {item.badge || item.description ? (
+                    <span className="vc-menu__item-desc">
+                      {item.badge ? (
+                        <span
+                          className={`vc-menu__badge vc-menu__badge--${item.badge.tone ?? 'default'}`}
+                          data-tone={item.badge.tone ?? 'default'}
+                        >
+                          {item.badge.label}
+                        </span>
+                      ) : null}
+                      {item.badge && item.description ? ' · ' : null}
+                      {item.description}
+                    </span>
+                  ) : null}
                 </span>
                 {item.shortcut ? <span className="vc-menu__shortcut">{item.shortcut}</span> : null}
                 {item.selected ? <Icon name="check" size={15} className="vc-menu__item-check" /> : null}

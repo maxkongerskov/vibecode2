@@ -281,6 +281,12 @@
   font-size: 12px;
   line-height: 1.35;
 }
+.vc-menu__badge {
+  font-weight: 600;
+}
+.vc-menu__badge--ok {
+  color: var(--vc-ok);
+}
 .vc-menu__item-check {
   color: var(--vc-accent);
 }

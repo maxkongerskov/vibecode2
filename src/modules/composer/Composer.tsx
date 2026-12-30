@@ -398,10 +398,12 @@ export function Composer({
 
   const modelItems: ChipItem[] = models.map((model) => {
     const providerId = model.provider ? `${model.provider.kind}\0${model.provider.baseURL ?? ''}\0` : ''
+    const providerLabel = model.provider ? model.provider.label ?? model.provider.kind : ''
     return {
       id: `${providerId}${model.id}`,
       label: model.displayName ?? model.id,
-      description: composerModelDescription(model),
+      description: `${providerLabel ? `${providerLabel} · ` : ''}${modelDescription(model)}`,
+      ...(model.loaded ? { badge: { label: 'Loaded', tone: 'ok' as const } } : {}),
       selected:
         model.id === activeModelId &&
         (!activeProvider || !model.provider || sameComposerProvider(model.provider, activeProvider)),
