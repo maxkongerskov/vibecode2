@@ -726,3 +726,118 @@ TypeScript and Electron are entirely capable of supporting a world-class coding 
 **I would keep the stack, enforce clean architectural boundaries and invest aggressively in the intelligence of the agent harness.**
 
 Source session: `ses_d3c1e7117ffe2FfbiCJjLM0qAd` (Astra).
+
+## OpenCode reuse and $1,000 strategy (msg 320)
+
+**Question:** "Couldn't I just copy proven methods from good repos like e.g opencode"
+
+**Yes. In fact, that is precisely how I would approach building VibeCode2 into a world-class coding agent.**
+
+There's enormous engineering value sitting in existing open-source repositories. You can benefit from years of collective experimentation, bug fixes, edge cases and optimization.
+
+I would revise my earlier $1,000 allocation to prioritize **research, selective reuse, integration and benchmarking.**
+
+## 1. The repositories I would study
+
+| Repository | What I would extract |
+|---|---|
+| [OpenCode](https://github.com/anomalyco/opencode) | Provider abstraction, model compatibility, context management, tool orchestration |
+| [OpenAI Codex](https://github.com/openai/codex) | Execution loop, sandboxing, approvals, recovery |
+| [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Persistent memory, skills, delegation, context engineering |
+| [Aider](https://github.com/Aider-AI/aider) | Repository mapping, code editing strategies, model-specific edit formats |
+| [Pi](https://github.com/badlogic/pi-mono) | Minimal agent architecture, provider abstraction, extensibility |
+| [Cline](https://github.com/cline/cline) | Tool execution, checkpoints, autonomous task management |
+| [Continue](https://github.com/continuedev/continue) | Codebase indexing, retrieval and local model integration |
+
+Each repository's license and applicable component licenses should be checked before directly incorporating source code.
+
+## 2. You can literally copy OpenCode code
+
+I've checked its [MIT license](https://github.com/anomalyco/opencode/blob/dev/LICENSE). It explicitly permits:
+
+- Copying
+- Modification
+- Redistribution
+- Commercial use
+- Sublicensing
+- Selling derivative software
+
+You must retain the applicable copyright and license notices when incorporating copies or substantial portions.
+
+VibeCode2 already has a [THIRD_PARTY_NOTICES.md](/Users/maxkongerskov/Projects/VibeCode2/THIRD_PARTY_NOTICES.md) that acknowledges OpenCode, Hermes and Codex as references.
+
+## 3. A concrete example I just discovered
+
+Comparing your current implementation against OpenCode V2 reveals several opportunities.
+
+| Capability | VibeCode2 currently | OpenCode approach |
+|---|---|---|
+| Model profiles | Compact and frontier | Detailed model-specific capabilities |
+| Model discovery | Generic `/v1/models` | Runtime-specific discovery |
+| Ollama capabilities | Generic metadata | Native Ollama API discovery |
+| LM Studio capabilities | Generic metadata | Native LM Studio discovery |
+| Provider compatibility | Shared OpenAI-compatible transport | Dedicated protocol implementations and compatibility settings |
+| Unknown tool support | Defaults to enabled | Runtime-specific handling |
+| Context compaction | Existing AgentCore compactor | Background summaries with recent conversation retention |
+
+Sources: [OpenCode Models](https://opencode.ai/docs/models), [Providers](https://opencode.ai/docs/providers), [Compaction](https://opencode.ai/docs/compaction).
+
+These are exactly the kinds of engineering decisions we should be systematically evaluating and adopting.
+
+## 4. How I would engineer VibeCode2
+
+For every major capability:
+
+1. **Research** the strongest existing implementations.
+2. **Compare** their architecture, algorithms and failure handling.
+3. **Extract** reusable code, methods and regression tests.
+4. **Adapt** them to VibeCode2's architecture.
+5. **Benchmark** against the original implementation using identical models and tasks.
+6. **Improve** whichever implementation performs worse.
+
+I would preserve your local-first architecture, permissions, privacy guarantees and independent engine ownership throughout.
+
+## 5. Where I think VibeCode2 could actually win
+
+OpenCode itself is a general-purpose coding agent. You have an opportunity to specialize in an area that deserves considerably more attention:
+
+**Making locally hosted models exceptionally capable coding agents.**
+
+I would invest heavily in:
+
+- Automatic model capability detection.
+- Model-specific prompting strategies.
+- Adaptive tool schemas.
+- Quantization-aware performance evaluation.
+- Context management for smaller models.
+- Automatic recovery from malformed tool calls.
+- Hardware-aware inference configuration.
+- A continuously maintained model compatibility database.
+
+Your M3 Ultra with 512 GB of unified memory gives you an unusually capable local testing environment.
+
+## 6. One particularly interesting possibility
+
+OpenCode V2 now even offers an [embeddable TypeScript SDK](https://opencode.ai/docs/build/sdk) that allows applications to host its agent runtime directly.
+
+That creates three legitimate engineering strategies:
+
+| Strategy | My recommendation |
+|---|---|
+| Embed OpenCode as the entire engine | Worth evaluating |
+| Fork OpenCode and build on it | Higher long-term maintenance burden |
+| Selectively incorporate its strongest methods into AgentCore | **My preferred approach for VibeCode2** |
+
+You already have substantial independent engineering in AgentCore. I would protect that investment.
+
+---
+
+**My philosophy would be to reuse every proven solution we reasonably can, then spend our original engineering effort on genuinely unsolved problems.**
+
+And I would make OpenCode one of our permanent benchmark competitors.
+
+Same model. Same quantization. Same hardware. Same repository. Same task. Same execution budget.
+
+Then see which agent actually produces the better result.
+
+Source session: `ses_d3c1e7117ffe2FfbiCJjLM0qAd` (Astra).
