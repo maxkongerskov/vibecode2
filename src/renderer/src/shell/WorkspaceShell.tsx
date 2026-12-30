@@ -963,7 +963,7 @@ export function WorkspaceShell() {
 
   return (
     <div
-      className={`vc-shell${sidebarFolded ? ' vc-shell--folded' : ''}`}
+      className={`vc-shell vc-shell--thread${sidebarFolded ? ' vc-shell--folded' : ''}`}
       data-testid="shell"
       data-loaded="true"
       data-session={activeSession?.id ?? ''}

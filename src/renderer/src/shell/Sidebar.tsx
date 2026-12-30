@@ -663,10 +663,10 @@ export function Sidebar(props: SidebarProps) {
           <span className="vc-sidebar__account-text">
             <span className="vc-sidebar__account-name">VibeCode2</span>
             <span className="vc-sidebar__store" title={state.storePath}>
-              Settings · {state.persistent ? 'Stored on this Mac' : 'Store unavailable'}
+              {state.persistent ? 'Personal workspace' : 'Store unavailable'}
             </span>
           </span>
-          <Icon name="chevron-down" size={14} className="vc-sidebar__account-chev" />
+          <Icon name="settings" size={14} className="vc-sidebar__account-chev" />
         </button>
       </footer>
     </aside>

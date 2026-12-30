@@ -1934,3 +1934,264 @@
   background: var(--vc-sidebar-active);
   color: var(--vc-ink);
 }
+
+/* ── Thread shell visual pass ──────────────────────────────────────────────── */
+
+.vc-shell--thread {
+  --vc-sidebar-width: 252px;
+  --vc-titlebar-height: 60px;
+}
+
+.vc-shell--thread .vc-sidebar {
+  background: var(--vc-sidebar-bg);
+  border-right: var(--vc-hairline-width) solid var(--vc-hairline);
+}
+
+.vc-shell--thread .vc-sidebar__top {
+  height: 60px;
+  padding: 0 15px 0 78px;
+}
+
+.vc-shell--thread .vc-sidebar__new {
+  background: transparent;
+  height: 36px;
+  margin: 2px 12px 4px;
+  padding: 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: 8px;
+}
+
+.vc-shell--thread .vc-sidebar__new .vc-icon {
+  color: var(--vc-accent);
+}
+
+.vc-shell--thread .vc-sidebar__new:hover:not(:disabled) {
+  background: var(--vc-sidebar-hover);
+}
+
+.vc-shell--thread .vc-sidebar__search {
+  height: 34px;
+  margin: 0 12px 8px;
+  padding: 0 10px;
+}
+
+.vc-shell--thread .vc-sidebar__nav {
+  padding: 2px 10px 10px;
+  gap: 1px;
+}
+
+.vc-shell--thread .vc-sidebar__tab {
+  height: 32px;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.vc-shell--thread .vc-sidebar__tab.is-active {
+  background: var(--vc-sidebar-hover);
+}
+
+.vc-shell--thread .vc-sidebar__body {
+  padding: 0 10px 10px;
+}
+
+.vc-shell--thread .vc-sidebar__account {
+  padding: 10px 8px;
+}
+
+.vc-shell--thread .vc-sidebar__avatar {
+  background: var(--vc-accent-soft);
+  color: var(--vc-accent);
+  font-weight: 650;
+}
+
+.vc-shell--thread .vc-shell__stage .vc-desk {
+  background: var(--vc-surface);
+  border-left: 0;
+}
+
+.vc-shell--thread .vc-shell__stage .vc-desk__bar {
+  height: var(--vc-titlebar-height);
+  padding: 0 22px 0 28px;
+  gap: 10px;
+  border-bottom: var(--vc-hairline-width) solid var(--vc-hairline);
+  background: var(--vc-surface);
+}
+
+.vc-shell--thread .vc-desk__crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--vc-muted);
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+
+.vc-shell--thread .vc-desk__crumb-icon {
+  color: var(--vc-ok);
+}
+
+.vc-shell--thread .vc-desk__project {
+  font-weight: 550;
+  color: var(--vc-ink-soft);
+}
+
+.vc-shell--thread .vc-desk__crumb-sep {
+  color: var(--vc-muted);
+  opacity: 0.55;
+}
+
+.vc-shell--thread .vc-desk__title {
+  font-family: var(--vc-font-ui);
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+
+.vc-shell--thread .vc-desk__changes {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 31px;
+  padding: 0 10px;
+  border: var(--vc-hairline-width) solid var(--vc-hairline);
+  border-radius: 8px;
+  background: var(--vc-surface);
+  color: var(--vc-ink-soft);
+  font-family: var(--vc-font-ui);
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background-color var(--vc-t-fast) var(--vc-ease);
+}
+
+.vc-shell--thread .vc-desk__changes:hover {
+  background: var(--vc-surface-hover);
+}
+
+.vc-shell--thread .vc-desk__changes small {
+  display: inline-grid;
+  place-items: center;
+  min-width: 17px;
+  height: 18px;
+  padding: 0 3px;
+  border-radius: 5px;
+  background: var(--vc-surface-hover);
+  color: var(--vc-muted);
+  font-family: var(--vc-font-mono);
+  font-size: 11px;
+}
+
+.vc-shell--thread .vc-desk__bar .vc-hud {
+  display: none;
+}
+
+.vc-shell--thread .vc-desk__terminal-toggle {
+  width: 26px;
+  height: 26px;
+  opacity: 0.75;
+}
+
+.vc-shell--thread .vc-desk__main {
+  background: var(--vc-surface);
+}
+
+.vc-shell--thread .vc-transcript {
+  padding: 26px 24px 14px;
+}
+
+.vc-shell--thread .vc-transcript__inner {
+  max-width: 802px;
+  gap: 14px;
+}
+
+.vc-shell--thread .vc-block--user {
+  margin-top: 8px;
+}
+
+.vc-shell--thread .vc-user-bubble {
+  max-width: min(87%, 512px);
+  padding: 12px 18px;
+  border: 0;
+  border-radius: 18px 18px 5px 18px;
+  background: var(--vc-surface-hover);
+}
+
+.vc-shell--thread .vc-user-text {
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.vc-shell--thread .vc-block--assistant {
+  padding: 0;
+  margin-top: 12px;
+}
+
+.vc-shell--thread .vc-prose {
+  max-width: none;
+  font-size: clamp(18px, 1.6vw, 21px);
+  line-height: 1.48;
+  letter-spacing: -0.005em;
+}
+
+.vc-shell--thread .vc-prose h1,
+.vc-shell--thread .vc-prose h2,
+.vc-shell--thread .vc-prose h3 {
+  font-size: 1.15em;
+}
+
+.vc-shell--thread .vc-prose p {
+  margin-bottom: 0.72em;
+}
+
+.vc-shell--thread .vc-desk__dock {
+  max-width: 802px;
+  padding: 0 24px 24px;
+}
+
+.vc-shell--thread .vc-composer {
+  border-radius: 19px;
+  background: var(--vc-surface);
+}
+
+.vc-shell--thread .vc-desk__bar .vc-desk__activity-toggle {
+  width: 30px;
+  height: 30px;
+}
+
+.vc-shell--thread .vc-activity-panel {
+  top: 52px;
+  right: 20px;
+}
+
+/* Assistant brand signature, like the Thread reference. */
+.vc-assistant-signature {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 10px;
+  color: var(--vc-ink);
+  font-family: var(--vc-font-ui);
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+
+.vc-assistant-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: var(--vc-accent);
+  color: var(--vc-accent-ink);
+  font-family: var(--vc-font-prose);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.vc-shell--thread .vc-shell__sidebar-reopen {
+  top: 15px;
+  left: 20px;
+}

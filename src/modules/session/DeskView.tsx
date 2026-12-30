@@ -352,6 +352,14 @@ export function DeskView({
   const model = activeModel(state)
   const capability = capabilityOf(state)
   const displayModel = model ? modelLabel(model) : undefined
+  const projectLabel = ((mainCheckout ?? projectRoot).split('/').filter(Boolean).pop() ?? 'Workspace')
+  const changedCount = useMemo(() => {
+    const paths = new Set<string>()
+    for (const block of state.transcript.blocks) {
+      if (block.kind === 'tool') for (const path of block.mutatedPaths ?? []) paths.add(path)
+    }
+    return paths.size
+  }, [state.transcript.blocks])
   const ready = state.status === 'ready'
   const view = viewOptions(state.modes)
   const { lastPromptTokens, contextLength, lastCompactedAtMs } = state.instrument
@@ -463,6 +471,11 @@ export function DeskView({
       data-rules={state.rules.length}
     >
       <header className="vc-desk__bar">
+        <span className="vc-desk__crumb">
+          <Icon name="folder" size={14} className="vc-desk__crumb-icon" />
+          <span className="vc-desk__project">{projectLabel}</span>
+          <span className="vc-desk__crumb-sep" aria-hidden="true">/</span>
+        </span>
         <span className="vc-desk__title" data-testid="desk-title">
           {title}
         </span>
@@ -478,6 +491,20 @@ export function DeskView({
           </Badge>
         ) : null}
         <span className="vc-desk__spacer" />
+        <button
+          type="button"
+          className="vc-desk__changes"
+          data-testid="desk-changes"
+          title="Review changes"
+          onClick={() => {
+            if (worktree) worktree.onReview()
+            else setActivityOpen(true)
+          }}
+        >
+          <Icon name="file" size={13} />
+          <span>Changes</span>
+          {changedCount > 0 ? <small>{changedCount}</small> : null}
+        </button>
         <button
           type="button"
           className={`vc-desk__terminal-toggle${checkpointsOpen ? ' is-active' : ''}`}
