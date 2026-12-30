@@ -54,7 +54,18 @@ interface ScenarioOptions {
   /** Exact AgentCore ChatMessage JSON restored from a previous launch. */
   history?: string
   /** Model metadata sent with session.start (defaults to `{ id: 'mock-model' }`). */
-  model?: { id: string; displayName?: string; contextLength?: number; parameterCountB?: number; supportsTools?: boolean }
+  model?: {
+    id: string
+    displayName?: string
+    contextLength?: number
+    parameterCountB?: number
+    supportsTools?: boolean
+    supportsThinking?: boolean
+    supportsVision?: boolean
+    family?: string
+  }
+  /** Initial thinking effort sent with session.start. */
+  effort?: 'off' | 'low' | 'medium' | 'high' | 'max'
 }
 
 async function startScenario(
@@ -105,6 +116,7 @@ async function startScenario(
         backend: { kind: 'custom', baseURL: mock.url, ...(options.apiKey ? { apiKey: options.apiKey } : {}) },
         model: options.model ?? { id: 'mock-model' },
         permission,
+        ...(options.effort ? { effort: options.effort } : {}),
         ...(rules ? { rules } : {}),
         ...(options.engine ? { engine: options.engine } : {}),
         ...(options.history ? { history: options.history } : {})
@@ -2076,6 +2088,92 @@ rl.on('line', (line) => {
     } finally {
       await scenario.finish()
       rmSync(engineHome, { recursive: true, force: true })
+    }
+  })
+
+  it('uses a balanced mid-size profile with family guidance from model metadata', async () => {
+    const scenario = await startScenario(
+      [{ chunks: [{ content: 'Done.' }, { finish: 'stop' }] }],
+      'yolo',
+      undefined,
+      {
+        model: {
+          id: 'qwen3-24b',
+          parameterCountB: 24,
+          contextLength: 65_536,
+          family: 'qwen3',
+          supportsTools: true
+        }
+      }
+    )
+    try {
+      const { client, mock } = scenario
+      await runTurn(client, 3, 'Say done')
+      const body = requestBodyText(mock, 0)
+      expect(body).toContain('Model profile: balanced local')
+      expect(body).toContain('Family guidance: Qwen')
+      expect(body).toContain('Capability profile: family=qwen')
+      expect(body).toContain('scale=balanced')
+      expect(body).toContain('Reasoning support is advertised')
+      expect(body).not.toContain('Model profile: compact local')
+      expect(body).not.toContain('Model profile: frontier')
+      await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('sends no tool schemas when the model explicitly reports no tool calling', async () => {
+    const scenario = await startScenario(
+      [{ chunks: [{ content: 'No tools needed.' }, { finish: 'stop' }] }],
+      'yolo',
+      undefined,
+      {
+        model: { id: 'plain-local', supportsTools: false, supportsThinking: false }
+      }
+    )
+    try {
+      const { client, mock } = scenario
+      await runTurn(client, 3, 'Say done')
+      const body = mock.requests[0]?.body as { tools?: unknown[] } | undefined
+      expect(body?.tools ?? []).toEqual([])
+      const text = requestBodyText(mock, 0)
+      expect(text).toContain('Capability profile: family=unknown')
+      expect(text).toContain('tools=off')
+      expect(text).toContain('does not advertise tool calling')
+      await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('uses native thinking metadata for unknown model ids and applies the family encoding', async () => {
+    const scenario = await startScenario(
+      [{ chunks: [{ content: 'Done.' }, { finish: 'stop' }] }],
+      'yolo',
+      undefined,
+      {
+        effort: 'high',
+        model: { id: 'mystery-coder', supportsThinking: true, family: 'glm' }
+      }
+    )
+    try {
+      const { client, mock } = scenario
+      const started = client.transcript.find(
+        (message): message is Extract<ServerMessage, { type: 'session.started' }> =>
+          message.type === 'session.started' && message.replyTo === 2
+      )
+      expect(started?.thinkingSupported).toBe(true)
+      await runTurn(client, 3, 'Say done')
+      const body = mock.requests[0]?.body as { thinking?: { type?: string }; reasoning_effort?: string } | undefined
+      expect(body?.thinking).toEqual({ type: 'enabled' })
+      expect(body?.reasoning_effort).toBe('high')
+      const text = requestBodyText(mock, 0)
+      expect(text).toContain('Family guidance: GLM')
+      expect(text).toContain('thinking=on')
+      await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
     }
   })
 

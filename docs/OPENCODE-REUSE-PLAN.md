@@ -23,8 +23,8 @@ and execution budget.
 | # | Slice | Status |
 |---|---|---|
 | 1 | **Runtime-aware model discovery** — native Ollama (`/api/tags` + `/api/show`) and LM Studio (`/api/v1/models`, `/api/v0/models` fallback) metadata enrichment: context window, parameter count, quantization, family, tools/vision/thinking capabilities; surfaced in Settings → Models and fed into session `ModelSpec` | **Done** |
-| 2 | **Detailed model capability profiles + automatic configuration** — replace compact/frontier heuristic with per-family capability profiles, reasoning levels, recommended context budgets and tool schema policy | Next |
-| 3 | **Provider compatibility + unknown tool handling** — per-runtime compatibility settings and capability-based tool advertisement instead of default-on | Planned |
+| 2 | **Detailed model capability profiles + automatic configuration** — per-family profiles (Qwen/GLM/DeepSeek/Llama/Gemma/Mistral/Phi/MiniMax/GPT-OSS/Claude/GPT/Grok/Kimi/Command), balanced tier, metadata-driven thinking fallback/encoding, profile-driven context budgets, no-tool schema policy, family guidance, IPC metadata propagation | **Done** |
+| 3 | **Provider compatibility + unknown tool handling** — per-runtime compatibility settings (reasoning field, max-token field, finish-reason/tool-order quirks, prompt cache) and capability-based tool advertisement | Next |
 | 4 | **Context compaction** — background summaries with recent-conversation retention, benchmarked against AgentCore's compactor | Planned |
 | 5 | **Cross-agent benchmark** — keep OpenCode as a permanent benchmark competitor under identical conditions | Planned |
 | 6 | **Local-model specialization** — compatibility database, malformed tool-call recovery, quantization-aware evaluation, hardware-aware inference configuration | Planned |
@@ -50,3 +50,28 @@ and execution budget.
   enrichment, v0 fallback, Ollama `/api/tags` + `/api/show` enrichment with a
   failed `/api/show`, and no native calls for other providers.
 - Verification: `npm run check` → 425/425 tests (46 files).
+
+
+## Slice 2 evidence
+
+- `sidecar/Sources/vibecode2-headless/ModelCapabilities.swift`: deterministic family/scale
+  detection with explicit native metadata first; compact/balanced/frontier budgets for
+  output reserve, compaction trigger, tool-result bytes, steps and tool calls; family-specific
+  guidance; native reasoning fallback; explicit no-tool policy; capability summary in prompt.
+- `HarnessPrompt.swift`: added balanced-local profile and family/capability guidance injection
+  without loosening shared safety, permission or CUA rules.
+- `ContextPlanner.swift`: profile-driven initializer (legacy `compact:` initializer kept).
+- `PlannedBackend.swift`: `allowTools` gates tool schemas when a model reports no tool calling.
+- `Sidecar.swift`: uses capability profile for harness prompt, thinking detection/encoding,
+  context plan and model descriptor; reports updated pinned engine revision `0dc94a7`.
+- Protocol `ModelSpec` now carries `supportsThinking`, `supportsVision`, `family`; IPC
+  validation also now preserves `parameterCountB` and validates the new fields.
+- `src/modules/modes/capability.ts`: `detectThinkingForModel` mirrors the Swift native-thinking
+  fallback so the Think chip and effort levels stay in step with the sidecar.
+- Slice-1 follow-up from OpenCode docs: Ollama discovery drops embedding-only models (no
+  `completion` capability).
+- Tests: +3 sidecar round-trip (balanced Qwen profile/guidance, no-tools schema suppression,
+  metadata-driven GLM thinking encoding), +2 thinking metadata unit tests, +1 engine-bridge
+  sanitizer coverage (parameter count/capability fields) — `npm run check` → **430/430**;
+  `npm run bench` → **33/33** scripted tasks (100% success/recovery/verification);
+  `npm run smoke:settings` → PASS.

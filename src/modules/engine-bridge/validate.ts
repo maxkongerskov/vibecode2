@@ -84,9 +84,21 @@ function modelSpec(value: unknown): ModelSpec | null {
     if (typeof n !== 'number' || !Number.isInteger(n) || n <= 0) return null
     spec.contextLength = n
   }
-  if (value.supportsTools !== undefined) {
-    if (typeof value.supportsTools !== 'boolean') return null
-    spec.supportsTools = value.supportsTools
+  if (value.parameterCountB !== undefined) {
+    const n = value.parameterCountB
+    if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0 || n > 100_000) return null
+    spec.parameterCountB = n
+  }
+  for (const flag of ['supportsTools', 'supportsThinking', 'supportsVision'] as const) {
+    if (value[flag] !== undefined) {
+      if (typeof value[flag] !== 'boolean') return null
+      spec[flag] = value[flag] as boolean
+    }
+  }
+  if (value.family !== undefined) {
+    const family = nonEmptyString(value.family, 80)
+    if (!family) return null
+    spec.family = family
   }
   return spec
 }

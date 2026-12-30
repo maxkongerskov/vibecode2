@@ -348,6 +348,10 @@ describe('runtime-aware native discovery (OpenCode parity slice)', () => {
               {
                 name: 'llama3.2:3b',
                 details: { family: 'llama', parameter_size: '3.2B', quantization_level: 'Q4_0' }
+              },
+              {
+                name: 'nomic-embed-text',
+                details: { family: 'nomic-bert', parameter_size: '137M', quantization_level: 'F16' }
               }
             ]
           }),
@@ -364,6 +368,9 @@ describe('runtime-aware native discovery (OpenCode parity slice)', () => {
             }),
             { status: 200 }
           )
+        }
+        if (String(init?.body).includes('nomic-embed-text')) {
+          return new Response(JSON.stringify({ capabilities: ['embedding'] }), { status: 200 })
         }
         return new Response('boom', { status: 500 })
       }
@@ -389,8 +396,9 @@ describe('runtime-aware native discovery (OpenCode parity slice)', () => {
         quantization: 'Q4_K_M'
       }
     ])
-    expect(showBodies).toHaveLength(2)
+    expect(showBodies).toHaveLength(3)
     expect(showBodies.some((body) => body.includes('qwen3:8b'))).toBe(true)
+    expect(probe.models.some((model) => model.id === 'nomic-embed-text')).toBe(false)
   })
 
   it('does not call native endpoints for other provider kinds', async () => {

@@ -28,6 +28,9 @@ export interface ModelSpec {
   contextLength?: number
   parameterCountB?: number
   supportsTools?: boolean
+  supportsThinking?: boolean
+  supportsVision?: boolean
+  family?: string
 }
 
 export interface ToolCall {
@@ -781,7 +784,10 @@ export const PROTOCOL_SCHEMA = {
       "displayName?": "string",
       "contextLength?": "int",
       "parameterCountB?": "number",
-      "supportsTools?": "bool"
+      "supportsTools?": "bool",
+      "supportsThinking?": "bool",
+      "supportsVision?": "bool",
+      "family?": "string"
     },
     "ToolCall": {
       "id": "string",

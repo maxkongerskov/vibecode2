@@ -55,6 +55,7 @@ import {
   DEFAULT_MODES,
   applyModePatch,
   detectThinking,
+  detectThinkingForModel,
   effortForModel,
   loadModes,
   modePatch,
@@ -286,7 +287,7 @@ function patchToState(patch: EngineSettings, current: DeskEngineState): DeskEngi
 }
 
 export function enrichModels(models: DeskProbedModel[]): DeskModel[] {
-  return models.map((model) => ({ ...model, thinking: detectThinking(model.id) }))
+  return models.map((model) => ({ ...model, thinking: detectThinkingForModel(model) }))
 }
 
 export function activeModel(state: DeskState): DeskModel | null {
@@ -309,6 +310,9 @@ export function modelSpec(model: DeskModel): ModelSpec {
   if (model.contextLength !== undefined) spec.contextLength = model.contextLength
   if (model.parameterCountB !== undefined) spec.parameterCountB = model.parameterCountB
   if (model.supportsTools !== undefined) spec.supportsTools = model.supportsTools
+  if (model.supportsThinking !== undefined) spec.supportsThinking = model.supportsThinking
+  if (model.supportsVision !== undefined) spec.supportsVision = model.supportsVision
+  if (model.family !== undefined) spec.family = model.family
   return spec
 }
 

@@ -8,6 +8,7 @@ export {
   THINK_LABELS,
   clampEffort,
   detectThinking,
+  detectThinkingForModel,
   type ThinkEffort,
   type ThinkingCapability,
   type ThinkingStyle

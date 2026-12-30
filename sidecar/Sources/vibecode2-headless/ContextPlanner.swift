@@ -12,13 +12,36 @@ struct ContextPlanner: Sendable {
     let keepHead: Bool
 
     init(window advertised: Int?, compact: Bool, threshold: Int? = nil) {
-        window = min(16_777_216, max(1, advertised ?? (compact ? 32_768 : 128_000)))
-        output = min(compact ? 2048 : 8192, max(1, window / 8))
-        trigger = min(max(1, threshold ?? window), max(1, window * (compact ? 70 : 80) / 100))
-        toolBytes = min(compact ? 8192 : 32768, window / 2)
-        maxSteps = compact ? 16 : 30
-        maxCalls = compact ? 24 : 64
-        keepHead = !compact
+        self.init(
+            window: advertised,
+            fallbackWindow: compact ? 32_768 : 128_000,
+            output: compact ? 2048 : 8192,
+            triggerPercent: compact ? 70 : 80,
+            toolBytes: compact ? 8192 : 32768,
+            maxSteps: compact ? 16 : 30,
+            maxCalls: compact ? 24 : 64,
+            keepHead: !compact,
+            threshold: threshold)
+    }
+
+    init(
+        window advertised: Int?,
+        fallbackWindow: Int = 32_768,
+        output outputReserve: Int,
+        triggerPercent: Int,
+        toolBytes toolBytesLimit: Int,
+        maxSteps steps: Int,
+        maxCalls calls: Int,
+        keepHead keep: Bool,
+        threshold: Int? = nil
+    ) {
+        window = min(16_777_216, max(1, advertised ?? fallbackWindow))
+        output = min(max(1, outputReserve), max(1, window / 8))
+        trigger = min(max(1, threshold ?? window), max(1, window * triggerPercent / 100))
+        toolBytes = min(max(0, toolBytesLimit), window / 2)
+        maxSteps = max(1, steps)
+        maxCalls = max(1, calls)
+        keepHead = keep
     }
 
     func retain(costs: [Int], system: Int, schemas: Int, required: Set<Int>) -> [Int]? {

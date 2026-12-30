@@ -388,6 +388,15 @@ export function parseOllamaShow(json: unknown): Partial<ProbedModel> {
   return patch
 }
 
+/** Ollama marks chat models with the `completion` capability; embedding-only models lack it. */
+function ollamaEmbeddingOnly(json: unknown): boolean {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return false
+  const caps = (json as Record<string, unknown>)['capabilities']
+  if (!Array.isArray(caps) || caps.length === 0) return false
+  const names = caps.filter((value): value is string => typeof value === 'string').map((value) => value.toLowerCase())
+  return !names.includes('completion')
+}
+
 async function enrichLmStudio(
   baseURL: string,
   models: ProbedModel[],
@@ -428,6 +437,7 @@ async function enrichOllama(
   // Fetch `/api/show` for each installed model (bounded, small concurrency) to get
   // context length + tools/vision/thinking. A failed show never fails the probe.
   const showTargets = tagged.slice(0, 32)
+  const embeddingOnly = new Set<string>()
   const worker = async (): Promise<void> => {
     for (;;) {
       const next = showTargets.shift()
@@ -438,11 +448,20 @@ async function enrichOllama(
         body: JSON.stringify({ model: next.id, name: next.id })
       })
       if (json === null) continue
+      if (ollamaEmbeddingOnly(json)) {
+        embeddingOnly.add(next.id.toLowerCase())
+        continue
+      }
       const target = byId.get(next.id.toLowerCase())
       if (target) mergeModel(target, parseOllamaShow(json))
     }
   }
   await Promise.all([worker(), worker(), worker(), worker()])
+  if (embeddingOnly.size > 0) {
+    const kept = models.filter((model) => !embeddingOnly.has(model.id.toLowerCase()))
+    models.length = 0
+    models.push(...kept)
+  }
   return models.sort((a, b) => a.id.localeCompare(b.id))
 }
 

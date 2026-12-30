@@ -94,13 +94,31 @@ describe('sanitizeStartInput', () => {
       sanitizeStartInput({
         ...valid,
         backend: { kind: 'ollama' },
-        model: { id: 'glm-5', displayName: 'GLM 5', contextLength: 256_000, supportsTools: true }
+        model: {
+          id: 'glm-5',
+          displayName: 'GLM 5',
+          contextLength: 256_000,
+          parameterCountB: 32,
+          supportsTools: true,
+          supportsThinking: true,
+          supportsVision: false,
+          family: 'glm'
+        }
       })
     ).toEqual({
       sessionId: 's-1',
       projectRoot: '/tmp/project',
       backend: { kind: 'ollama' },
-      model: { id: 'glm-5', displayName: 'GLM 5', contextLength: 256_000, supportsTools: true },
+      model: {
+        id: 'glm-5',
+        displayName: 'GLM 5',
+        contextLength: 256_000,
+        parameterCountB: 32,
+        supportsTools: true,
+        supportsThinking: true,
+        supportsVision: false,
+        family: 'glm'
+      },
       permission: 'build'
     })
   })
@@ -118,6 +136,11 @@ describe('sanitizeStartInput', () => {
     expect(sanitizeStartInput({ ...valid, model: { id: 'm', contextLength: 0 } })).toBeNull()
     expect(sanitizeStartInput({ ...valid, model: { id: 'm', contextLength: 1.5 } })).toBeNull()
     expect(sanitizeStartInput({ ...valid, model: { id: 'm', supportsTools: 'yes' } })).toBeNull()
+    expect(sanitizeStartInput({ ...valid, model: { id: 'm', supportsThinking: 'yes' } })).toBeNull()
+    expect(sanitizeStartInput({ ...valid, model: { id: 'm', supportsVision: 1 } })).toBeNull()
+    expect(sanitizeStartInput({ ...valid, model: { id: 'm', family: '' } })).toBeNull()
+    expect(sanitizeStartInput({ ...valid, model: { id: 'm', parameterCountB: 0 } })).toBeNull()
+    expect(sanitizeStartInput({ ...valid, model: { id: 'm', parameterCountB: 1e9 } })).toBeNull()
     expect(sanitizeStartInput({ ...valid, permission: 'admin' })).toBeNull()
     expect(sanitizeStartInput({ ...valid, effort: 'turbo' })).toBeNull()
   })

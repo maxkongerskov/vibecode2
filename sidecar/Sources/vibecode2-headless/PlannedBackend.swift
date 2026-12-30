@@ -6,6 +6,8 @@ import Foundation
 struct PlannedBackend: InferenceBackend {
     let base: any InferenceBackend
     let plan: ContextPlanner
+    /// False when the model explicitly reports no tool calling; no tool schemas are sent.
+    var allowTools = true
     var identifier: BackendIdentifier { base.identifier }
     func listModels() async throws -> [ModelDescriptor] { try await base.listModels() }
     func warmUp(model: ModelDescriptor) async throws { try await base.warmUp(model: model) }
@@ -42,10 +44,12 @@ struct PlannedBackend: InferenceBackend {
         let budget = plan.schemaBudget(system: system, pinned: required.reduce(0) { $0 + costs[$1] })
         let encoder = JSONEncoder()
         let priority = ["tool_search", "read_file", "grep_code", "edit_file", "write_file", "run_shell"]
-        let ranked = request.tools.indices.sorted {
-            (priority.firstIndex(of: request.tools[$0].name) ?? priority.count) <
-                (priority.firstIndex(of: request.tools[$1].name) ?? priority.count)
-        }
+        let ranked = allowTools
+            ? request.tools.indices.sorted {
+                (priority.firstIndex(of: request.tools[$0].name) ?? priority.count) <
+                    (priority.firstIndex(of: request.tools[$1].name) ?? priority.count)
+            }
+            : []
         var schemas = 0
         var included = Set<Int>()
         for i in ranked {

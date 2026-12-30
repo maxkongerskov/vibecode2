@@ -124,6 +124,28 @@ export function detectThinking(modelId: string): ThinkingCapability | null {
   return null
 }
 
+export interface ThinkingModelHint {
+  id: string
+  supportsThinking?: boolean
+  family?: string
+}
+
+/**
+ * Resolve thinking capability from the model id plus native runtime metadata.
+ * Explicit `supportsThinking: false` wins; native `true` enables a conservative fallback
+ * for model families the id scanner does not know yet (mirrors ModelCapabilities.swift).
+ */
+export function detectThinkingForModel(model: ThinkingModelHint): ThinkingCapability | null {
+  if (model.supportsThinking === false) return null
+  const direct = detectThinking(model.id)
+  if (direct) return direct
+  if (model.supportsThinking !== true) return null
+  const family = (model.family ?? '').toLowerCase()
+  if (family.includes('glm')) return cap('glmThinking', GLM_LEVELS, 'high', 'Thinking')
+  if (family.includes('grok')) return cap('openaiReasoningEffort', GROK_LEVELS, 'high', 'Reasoning')
+  return cap('openaiReasoningEffort', QWEN_LEVELS, 'medium', 'Thinking')
+}
+
 /** Clamp a chosen effort to the levels the capability supports (mirrors ThinkingCapability.clamp). */
 export function clampEffort(capability: ThinkingCapability, effort: ThinkEffort): ThinkEffort {
   if (capability.levels.includes(effort)) return effort

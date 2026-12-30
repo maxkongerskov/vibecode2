@@ -8,7 +8,7 @@ import VibeCode2Protocol
 actor Sidecar {
     static let version = "0.0.1"
     /// The AgentCore revision this sidecar was pinned to when built.
-    static let engineRevision = "29686cd5d6f5eb11271f2d2d2c8b94ff0361b390"
+    static let engineRevision = "0dc94a718505bc9980423bbc138a77ba643ddd2d"
 
     private struct LiveSession: Sendable {
         let id: String
@@ -298,7 +298,7 @@ actor Sidecar {
         session?.engine.pluginTools = pluginNames
         // Phase 9: the browser driver exists only in a session whose project allows browsing.
         await syncBrowserDriver()
-        let thinkingSupported = ThinkingModelScanner.detect(modelId: modelId) != nil
+        let thinkingSupported = ModelCapabilityProfile.detect(model).thinking != nil
         outbox.send(ProtocolV0.SessionStartedReply(
             replyTo: replyTo ?? 0,
             sessionId: request.sessionId,
@@ -931,9 +931,10 @@ actor Sidecar {
                 decision: decision == .acceptAll ? .acceptAll : .rejectAll))
             return decision == .acceptAll ? .acceptAll : .rejectAll
         })
+        let capabilities = ModelCapabilityProfile.detect(snapshot.model)
         let thinking: ThinkingRequestConfig? = {
             guard let requested = snapshot.effort,
-                  let capability = ThinkingModelScanner.detect(modelId: snapshot.model.id) else { return nil }
+                  let capability = capabilities.thinking else { return nil }
             let effort = ThinkingEffort(rawValue: requested.rawValue) ?? .medium
             return ThinkingRequestConfig(capability: capability, effort: effort)
         }()
@@ -962,11 +963,10 @@ actor Sidecar {
         if let existing = config.hostSystemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !existing.isEmpty {
             hostBlocks.append(existing)
         }
-        let modelProfile = HarnessPrompt.profile(
-            modelId: snapshot.model.id,
-            parameterCountB: snapshot.model.parameterCountB,
-            contextLength: snapshot.model.contextLength)
-        hostBlocks.append(HarnessPrompt.text(hasCuaDriver: hasCua, profile: modelProfile))
+        hostBlocks.append(HarnessPrompt.text(
+            hasCuaDriver: hasCua,
+            profile: capabilities.promptProfile,
+            guidance: capabilities.guidance))
         if let extraSkills = EngineSkills.extraIndex(
             projectRoot: snapshot.projectRoot,
             worktreeRoot: snapshot.conversation.worktreeRootURL,
@@ -974,8 +974,15 @@ actor Sidecar {
             hostBlocks.append(extraSkills)
         }
         config.hostSystemPrompt = hostBlocks.joined(separator: "\n\n")
-        let plan = ContextPlanner(window: model.contextLength, compact: modelProfile == .compactLocal,
-                                  threshold: config.contextBudgetTokens)
+        let plan = ContextPlanner(
+            window: capabilities.contextWindow,
+            output: capabilities.outputReserve,
+            triggerPercent: capabilities.compactionTriggerPercent,
+            toolBytes: capabilities.toolResultBytes,
+            maxSteps: capabilities.maxSteps,
+            maxCalls: capabilities.maxCalls,
+            keepHead: capabilities.keepHead,
+            threshold: config.contextBudgetTokens)
         config.contextBudgetTokens = plan.trigger
         config.maxIterations = min(config.maxIterations, plan.maxSteps)
         let calls = TurnCallBudget(plan.maxCalls)
@@ -987,7 +994,10 @@ actor Sidecar {
             fromPaths: imagePaths.map { path in (path: path, displayName: nil) },
             maxImages: VisionImageEncoder.maxImagesPerMessage)
         let work = Task {
-            let loop = AgentLoop(backend: PlannedBackend(base: backend, plan: plan), model: model, config: config)
+            let loop = AgentLoop(
+                backend: PlannedBackend(base: backend, plan: plan, allowTools: capabilities.supportsTools),
+                model: model,
+                config: config)
             let handleEvent: @Sendable (LoopEvent) async -> Void = { loopEvent in
                 let accepted = await calls.accept(loopEvent)
                 journal.record(loopEvent: accepted)

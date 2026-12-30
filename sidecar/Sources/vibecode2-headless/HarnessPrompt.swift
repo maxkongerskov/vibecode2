@@ -8,6 +8,8 @@ enum HarnessPrompt {
     enum ModelProfile: String, Sendable {
         /// Smaller local models: lean context, short steps, immediate verification.
         case compactLocal = "compact-local"
+        /// Mid-size local models: brief plans, focused edits, bounded verification.
+        case balancedLocal = "balanced-local"
         /// Larger/frontier/cloud models: fuller autonomy with the same safety and verification rules.
         case frontier
     }
@@ -40,7 +42,8 @@ enum HarnessPrompt {
 
     static func text(
         hasCuaDriver: Bool,
-        profile: ModelProfile = .compactLocal
+        profile: ModelProfile = .compactLocal,
+        guidance: [String] = []
     ) -> String {
         var lines = [
             "# VibeCode2 harness rules",
@@ -68,12 +71,21 @@ enum HarnessPrompt {
                 "- Context is tight: prefer targeted grep/glob and bounded reads (offset + maxLines); never dump whole files or trees.",
                 "- Work in short steps: a one-line plan, one focused change at a time, verify immediately, and keep replies and tool arguments short."
             ])
+        case .balancedLocal:
+            lines.append(contentsOf: [
+                "## Model profile: balanced local",
+                "- Use a brief plan for multi-step work: batch small searches/reads, make focused edits, and verify each change with a narrow test or re-read.",
+                "- Keep replies concise; do not narrate tool calls, repeat failed calls, or dump large files."
+            ])
         case .frontier:
             lines.append(contentsOf: [
                 "## Model profile: frontier",
                 "- You have a large context and reasoning budget: for multi-step work outline a brief plan, batch independent searches/reads, and carry multi-file changes through without unnecessary check-ins.",
                 "- Use the full verification loop before finishing: run the narrowest meaningful test/build, re-read or diff changed files, then summarize evidence and caveats concisely. Still bound reads and shell output."
             ])
+        }
+        if !guidance.isEmpty {
+            lines.append(contentsOf: guidance)
         }
         return lines.joined(separator: "\n")
     }

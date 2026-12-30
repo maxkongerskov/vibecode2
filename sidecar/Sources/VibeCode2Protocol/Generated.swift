@@ -134,13 +134,19 @@ public enum ProtocolV0 {
         public var contextLength: Int?
         public var parameterCountB: Double?
         public var supportsTools: Bool?
+        public var supportsThinking: Bool?
+        public var supportsVision: Bool?
+        public var family: String?
 
-        public init(id: String, displayName: String? = nil, contextLength: Int? = nil, parameterCountB: Double? = nil, supportsTools: Bool? = nil) {
+        public init(id: String, displayName: String? = nil, contextLength: Int? = nil, parameterCountB: Double? = nil, supportsTools: Bool? = nil, supportsThinking: Bool? = nil, supportsVision: Bool? = nil, family: String? = nil) {
             self.id = id
             self.displayName = displayName
             self.contextLength = contextLength
             self.parameterCountB = parameterCountB
             self.supportsTools = supportsTools
+            self.supportsThinking = supportsThinking
+            self.supportsVision = supportsVision
+            self.family = family
         }
     }
 

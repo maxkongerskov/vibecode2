@@ -11,6 +11,7 @@ import {
   applyModePatch,
   clampEffort,
   detectThinking,
+  detectThinkingForModel,
   effortForModel,
   loadModes,
   modePatch,
@@ -244,5 +245,29 @@ describe('per-project memory', () => {
       verbose: 'quiet',
       focus: true
     })
+  })
+})
+
+
+describe('detectThinkingForModel (native metadata)', () => {
+  it('falls back to conservative levels when a runtime advertises reasoning for an unknown id', () => {
+    expect(detectThinkingForModel({ id: 'mystery-coder', supportsThinking: true, family: 'glm' })).toEqual({
+      style: 'glmThinking',
+      levels: ['off', 'high', 'max'],
+      defaultLevel: 'high',
+      label: 'Thinking'
+    })
+    expect(detectThinkingForModel({ id: 'mystery-coder', supportsThinking: true })).toEqual({
+      style: 'openaiReasoningEffort',
+      levels: ['off', 'low', 'medium', 'high'],
+      defaultLevel: 'medium',
+      label: 'Thinking'
+    })
+  })
+
+  it('honours explicit supportsThinking false and keeps id detection when metadata is absent', () => {
+    expect(detectThinkingForModel({ id: 'qwen3-8b', supportsThinking: false })).toBeNull()
+    expect(detectThinkingForModel({ id: 'qwen3-8b' })).toEqual(detectThinking('qwen3-8b'))
+    expect(detectThinkingForModel({ id: 'plain-local' })).toBeNull()
   })
 })
