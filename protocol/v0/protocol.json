@@ -114,6 +114,7 @@
       "supportsThinking?": "bool",
       "supportsVision?": "bool",
       "family?": "string",
+      "quantization?": "string",
       "compatibility?": "ProviderCompatibility"
     },
     "ToolCall": {

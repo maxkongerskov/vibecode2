@@ -21,6 +21,7 @@ export {
   type ProbeOptions,
   type ProbedModel
 } from './models'
+export { lookupModelCatalog, catalogContextLength, type ModelCatalogProfile } from './model-catalog'
 export { SidecarChannel, type RequestResult, type SidecarChannelOptions } from './sidecar'
 export {
   DirectSandboxRuntime,

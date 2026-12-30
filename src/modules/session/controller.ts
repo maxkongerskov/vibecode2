@@ -313,6 +313,7 @@ export function modelSpec(model: DeskModel): ModelSpec {
   if (model.supportsThinking !== undefined) spec.supportsThinking = model.supportsThinking
   if (model.supportsVision !== undefined) spec.supportsVision = model.supportsVision
   if (model.family !== undefined) spec.family = model.family
+  if (model.quantization !== undefined) spec.quantization = model.quantization
   return spec
 }
 

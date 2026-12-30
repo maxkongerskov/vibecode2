@@ -103,6 +103,7 @@ describe('sanitizeStartInput', () => {
           supportsThinking: true,
           supportsVision: false,
           family: 'glm',
+          quantization: 'Q4_K_M',
           compatibility: {
             maxTokensField: 'max_completion_tokens',
             streamUsage: false,
@@ -126,6 +127,7 @@ describe('sanitizeStartInput', () => {
         supportsThinking: true,
         supportsVision: false,
         family: 'glm',
+        quantization: 'Q4_K_M',
         compatibility: {
           maxTokensField: 'max_completion_tokens',
           streamUsage: false,
@@ -155,6 +157,8 @@ describe('sanitizeStartInput', () => {
     expect(sanitizeStartInput({ ...valid, model: { id: 'm', supportsThinking: 'yes' } })).toBeNull()
     expect(sanitizeStartInput({ ...valid, model: { id: 'm', supportsVision: 1 } })).toBeNull()
     expect(sanitizeStartInput({ ...valid, model: { id: 'm', family: '' } })).toBeNull()
+    expect(sanitizeStartInput({ ...valid, model: { id: 'm', quantization: '' } })).toBeNull()
+    expect(sanitizeStartInput({ ...valid, model: { id: 'm', quantization: 'x'.repeat(65) } })).toBeNull()
     expect(sanitizeStartInput({ ...valid, model: { id: 'm', parameterCountB: 0 } })).toBeNull()
     expect(sanitizeStartInput({ ...valid, model: { id: 'm', parameterCountB: 1e9 } })).toBeNull()
     expect(sanitizeStartInput({ ...valid, model: { id: 'm', compatibility: { maxTokensField: 'bogus' } } })).toBeNull()

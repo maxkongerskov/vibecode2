@@ -136,6 +136,11 @@ function modelSpec(value: unknown): ModelSpec | null {
     if (!family) return null
     spec.family = family
   }
+  if (value.quantization !== undefined) {
+    const quantization = nonEmptyString(value.quantization, 64)
+    if (!quantization) return null
+    spec.quantization = quantization
+  }
   if (value.compatibility !== undefined) {
     const parsed = compatibility(value.compatibility)
     if (!parsed) return null

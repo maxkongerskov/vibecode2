@@ -5,6 +5,7 @@ import {
   BACKENDS,
   advertisedContextLength,
   knownContextLength,
+  lookupModelCatalog,
   modelsEndpoint,
   normalizeBaseURL,
   parseModelsResponse,
@@ -287,7 +288,13 @@ describe('runtime-aware native discovery (OpenCode parity slice)', () => {
         family: 'gemma4',
         quantization: 'Q4_K_M'
       },
-      { id: 'qwen3-8b', contextLength: 8192 }
+      {
+        id: 'qwen3-8b',
+        contextLength: 8192,
+        parameterCountB: 8,
+        supportsThinking: true,
+        family: 'qwen'
+      }
     ])
     expect(calls).toContain('http://127.0.0.1:1234/api/v1/models Bearer lm-key')
   })
@@ -323,6 +330,8 @@ describe('runtime-aware native discovery (OpenCode parity slice)', () => {
       {
         id: 'qwen2-vl-7b-instruct',
         contextLength: 32_768,
+        parameterCountB: 7,
+        supportsVision: true,
         family: 'qwen2_vl',
         quantization: '4bit'
       }
@@ -381,6 +390,7 @@ describe('runtime-aware native discovery (OpenCode parity slice)', () => {
     expect(probe.models).toEqual([
       {
         id: 'llama3.2:3b',
+        contextLength: 131_072,
         parameterCountB: 3.2,
         family: 'llama',
         quantization: 'Q4_0'
@@ -410,5 +420,55 @@ describe('runtime-aware native discovery (OpenCode parity slice)', () => {
     const probe = await probeModels('http://127.0.0.1:8888/v1', { kind: 'unslothStudio', fetchImpl })
     expect(probe.ok).toBe(true)
     expect(calls).toEqual(['http://127.0.0.1:8888/v1/models'])
+  })
+})
+
+
+describe('local model compatibility catalog', () => {
+  it('fills known family metadata for local model ids without inventing unknown ones', () => {
+    expect(lookupModelCatalog('unsloth/Qwen3-8B-GGUF')).toMatchObject({
+      family: 'qwen',
+      contextLength: 40_960,
+      parameterCountB: 8,
+      supportsThinking: true
+    })
+    expect(lookupModelCatalog('gemma-4-26b-a4b')).toMatchObject({
+      family: 'gemma',
+      contextLength: 262_144,
+      parameterCountB: 26,
+      supportsVision: true
+    })
+    expect(lookupModelCatalog('Qwen2.5-Coder-7B')).toMatchObject({
+      family: 'qwen',
+      contextLength: 32_768,
+      parameterCountB: 7
+    })
+    expect(lookupModelCatalog('gpt-oss-120b')).toMatchObject({
+      family: 'gpt-oss',
+      contextLength: 131_072,
+      parameterCountB: 120,
+      supportsThinking: true
+    })
+    expect(lookupModelCatalog('totally-unknown-custom-model')).toBeNull()
+  })
+
+  it('lets runtime metadata override catalog defaults', () => {
+    const models = parseModelsResponse([
+      {
+        id: 'qwen3-8b',
+        context_length: 8192,
+        supports_thinking: false,
+        supports_vision: true,
+        parameter_count_b: 9
+      }
+    ])
+    expect(models[0]).toMatchObject({
+      id: 'qwen3-8b',
+      contextLength: 8192,
+      parameterCountB: 9,
+      supportsThinking: false,
+      supportsVision: true,
+      family: 'qwen'
+    })
   })
 })

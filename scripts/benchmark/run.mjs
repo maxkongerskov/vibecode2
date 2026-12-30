@@ -341,7 +341,8 @@ async function runLiveTask(task, index, config) {
     const model = {
       id: config.model,
       ...(config.contextLength ? { contextLength: config.contextLength } : {}),
-      ...(config.parameterCountB ? { parameterCountB: config.parameterCountB } : {})
+      ...(config.parameterCountB ? { parameterCountB: config.parameterCountB } : {}),
+      ...(config.quantization ? { quantization: config.quantization } : {})
     }
     const backend = {
       kind: config.backendKind,
@@ -548,7 +549,7 @@ function renderMarkdown(report) {
   }
   if (report.configuration) {
     const c = report.configuration
-    lines.push(`Configuration: timeout ${c.timeoutMs}ms · context ${c.contextLength ?? 'model default'} · params ${c.parameterCountB ?? 'unset'} · repeats ${c.repeats ?? 1} · digest ${c.modelDigest ?? 'unset'} · key ${c.apiKeyConfigured ? 'env' : 'none'}`)
+    lines.push(`Configuration: timeout ${c.timeoutMs}ms · context ${c.contextLength ?? 'model default'} · params ${c.parameterCountB ?? 'unset'} · repeats ${c.repeats ?? 1} · digest ${c.modelDigest ?? 'unset'} · quant ${c.quantization ?? 'unset'} · key ${c.apiKeyConfigured ? 'env' : 'none'}`)
   }
   lines.push('')
   lines.push('## Score')
@@ -652,6 +653,7 @@ const report = {
           parameterCountB: liveConfig.parameterCountB,
           repeats: liveConfig.repeats,
           modelDigest: liveConfig.modelDigest,
+          quantization: liveConfig.quantization,
           apiKeyConfigured: liveConfig.apiKeyPresent
         }
       }

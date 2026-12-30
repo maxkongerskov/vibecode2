@@ -54,7 +54,9 @@ describe('live benchmark config (pure helpers, no network)', () => {
         '--context-length',
         '8192',
         '--parameters-b',
-        '8'
+        '8',
+        '--quantization',
+        'Q4_K_M'
       ],
       env: { BENCH_TEST_KEY: 'secret-key-value' }
     })
@@ -69,6 +71,7 @@ describe('live benchmark config (pure helpers, no network)', () => {
     expect(config.timeoutMs).toBe(5000)
     expect(config.contextLength).toBe(8192)
     expect(config.parameterCountB).toBe(8)
+    expect(config.quantization).toBe('Q4_K_M')
     expect(config.target).toEqual({
       backendKind: 'custom',
       baseURL: 'http://127.0.0.1:1234/v1',
@@ -127,6 +130,12 @@ describe('live benchmark config (pure helpers, no network)', () => {
     })
     expect(missingModel.ok).toBe(false)
     expect(missingModel.error ?? '').not.toContain('leaky-key')
+    expect(
+      parseLiveConfig({
+        args: ['--live', '--base-url', 'http://127.0.0.1:1/v1', '--model', 'm', '--quantization', 'x'.repeat(65)],
+        env: {}
+      })
+    ).toMatchObject({ ok: false })
   })
 
   it('infers local vs cloud backends and strips credentials from public URLs', () => {

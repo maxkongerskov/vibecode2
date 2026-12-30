@@ -40,6 +40,7 @@ export interface ModelSpec {
   supportsThinking?: boolean
   supportsVision?: boolean
   family?: string
+  quantization?: string
   compatibility?: ProviderCompatibility
 }
 
@@ -806,6 +807,7 @@ export const PROTOCOL_SCHEMA = {
       "supportsThinking?": "bool",
       "supportsVision?": "bool",
       "family?": "string",
+      "quantization?": "string",
       "compatibility?": "ProviderCompatibility"
     },
     "ToolCall": {

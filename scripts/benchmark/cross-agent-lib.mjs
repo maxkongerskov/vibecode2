@@ -192,7 +192,7 @@ export function renderCrossAgentMarkdown(report) {
     `Mode: ${report.mode}`,
     `Target: ${report.target.backendKind} · ${report.target.baseURL} · model ${report.target.model}`,
     `Agents: ${report.agents.join(' vs ')}`,
-    `Configuration: timeout ${report.configuration.timeoutMs}ms · context ${report.configuration.contextLength ?? 'model default'} · params ${report.configuration.parameterCountB ?? 'unset'} · repeats ${report.configuration.repeats ?? 1} · digest ${report.configuration.modelDigest ?? 'unset'} · key ${report.configuration.apiKeyConfigured ? 'env' : 'none'}`,
+    `Configuration: timeout ${report.configuration.timeoutMs}ms · context ${report.configuration.contextLength ?? 'model default'} · params ${report.configuration.parameterCountB ?? 'unset'} · repeats ${report.configuration.repeats ?? 1} · digest ${report.configuration.modelDigest ?? 'unset'} · quant ${report.configuration.quantization ?? 'unset'} · key ${report.configuration.apiKeyConfigured ? 'env' : 'none'}`,
     `Environment: ${report.environment.platform} ${report.environment.release} (${report.environment.arch}) · ${report.environment.cpu} · memory ${Math.round(report.environment.memoryBytes / (1024 ** 3))} GB`,
     '',
     '## Summary',

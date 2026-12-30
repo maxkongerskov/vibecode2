@@ -27,7 +27,7 @@ and execution budget.
 | 3 | **Provider compatibility + capability-gated tools** — configurable OpenAI wire quirks in AgentCore (`maxTokensField`, `streamUsage`, `reasoningField`, `requireReasoning`, `requireAssistantAfterTool`, `requireFinishReason`), response reasoning aliases (`reasoning`, `reasoning_text`), sidecar auto-profiles for DeepSeek/Kimi/Mistral/cloud providers, explicit `ModelSpec.compatibility` overrides, and no-tool schema suppression for models reporting `supportsTools: false` | **Done** |
 | 4 | **Context compaction** — LLM-backed background summaries generated at 60% of the trigger and held until due; recent conversation retained by token budget (~15k, capped to ⅓ of smaller windows); synchronous fallback + extractive fail-open; manual `/compact` uses the same LLM summarizer + token retention; benchmark task added | **Done** |
 | 5 | **Cross-agent benchmark** — `npm run bench:cross-agent` runs the same 20 natural-prompt live tasks against VibeCode2 and OpenCode (same endpoint/model/fixtures/prompt/verifier/timeout/repeats), writes per-agent + head-to-head JSON/Markdown scorecards, isolates OpenCode config with no user-global state | **Done** |
-| 6 | **Local-model specialization** — compatibility database, malformed tool-call recovery, quantization-aware evaluation, hardware-aware inference configuration | Next |
+| 6 | **Local-model specialization** — local model compatibility catalog (runtime metadata wins), deterministic tool-name/argument repair, quantization-aware prompt guidance + benchmark metadata, hardware-aware fallback context budgets | **Done** |
 
 ## Repositories to study
 
@@ -143,3 +143,38 @@ and execution budget.
 - Tests: `tests/benchmark-cross-agent.test.ts` (4 helper tests + real VibeCode2 + OpenCode
   integration against a scripted mock endpoint — both agents execute the same task).
 - `npm run check` → 440/440 tests (see PLAN log); offline `npm run bench` unchanged at 34/34.
+
+
+## Slice 6 evidence
+
+- **Compatibility catalog** (`src/modules/engine-bridge/model-catalog.ts`): conservative known-family
+  entries (Qwen/GLM/DeepSeek/Llama/Gemma/Mistral/Phi/MiniMax/GPT-OSS/Kimi/Command) fill missing
+  context/parameter/family/reasoning/vision metadata during `/v1/models` and native Ollama / LM
+  Studio discovery; runtime fields always win and unknown ids stay undefined. Exported through
+  `@modules/engine-bridge`; tests **+2** (catalog fill + runtime override; native exact probes
+  updated).
+- **Malformed tool-call repair** (AgentCore `3415e64`, pinned): `ToolCallRepair` canonicalizes
+  common aliases (`read`, `bash`, `ls`, `write`, …), case/hyphen/namespace variants and
+  Levenshtein-2 typos; repairs trailing commas, code fences, double-encoded JSON, unquoted keys,
+  single-quoted objects and prose-wrapped objects; invalid input is unchanged. `AgentLoop`
+  applies repair before storing/dispatching calls and emits a quiet `info` note; `ToolRegistry`
+  adds “Did you mean” hints for unknown tools. AgentCore `ToolCallRepairTests` **2/2** (+ targeted
+  AgentLoop/Backend suite 176/176); sidecar round-trip test covers alias + malformed JSON end to
+  end.
+- **Quantization-aware** (`ModelSpec.quantization` through protocol/IPC): sidecar
+  `ModelCapabilities` includes quantization in the capability line and adds conservative
+  short-argument/verify guidance for low-bit Q2/Q3/IQ2/IQ3/2-3-bit models; live and cross-agent
+  benchmark configs accept `--quantization` / `VIBECODE2_BENCH_QUANTIZATION` and record it in
+  configuration/report metadata. Tests cover validation, low-bit guidance and benchmark parsing.
+- **Hardware-aware** (`HardwareBudget.swift`): unknown-window fallback budgets scale with unified
+  memory (e.g. 16 GB compact 8k / frontier 32k; 512 GB frontier 128k), while advertised context
+  windows always win. Standalone Swift-compile test covers the table.
+- `npm run check` → **445/445 tests** in 48 files; `npm run bench` → **34/34** scripted tasks.
+
+## Composer / Thread layout follow-up
+
+Commit `9396e4e`: dock max-width now equals chat column + gutters (`802px + 48px`) so the input
+card spans the exact chat window column; dock overlays the transcript with a surface mask and
+measured bottom padding (`ResizeObserver`) so scrolled text disappears behind the card; the
+composer is a compact one-line card (`rows=1`, 22px line height) that only expands once the
+draft exceeds one line (`data-multiline` switches radius 22px→18px).

@@ -63,6 +63,7 @@ interface ScenarioOptions {
     supportsThinking?: boolean
     supportsVision?: boolean
     family?: string
+    quantization?: string
     compatibility?: {
       maxTokensField?: string
       streamUsage?: boolean
@@ -2363,6 +2364,71 @@ rl.on('line', (line) => {
       expect(toolIndex).toBeGreaterThanOrEqual(0)
       expect(messages[toolIndex + 1]?.role).toBe('assistant')
       expect(messages[toolIndex + 2]?.role).toBe('user')
+      await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('adds low-bit quantization guidance without changing the advertised context window', async () => {
+    const scenario = await startScenario(
+      [{ chunks: [{ content: 'Done.' }, { finish: 'stop' }] }],
+      'yolo',
+      undefined,
+      {
+        model: {
+          id: 'quant-model',
+          family: 'llama',
+          parameterCountB: 7,
+          contextLength: 32_768,
+          quantization: 'Q3_K_S'
+        }
+      }
+    )
+    try {
+      const { client, mock } = scenario
+      await runTurn(client, 3, 'Say done')
+      const body = requestBodyText(mock, 0)
+      expect(body).toContain('quant=Q3_K_S')
+      expect(body).toContain('Quantized local model')
+      await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('repairs common tool-name aliases and malformed JSON arguments before dispatch', async () => {
+    const scenario = await startScenario(
+      [
+        {
+          chunks: [
+            { toolCall: { id: 'r1', name: 'read', arguments: JSON.stringify({ path: 'hello.txt' }), index: 0 } },
+            { toolCall: { id: 'r2', name: 'read_file', arguments: '{"path":"hello.txt",}', index: 1 } },
+            { finish: 'tool_calls' }
+          ]
+        },
+        { chunks: [{ content: 'Read the file.' }, { finish: 'stop' }] },
+        { chunks: [{ content: 'Read the file via alias.' }, { finish: 'stop' }] }
+      ],
+      'yolo'
+    )
+    try {
+      const { client } = scenario
+      await runTurn(client, 3, 'Read hello.txt')
+      const toolNames = client.transcript
+        .filter((m) => m.type === 'tool.started')
+        .map((m) => (m as Extract<ServerMessage, { type: 'tool.started' }>).name)
+      expect(toolNames).toContain('read_file')
+      expect(toolNames).not.toContain('read')
+      const results = client.transcript.filter((m) => m.type === 'tool.result') as Array<{
+        result?: { content?: string; isError?: boolean }
+      }>
+      expect(results.some((row) => row.result?.content?.includes('hello from the fixture project'))).toBe(true)
+      const infos = client.transcript
+        .filter((m) => m.type === 'info')
+        .map((m) => (m as Extract<ServerMessage, { type: 'info' }>).message)
+      expect(infos.some((message) => message.includes('Repaired tool name'))).toBe(true)
+      expect(infos.some((message) => message.includes('Repaired malformed arguments'))).toBe(true)
       await closeSession(client, 4)
     } finally {
       await scenario.finish()

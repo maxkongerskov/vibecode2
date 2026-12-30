@@ -43,6 +43,7 @@ export interface CrossAgentReport {
     parameterCountB: number | null
     repeats: number
     modelDigest: string | null
+    quantization?: string | null
     apiKeyConfigured: boolean
   }
   environment: Record<string, unknown>

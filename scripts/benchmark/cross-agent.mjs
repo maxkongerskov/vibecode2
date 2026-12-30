@@ -88,7 +88,8 @@ async function runVibecode2Task(task, index) {
     const model = {
       id: liveConfig.model,
       ...(liveConfig.contextLength ? { contextLength: liveConfig.contextLength } : {}),
-      ...(liveConfig.parameterCountB ? { parameterCountB: liveConfig.parameterCountB } : {})
+      ...(liveConfig.parameterCountB ? { parameterCountB: liveConfig.parameterCountB } : {}),
+      ...(liveConfig.quantization ? { quantization: liveConfig.quantization } : {})
     }
     const backend = {
       kind: liveConfig.backendKind,
@@ -400,6 +401,7 @@ const report = {
     parameterCountB: liveConfig.parameterCountB,
     repeats: liveConfig.repeats,
     modelDigest: liveConfig.modelDigest,
+    quantization: liveConfig.quantization,
     apiKeyConfigured: liveConfig.apiKeyPresent
   },
   generatedAt: new Date().toISOString(),

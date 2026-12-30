@@ -155,9 +155,10 @@ public enum ProtocolV0 {
         public var supportsThinking: Bool?
         public var supportsVision: Bool?
         public var family: String?
+        public var quantization: String?
         public var compatibility: ProviderCompatibility?
 
-        public init(id: String, displayName: String? = nil, contextLength: Int? = nil, parameterCountB: Double? = nil, supportsTools: Bool? = nil, supportsThinking: Bool? = nil, supportsVision: Bool? = nil, family: String? = nil, compatibility: ProviderCompatibility? = nil) {
+        public init(id: String, displayName: String? = nil, contextLength: Int? = nil, parameterCountB: Double? = nil, supportsTools: Bool? = nil, supportsThinking: Bool? = nil, supportsVision: Bool? = nil, family: String? = nil, quantization: String? = nil, compatibility: ProviderCompatibility? = nil) {
             self.id = id
             self.displayName = displayName
             self.contextLength = contextLength
@@ -166,6 +167,7 @@ public enum ProtocolV0 {
             self.supportsThinking = supportsThinking
             self.supportsVision = supportsVision
             self.family = family
+            self.quantization = quantization
             self.compatibility = compatibility
         }
     }

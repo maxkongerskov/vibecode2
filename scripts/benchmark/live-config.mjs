@@ -13,7 +13,8 @@ export const LIVE_ENV = {
   contextLength: 'VIBECODE2_BENCH_CONTEXT_LENGTH',
   parametersB: 'VIBECODE2_BENCH_PARAMETERS_B',
   repeats: 'VIBECODE2_BENCH_REPEATS',
-  modelDigest: 'VIBECODE2_BENCH_MODEL_DIGEST'
+  modelDigest: 'VIBECODE2_BENCH_MODEL_DIGEST',
+  quantization: 'VIBECODE2_BENCH_QUANTIZATION'
 }
 
 export const DEFAULT_API_KEY_ENV = 'VIBECODE2_BENCH_API_KEY'
@@ -110,6 +111,7 @@ export function parseLiveConfig({ args = [], env = {} } = {}) {
   const rawParameters = flagValue(args, 'parameters-b') ?? env[LIVE_ENV.parametersB]
   const rawRepeats = flagValue(args, 'repeats') ?? env[LIVE_ENV.repeats]
   const modelDigest = (flagValue(args, 'model-digest') ?? env[LIVE_ENV.modelDigest] ?? '').trim() || null
+  const rawQuantization = (flagValue(args, 'quantization') ?? env[LIVE_ENV.quantization] ?? '').trim()
 
   if (!live) {
     return {
@@ -126,6 +128,7 @@ export function parseLiveConfig({ args = [], env = {} } = {}) {
       parameterCountB: null,
       repeats: 1,
       modelDigest: null,
+      quantization: null,
       target: null
     }
   }
@@ -171,6 +174,11 @@ export function parseLiveConfig({ args = [], env = {} } = {}) {
     return { ok: false, live: true, error: 'repeats must be an integer between 1 and 50' }
   }
 
+  if (rawQuantization.length > 64) {
+    return { ok: false, live: true, error: 'quantization must be under 64 characters' }
+  }
+  const quantization = rawQuantization || null
+
   const rawKey = env[apiKeyEnv]
   const apiKey = typeof rawKey === 'string' && rawKey.trim() !== '' ? rawKey.trim() : null
 
@@ -188,6 +196,7 @@ export function parseLiveConfig({ args = [], env = {} } = {}) {
     parameterCountB: parameters.value,
     repeats: repeatCount,
     modelDigest,
+    quantization,
     target: {
       backendKind,
       baseURL: publicBaseURL(rawBaseURL),

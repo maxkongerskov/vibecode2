@@ -3,6 +3,7 @@
 // advertised metadata with AgentCore's ModelContextLengthResolver rules — never invents
 // a window when the server and the catalog both say nothing.
 import { CLOUD_PROVIDERS, validateBackendURL, type BackendKind } from '@modules/protocol'
+import { catalogContextLength, lookupModelCatalog } from './model-catalog'
 
 export interface BackendDefaults {
   kind: BackendKind
@@ -119,14 +120,30 @@ export function advertisedContextLength(item: Record<string, unknown>): number |
   return undefined
 }
 
-/** Known catalog windows for a few ids that omit /v1/models metadata (never invents others). */
+/** Known catalog windows for ids that omit /v1/models metadata (never invents others). */
 export function knownContextLength(modelId: string): number | undefined {
-  const id = modelId.toLowerCase()
-  if (id.includes('glm-5.2') || id.includes('glm-5.1') || id.includes('glm-5')) return 256_000
-  if (id.includes('qwen3-coder-next') || id.includes('qwen3.6')) return 262_144
-  if (id.includes('gpt-oss-120b') || id.includes('gpt-oss')) return 131_072
-  if (id.includes('minimax-m2') || id.includes('minimax-m3')) return 196_608
-  return undefined
+  return catalogContextLength(modelId)
+}
+
+/** Fill missing model metadata from the compatibility catalog; runtime values win. */
+function applyCatalogDefaults(model: ProbedModel): void {
+  const catalog = lookupModelCatalog(model.id)
+  if (!catalog) return
+  if (model.contextLength === undefined && catalog.contextLength !== undefined) {
+    model.contextLength = catalog.contextLength
+  }
+  if (model.parameterCountB === undefined && catalog.parameterCountB !== undefined) {
+    model.parameterCountB = catalog.parameterCountB
+  }
+  if (model.supportsThinking === undefined && catalog.supportsThinking !== undefined) {
+    model.supportsThinking = catalog.supportsThinking
+  }
+  if (model.supportsVision === undefined && catalog.supportsVision !== undefined) {
+    model.supportsVision = catalog.supportsVision
+  }
+  if (model.family === undefined && catalog.family !== undefined) {
+    model.family = catalog.family
+  }
 }
 
 /** API-advertised value first; catalog known only when the server sent nothing. */
@@ -156,11 +173,16 @@ export function parseModelsResponse(json: unknown): ProbedModel[] {
     const contextLength = resolveContextLength(id, advertisedContextLength(item))
     const params = intField(item, ['parameter_count_b', 'parameterCountB', 'params_b'])
     const tools = item['supports_tools'] ?? item['supportsTools']
+    const thinking = item['supports_thinking'] ?? item['supportsThinking']
+    const vision = item['supports_vision'] ?? item['supportsVision']
     const model: ProbedModel = { id }
     if (typeof name === 'string' && name.trim() && name.trim() !== id) model.displayName = name.trim()
     if (contextLength !== undefined) model.contextLength = contextLength
     if (params !== undefined) model.parameterCountB = params
     if (typeof tools === 'boolean') model.supportsTools = tools
+    if (typeof thinking === 'boolean') model.supportsThinking = thinking
+    if (typeof vision === 'boolean') model.supportsVision = vision
+    applyCatalogDefaults(model)
     models.push(model)
   }
   return models.sort((a, b) => a.id.localeCompare(b.id))
@@ -416,6 +438,7 @@ async function enrichLmStudio(
     if (v0 !== null) entries = parseLmStudioV0Models(v0)
   }
   for (const entry of entries) upsertModel(models, byId, entry.id, entry.patch)
+  for (const model of models) applyCatalogDefaults(model)
   return models.sort((a, b) => a.id.localeCompare(b.id))
 }
 
@@ -462,6 +485,7 @@ async function enrichOllama(
     models.length = 0
     models.push(...kept)
   }
+  for (const model of models) applyCatalogDefaults(model)
   return models.sort((a, b) => a.id.localeCompare(b.id))
 }
 

@@ -61,7 +61,10 @@ struct ModelCapabilityProfile: Sendable, Equatable {
         }
     }
 
-    static func detect(_ spec: ProtocolV0.ModelSpec) -> ModelCapabilityProfile {
+    static func detect(
+        _ spec: ProtocolV0.ModelSpec,
+        hardware: HardwareBudget = .detect()
+    ) -> ModelCapabilityProfile {
         let id = normalizeModelId(spec.id)
         let family = detectFamily(id: id, advertised: spec.family)
         let scale = detectScale(
@@ -70,7 +73,10 @@ struct ModelCapabilityProfile: Sendable, Equatable {
             contextLength: spec.contextLength)
 
         let advertisedWindow = spec.contextLength.flatMap { $0 > 0 ? $0 : nil }
-        let window = min(16_777_216, max(1, advertisedWindow ?? defaultWindow(for: scale)))
+        let fallbackWindow = hardware.recommendedWindow(
+            compact: scale == .compact,
+            frontier: scale == .frontier)
+        let window = min(16_777_216, max(1, advertisedWindow ?? fallbackWindow))
         let baseOutput: Int
         let triggerPercent: Int
         let baseToolBytes: Int
@@ -102,12 +108,16 @@ struct ModelCapabilityProfile: Sendable, Equatable {
         let thinking = resolveThinking(spec: spec, family: family)
         let supportsThinking = spec.supportsThinking ?? (thinking != nil)
         let policy: ToolSchemaPolicy = supportsTools ? .full : .none
+        let quantization = spec.quantization?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let quantLabel = (quantization?.isEmpty == false) ? quantization : nil
         let guidance = guidanceLines(
             family: family,
             scale: scale,
             supportsTools: supportsTools,
             supportsVision: supportsVision,
-            supportsThinking: supportsThinking || thinking != nil)
+            supportsThinking: supportsThinking || thinking != nil,
+            quantization: quantLabel)
 
         return ModelCapabilityProfile(
             family: family,
@@ -192,14 +202,6 @@ struct ModelCapabilityProfile: Sendable, Equatable {
         return .compact
     }
 
-    private static func defaultWindow(for scale: Scale) -> Int {
-        switch scale {
-        case .compact: return 32_768
-        case .balanced: return 65_536
-        case .frontier: return 128_000
-        }
-    }
-
     private static func inferVision(id: String) -> Bool {
         let needles = ["-vl", "_vl", "vision", "llava", "pixtral", "gemma3", "gemma4"]
         return needles.contains { id.contains($0) }
@@ -234,17 +236,30 @@ struct ModelCapabilityProfile: Sendable, Equatable {
         }
     }
 
+    /// Low-bit quantization (Q2/Q3/IQ2/IQ3/2-3 bit) tends to garble literal arguments
+    /// and long tool payloads; ask for shorter, verified steps.
+    static func isLowBitQuantization(_ label: String?) -> Bool {
+        guard let label, !label.isEmpty else { return false }
+        let text = label.lowercased()
+        return text.range(
+            of: #"(^|[^a-z0-9])(iq?[23]|q[23])([_\-]|$)|(^|[^a-z0-9])[23][- ]?bit"#,
+            options: .regularExpression) != nil
+    }
+
     private static func guidanceLines(
         family: Family,
         scale: Scale,
         supportsTools: Bool,
         supportsVision: Bool,
-        supportsThinking: Bool
+        supportsThinking: Bool,
+        quantization: String?
     ) -> [String] {
         func flag(_ value: Bool) -> String { value ? "on" : "off" }
-        var lines = [
-            "- Capability profile: family=\(family.rawValue) · scale=\(scale.rawValue) · tools=\(flag(supportsTools)) · vision=\(flag(supportsVision)) · thinking=\(flag(supportsThinking))"
-        ]
+        var capabilityLine = "- Capability profile: family=\(family.rawValue) · scale=\(scale.rawValue) · tools=\(flag(supportsTools)) · vision=\(flag(supportsVision)) · thinking=\(flag(supportsThinking))"
+        if let quantization {
+            capabilityLine += " · quant=\(quantization)"
+        }
+        var lines = [capabilityLine]
         switch family {
         case .qwen:
             lines.append("- Family guidance: Qwen — keep tool calls compact and literal; for multi-step work outline briefly, edit, then verify with a targeted read or test.")
@@ -285,6 +300,9 @@ struct ModelCapabilityProfile: Sendable, Equatable {
         }
         if supportsThinking {
             lines.append("- Reasoning support is advertised for this model; use the configured thinking effort when a task needs planning.")
+        }
+        if isLowBitQuantization(quantization) {
+            lines.append("- Quantized local model: keep tool arguments literal and concise; re-read changed files and verify before finishing.")
         }
         return lines
     }

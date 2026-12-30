@@ -8,7 +8,7 @@ import VibeCode2Protocol
 actor Sidecar {
     static let version = "0.0.1"
     /// The AgentCore revision this sidecar was pinned to when built.
-    static let engineRevision = "b26a0a8e8617919807fb7e87c4ab950c11c0b23b"
+    static let engineRevision = "3415e64a497a20033e78530f122e5898df649e2e"
 
     private struct LiveSession: Sendable {
         let id: String
