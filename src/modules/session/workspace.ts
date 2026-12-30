@@ -660,10 +660,12 @@ export class WorkspaceController {
     if (!bridge) return { ok: false, error: 'The workspace store is unavailable.' }
     const requestedProjectId = input.projectId ?? this.state.activeProjectId
     const project = this.state.projects.find((entry) => entry.id === requestedProjectId) ?? null
-    const scratchRoot = `${this.state.storePath.replace(/\/+$/, '')}/scratch`
-    const root = project ? project.root : scratchRoot
     if (!project && !this.state.storePath) return { ok: false, error: 'The workspace store has no scratch folder.' }
     const id = this.makeSessionId()
+    const scratchRoot = `${this.state.storePath.replace(/\/+$/, '')}/scratch`
+    // Every unbound chat gets its own directory under scratch so two chats never
+    // share a working directory or overwrite each other's files.
+    const root = project ? project.root : `${scratchRoot}/${id}`
     const now = this.now()
     const modes = parseModes(this.state.modes[root])
     const backend = input.backend ?? this.state.settings.backend
@@ -767,12 +769,17 @@ export class WorkspaceController {
     await this.flush()
     const newSessionId = this.makeSessionId()
     const now = this.now()
+    const unbound = source.projectId === UNBOUND_PROJECT_ID
+    const nextRoot = unbound && this.state.storePath
+      ? `${this.state.storePath.replace(/\/+$/, '')}/scratch/${newSessionId}`
+      : source.projectRoot
     const copy: WorkspaceSession = {
       ...source,
       id: newSessionId,
       title: `${source.title} (fork)`.slice(0, 200),
+      projectRoot: nextRoot,
       worktree: null,
-      workdir: source.projectRoot,
+      workdir: unbound ? nextRoot : source.projectRoot,
       createdAt: now,
       updatedAt: now,
       pinned: false
@@ -799,12 +806,17 @@ export class WorkspaceController {
     await this.flush()
     const newSessionId = this.makeSessionId()
     const now = this.now()
+    const unbound = source.projectId === UNBOUND_PROJECT_ID
+    const nextRoot = unbound && this.state.storePath
+      ? `${this.state.storePath.replace(/\/+$/, '')}/scratch/${newSessionId}`
+      : source.projectRoot
     const copy: WorkspaceSession = {
       ...source,
       id: newSessionId,
       title: `${source.title} copy`.slice(0, 200),
+      projectRoot: nextRoot,
       worktree: null,
-      workdir: source.projectRoot,
+      workdir: unbound ? nextRoot : source.projectRoot,
       createdAt: now,
       updatedAt: now,
       pinned: false
@@ -859,12 +871,17 @@ export class WorkspaceController {
     }
     const newSessionId = this.makeSessionId()
     const now = this.now()
+    const unbound = source.projectId === UNBOUND_PROJECT_ID
+    const nextRoot = unbound && this.state.storePath
+      ? `${this.state.storePath.replace(/\/+$/, '')}/scratch/${newSessionId}`
+      : source.projectRoot
     const copy: WorkspaceSession = {
       ...source,
       id: newSessionId,
       title: `${source.title} (fork)`.slice(0, 200),
+      projectRoot: nextRoot,
       worktree: null,
-      workdir: source.projectRoot,
+      workdir: unbound ? nextRoot : source.projectRoot,
       createdAt: now,
       updatedAt: now,
       pinned: false

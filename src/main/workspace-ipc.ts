@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { homedir } from 'node:os'
 import { promisify } from 'node:util'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
@@ -258,8 +258,13 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     const { record } = input
     if (record.projectId === 'unbound') {
       const scratch = resolve(join(store.storePath, 'scratch'))
-      if (record.worktree !== null) return false
-      if (resolve(record.projectRoot) !== scratch || resolve(record.workdir) !== scratch) return false
+      const projectRoot = resolve(record.projectRoot)
+      const workdir = resolve(record.workdir)
+      const legacyScratch = projectRoot === scratch && workdir === scratch
+      // New unbound chats get a private folder: <store>/scratch/<sessionId>.
+      const privateScratch =
+        projectRoot === workdir && dirname(projectRoot) === scratch && basename(projectRoot) === record.id
+      if (record.worktree !== null || (!legacyScratch && !privateScratch)) return false
       if (input.conversation && input.conversation.id !== record.id) return false
       return true
     }
@@ -283,6 +288,13 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     const sessions = store.readSessions()
     const exists = sessions.some((session) => session.id === input.record.id)
     return attempt(() => {
+      if (input.record.projectId === 'unbound') {
+        const scratch = resolve(join(store.storePath, 'scratch'))
+        const root = resolve(input.record.projectRoot)
+        if (root !== scratch && dirname(root) === scratch && basename(root) === input.record.id) {
+          mkdirSync(root, { recursive: true })
+        }
+      }
       if (input.conversation) {
         const conversation = input.conversation
         store.writeConversation(conversation as Parameters<WorkspaceStore['writeConversation']>[0])
@@ -311,9 +323,21 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
   ipcMain.handle('workspace:session:delete', (_event, rawId: unknown) => {
     const id = sanitizeSessionId(rawId)
     if (!id) return false
+    const record = store.readSessions().find((session) => session.id === id)
     return attempt(() => {
       store.writeSessions(store.readSessions().filter((session) => session.id !== id))
       store.deleteConversation(id)
+      if (record?.projectId === 'unbound') {
+        const scratch = resolve(join(store.storePath, 'scratch'))
+        const root = resolve(record.projectRoot)
+        if (root !== scratch && dirname(root) === scratch && basename(root) === id) {
+          try {
+            rmSync(root, { recursive: true, force: true })
+          } catch {
+            // The chat record is gone; a locked scratch file must not make deletion fail.
+          }
+        }
+      }
       const journal = new AcpEvents(options.storeDir)
       try {
         journal.deleteSession(id)

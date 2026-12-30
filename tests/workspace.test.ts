@@ -344,13 +344,25 @@ describe('WorkspaceController', () => {
     await controller.load()
     const unbound = await controller.createSession()
     expect(unbound.ok).toBe(true)
+    const unboundId = unbound.session!.id
     expect(unbound.session).toMatchObject({
       projectId: 'unbound',
-      projectRoot: '/tmp/vc2-store/scratch',
-      workdir: '/tmp/vc2-store/scratch',
+      projectRoot: `/tmp/vc2-store/scratch/${unboundId}`,
+      workdir: `/tmp/vc2-store/scratch/${unboundId}`,
       worktree: null
     })
     expect(controller.getSnapshot().activeProjectId).toBe('unbound')
+    const secondUnbound = await controller.createSession()
+    expect(secondUnbound.session!.projectRoot).toBe(`/tmp/vc2-store/scratch/${secondUnbound.session!.id}`)
+    expect(secondUnbound.session!.projectRoot).not.toBe(unbound.session!.projectRoot)
+    const unboundFork = await controller.forkSession(unboundId)
+    expect(unboundFork.session?.projectRoot).toBe(`/tmp/vc2-store/scratch/${unboundFork.session!.id}`)
+    expect(unboundFork.session?.workdir).toBe(unboundFork.session?.projectRoot)
+    const unboundDup = await controller.duplicateSession(unboundId)
+    expect(unboundDup.session?.projectRoot).toBe(`/tmp/vc2-store/scratch/${unboundDup.session!.id}`)
+    await controller.deleteSession(unboundFork.session!.id)
+    await controller.deleteSession(unboundDup.session!.id)
+    await controller.deleteSession(secondUnbound.session!.id)
     const project = (await controller.addProject(GIT_ROOT)).project!
     const created = await controller.createSession()
     expect(created.ok).toBe(true)
