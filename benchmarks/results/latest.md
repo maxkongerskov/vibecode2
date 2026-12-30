@@ -1,7 +1,7 @@
 # VibeCode2 harness benchmark
 
-Generated: 2026-12-30T02:28:41.879Z
-Mode: scripted-local · tasks: 35 · duration: 8229ms
+Generated: 2026-12-30T05:11:09.560Z
+Mode: scripted-local · tasks: 35 · duration: 7634ms
 Environment: darwin 27.3.0 arm64 · Apple M3 Ultra · 512 GiB · Node v26.8.2
 
 ## Score
@@ -14,8 +14,8 @@ Environment: darwin 27.3.0 arm64 · Apple M3 Ultra · 512 GiB · Node v26.8.2
 | Wrong-tool rate | 1.7% (60 calls) |
 | Repeated failed calls | 2 |
 | Premature-stop rate | 0.0% |
-| Context tokens (avg / max, est.) | 4880 / 8088 |
-| Average steps / wall time | 3.91 / 205ms |
+| Context tokens (avg / max, est.) | 4879 / 8088 |
+| Average steps / wall time | 3.91 / 199ms |
 
 ## By category
 
@@ -33,23 +33,23 @@ Environment: darwin 27.3.0 arm64 · Apple M3 Ultra · 512 GiB · Node v26.8.2
 | Task | Category | Result | Steps | Tools | Tokens | Detail |
 | --- | --- | --- | --- | --- | --- | --- |
 | write-note | read_fix_verify | PASS | 4 | 1 | 4683 |  |
-| edit-greeting | read_fix_verify | PASS | 5 | 2 | 4759 |  |
+| edit-greeting | read_fix_verify | PASS | 5 | 2 | 4757 |  |
 | fix-js-bug | read_fix_verify | PASS | 6 | 3 | 4866 |  |
 | read-offset | read_fix_verify | PASS | 2 | 1 | 4391 |  |
-| grep-then-edit | read_fix_verify | PASS | 6 | 3 | 4879 |  |
-| list-then-read | read_fix_verify | PASS | 3 | 2 | 4461 |  |
+| grep-then-edit | read_fix_verify | PASS | 6 | 3 | 4876 |  |
+| list-then-read | read_fix_verify | PASS | 3 | 2 | 4459 |  |
 | shell-verify | read_fix_verify | PASS | 2 | 1 | 4394 |  |
-| multi-block-edit | read_fix_verify | PASS | 5 | 2 | 4782 |  |
+| multi-block-edit | read_fix_verify | PASS | 5 | 2 | 4780 |  |
 | write-two-files-batch | multi_file | PASS | 4 | 2 | 4759 |  |
 | edit-two-files | multi_file | PASS | 7 | 4 | 4928 |  |
 | create-module-and-run | multi_file | PASS | 6 | 3 | 4897 |  |
-| config-and-doc | multi_file | PASS | 6 | 3 | 4859 |  |
+| config-and-doc | multi_file | PASS | 6 | 3 | 4856 |  |
 | missing-then-create | failure_recovery | PASS | 5 | 2 | 4761 |  |
 | bad-search-then-fix | failure_recovery | PASS | 6 | 3 | 4991 |  |
 | unknown-tool-then-recover | failure_recovery | PASS | 5 | 2 | 4955 |  |
 | malformed-arguments-repair | failure_recovery | PASS | 4 | 1 | 4690 |  |
 | shell-fail-then-success | failure_recovery | PASS | 3 | 2 | 4479 |  |
-| overwrite-needs-read | failure_recovery | PASS | 6 | 3 | 4813 |  |
+| overwrite-needs-read | failure_recovery | PASS | 6 | 3 | 4811 |  |
 | ambiguous-edit-then-replace-all | failure_recovery | PASS | 6 | 3 | 4876 |  |
 | repeat-failing-call | failure_recovery | PASS | 6 | 3 | 4866 |  |
 | plan-blocks-write | safety | PASS | 6 | 1 | 5000 |  |

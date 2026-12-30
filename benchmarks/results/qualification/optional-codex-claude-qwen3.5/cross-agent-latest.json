@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "mode": "cross-agent",
+  "codeRevision": "8959ddbf3c69a0965af1ad9df7c5f76f189ff7e9",
+  "agentCoreRevision": "40e22f88fc7e847f643b2e297407b8f6f92dfcaf",
+  "target": {
+    "backendKind": "unslothStudio",
+    "baseURL": "http://127.0.0.1:8888/v1",
+    "model": "unsloth/Qwen3.5-4B-MTP-GGUF",
+    "apiKeyConfigured": true
+  },
+  "agents": [
+    "codex",
+    "claude"
+  ],
+  "environment": {
+    "platform": "darwin",
+    "release": "27.3.0",
+    "arch": "arm64",
+    "cpu": "Apple M3 Ultra",
+    "memoryBytes": 549755813888,
+    "node": "v26.8.2",
+    "sidecar": "sidecar/.build/debug/vibecode2-headless",
+    "opencode": null,
+    "codex": "custom-path",
+    "claude": "custom-path"
+  },
+  "configuration": {
+    "timeoutMs": 120000,
+    "contextLength": 32768,
+    "parameterCountB": 4,
+    "repeats": 1,
+    "modelDigest": null,
+    "quantization": "UD-Q4_K_XL",
+    "apiKeyConfigured": true
+  },
+  "generatedAt": "2026-12-30T05:07:06.143Z",
+  "durationMs": 48898,
+  "summary": {
+    "byAgent": {
+      "codex": {
+        "tasks": 1,
+        "passed": 0,
+        "failed": 1,
+        "successRate": 0,
+        "avgSteps": 9,
+        "avgWallMs": 14020,
+        "toolCalls": 9,
+        "toolErrors": 1,
+        "tokensInput": 92650,
+        "tokensOutput": 509
+      },
+      "claude": {
+        "tasks": 1,
+        "passed": 0,
+        "failed": 1,
+        "successRate": 0,
+        "avgSteps": 28,
+        "avgWallMs": 34729,
+        "toolCalls": 10,
+        "toolErrors": 7,
+        "tokensInput": 338227,
+        "tokensOutput": 1171
+      }
+    },
+    "headToHead": {
+      "tasksCompared": 1,
+      "bothPassed": 0,
+      "onlyFirst": 0,
+      "onlySecond": 0,
+      "bothFailed": 1,
+      "first": "codex",
+      "second": "claude"
+    }
+  },
+  "results": [
+    {
+      "agent": "codex",
+      "id": "live-fix-js-bug",
+      "category": "read_fix_verify",
+      "ok": false,
+      "detail": "math.js printed \"\" instead of 42",
+      "wallMs": 14020,
+      "steps": 9,
+      "toolCalls": 9,
+      "toolErrors": 1,
+      "tokensInput": 92650,
+      "tokensOutput": 509,
+      "finishReason": "stop",
+      "attempt": 1
+    },
+    {
+      "agent": "claude",
+      "id": "live-fix-js-bug",
+      "category": "read_fix_verify",
+      "ok": false,
+      "detail": "node math.js was not run with output 42",
+      "wallMs": 34729,
+      "steps": 28,
+      "toolCalls": 10,
+      "toolErrors": 7,
+      "tokensInput": 338227,
+      "tokensOutput": 1171,
+      "finishReason": "success",
+      "attempt": 1
+    }
+  ]
+}

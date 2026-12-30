@@ -22,7 +22,10 @@
   (context/parallel/batch/offload), quantization aggregation report tooling,
   family-guidance A/B switch and comparison tooling.
 - **Benchmark/qualification**: 20 natural + 4 adversarial tasks, restart/resume
-  runner, optional Codex/Claude adapters, offline CI subset and runbook.
+  runner, optional Codex/Claude adapters, offline CI subset and runbook. Live
+  qualification completed on 5 models × 20 tasks × 3 repeats: VibeCode2 291/300
+  (97.0%) vs OpenCode 289/300 (96.3%); adversarial slice 63/72; live quantization
+  report 600 attempts; prompt guidance A/B neutral (`docs/evidence/phase8-live-qualification.md`).
 - **Prompt-cache stability (AgentCore `40e22f8`)**: system prompt, transient nudges,
   tool-schema pruning and deterministic request JSON key order keep the system+tools
   prefix byte-identical across iterations, so llama.cpp/Unsloth prompt caching reuses
@@ -38,8 +41,9 @@
 ## Verification
 
 See `docs/EXECUTION-STATE.md` for the final gate evidence (checks, AgentCore tests,
-benches, smokes, package verify). No claim is made beyond recorded evidence; live
-300-attempt qualification remains an explicit opt-in runbook pending model compute.
+benches, smokes, package verify) and `docs/evidence/phase8-live-qualification.md` for
+live scorecards, failure breakdown and caveats (two local Unsloth Studio models plus three
+explicitly selected OpenRouter-hosted model families on synthetic fixtures).
 
 ## Rollback
 

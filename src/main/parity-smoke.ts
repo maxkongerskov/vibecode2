@@ -57,24 +57,23 @@ export async function runParitySmoke(win: BrowserWindow): Promise<void> {
       return
     }
 
-    // The desk remembers modes in workspace storage; switch Permission → Yolo so the
-    // scripted tool call (and its nested write_file RPC) runs without interactive gates.
+    // The desk remembers modes in workspace storage; switch Permission → Run automatically
+    // so the scripted tool call (and its nested write_file RPC) runs without interactive
+    // approval gates while keeping the sandbox on.
     const pickYolo = await run<boolean>(`(async () => {
       const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve))
       const chip = Array.from(document.querySelectorAll('.vc-chip')).find((node) => node.getAttribute('aria-label') === 'Permission')
       if (!chip) return false
       chip.click()
       await nextFrame()
-      const item = Array.from(document.querySelectorAll('.vc-menu__item')).find((node) => {
-        const label = node.querySelector('.vc-menu__item-label')
-        return label && label.textContent.trim() === 'Yolo'
-      })
+      await nextFrame()
+      const item = document.querySelector('[data-testid="permission-option-auto"]')
       if (!item) return false
       item.click()
       await nextFrame()
       return true
     })()`)
-    const yoloApplied = await waitFor(`document.querySelector('[data-testid="desk"]')?.getAttribute('data-applied-permission') === 'yolo'`, 10_000)
+    const yoloApplied = await waitFor(`document.querySelector('[data-testid="desk"]')?.getAttribute('data-applied-permission') === 'auto'`, 10_000)
 
     // Enable the loopback API from the renderer, then drive ACP from main like an editor would.
     const configured = await run<boolean>(`(async () => {

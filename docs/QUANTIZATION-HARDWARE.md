@@ -16,11 +16,11 @@ The engine never mutates server configuration silently. A user can copy/apply th
 Live benchmark config already records `modelDigest`, `quantization`, `parameterCountB` and context (`scripts/benchmark/live-config.mjs`); cross-agent reports include them under `configuration`. Aggregate them by model × quantization × digest × agent:
 
 ```bash
-node scripts/benchmark/quantization.mjs --input benchmarks/results/live-latest.json benchmarks/results/cross-agent-latest.json --out benchmarks/results
+node scripts/benchmark/quantization.mjs --input=<report.json> --input=<report2.json> --out benchmarks/results
 npm run bench:quantization -- --fixture --out docs/evidence   # offline schema fixture only
 ```
 
-`scripts/benchmark/quantization-lib.mjs` produces `quantization-latest.{json,md}` with per-group pass rate, steps, tool errors, wall time, token totals and category breakdown. The checked-in `docs/evidence/quantization-latest.md` is an explicit **offline schema fixture**, not live model evidence. Run the matrix below on available hardware to replace it.
+`scripts/benchmark/quantization-lib.mjs` produces `quantization-latest.{json,md}` with per-group pass rate, steps, tool errors, wall time, token totals and category breakdown. `docs/evidence/quantization-latest.{json,md}` is now **live evidence** aggregated from the five Phase 8 qualification reports (5 models, 10 model × quantization × agent groups, 600 attempts: 300 VibeCode2 + 300 OpenCode; `BF16`, `UD-Q4_K_XL`, and `provider-managed` hosted weights). Hosted provider weights are explicitly labelled `provider-managed` and are not local quantization evidence. The deterministic offline fixture remains available only in tests / `--fixture` for schema checks.
 
 ## Live quantization matrix (opt-in)
 
