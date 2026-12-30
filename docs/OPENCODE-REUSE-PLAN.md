@@ -24,8 +24,8 @@ and execution budget.
 |---|---|---|
 | 1 | **Runtime-aware model discovery** — native Ollama (`/api/tags` + `/api/show`) and LM Studio (`/api/v1/models`, `/api/v0/models` fallback) metadata enrichment: context window, parameter count, quantization, family, tools/vision/thinking capabilities; surfaced in Settings → Models and fed into session `ModelSpec` | **Done** |
 | 2 | **Detailed model capability profiles + automatic configuration** — per-family profiles (Qwen/GLM/DeepSeek/Llama/Gemma/Mistral/Phi/MiniMax/GPT-OSS/Claude/GPT/Grok/Kimi/Command), balanced tier, metadata-driven thinking fallback/encoding, profile-driven context budgets, no-tool schema policy, family guidance, IPC metadata propagation | **Done** |
-| 3 | **Provider compatibility + unknown tool handling** — per-runtime compatibility settings (reasoning field, max-token field, finish-reason/tool-order quirks, prompt cache) and capability-based tool advertisement | Next |
-| 4 | **Context compaction** — background summaries with recent-conversation retention, benchmarked against AgentCore's compactor | Planned |
+| 3 | **Provider compatibility + capability-gated tools** — configurable OpenAI wire quirks in AgentCore (`maxTokensField`, `streamUsage`, `reasoningField`, `requireReasoning`, `requireAssistantAfterTool`, `requireFinishReason`), response reasoning aliases (`reasoning`, `reasoning_text`), sidecar auto-profiles for DeepSeek/Kimi/Mistral/cloud providers, explicit `ModelSpec.compatibility` overrides, and no-tool schema suppression for models reporting `supportsTools: false` | **Done** |
+| 4 | **Context compaction** — background summaries with recent-conversation retention (~15k kept), benchmarked against AgentCore's compactor | Next |
 | 5 | **Cross-agent benchmark** — keep OpenCode as a permanent benchmark competitor under identical conditions | Planned |
 | 6 | **Local-model specialization** — compatibility database, malformed tool-call recovery, quantization-aware evaluation, hardware-aware inference configuration | Planned |
 
@@ -75,3 +75,25 @@ and execution budget.
   sanitizer coverage (parameter count/capability fields) — `npm run check` → **430/430**;
   `npm run bench` → **33/33** scripted tasks (100% success/recovery/verification);
   `npm run smoke:settings` → PASS.
+
+
+## Slice 3 evidence
+
+- AgentCore `599063a` (pinned): `OpenAICompatibility.swift` contract + `OpenAICompatibleClient` /
+  `OpenAICompatibleBackend` / `ChatCompletionsWireAssembly` support; response decoder now
+  recognizes `reasoning`, `reasoning_content`, `reasoning_text`, and `thinking`; request encoder
+  can switch max-token field, omit `stream_options`, replay prior reasoning under a configured
+  field, insert an assistant row between tool and user, and reject streams missing
+  `finish_reason` when requested. AgentCore compatibility tests **6/6** (plus existing client /
+  backend tests 25/25 green).
+- Protocol `ModelSpec.compatibility` (`ProviderCompatibility` record) with IPC validation;
+  sidecar `ProviderCompatibility.swift` auto-resolves:
+  - DeepSeek/Kimi → `max_tokens`, `reasoning_content` replay + `requireReasoning`
+  - Mistral family → `requireAssistantAfterTool`
+  - cloud kinds → `requireFinishReason`; OpenAI/Groq/Fireworks/Google/OpenRouter/xAI →
+    `max_completion_tokens`
+  - local/custom defaults preserved (`max_tokens`, tolerant finish reason)
+  - explicit model overrides win field-by-field.
+- VibeCode2 sidecar tests **+3** (explicit overrides, auto DeepSeek reasoning replay, auto
+  Mistral tool/user assistant insertion); engine-bridge sanitizer coverage expanded.
+- `npm run check` → **433/433 tests** in 46 files.

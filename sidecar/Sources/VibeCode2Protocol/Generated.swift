@@ -128,6 +128,24 @@ public enum ProtocolV0 {
         }
     }
 
+    public struct ProviderCompatibility: Codable, Sendable, Equatable {
+        public var maxTokensField: String?
+        public var streamUsage: Bool?
+        public var reasoningField: String?
+        public var requireReasoning: Bool?
+        public var requireAssistantAfterTool: Bool?
+        public var requireFinishReason: Bool?
+
+        public init(maxTokensField: String? = nil, streamUsage: Bool? = nil, reasoningField: String? = nil, requireReasoning: Bool? = nil, requireAssistantAfterTool: Bool? = nil, requireFinishReason: Bool? = nil) {
+            self.maxTokensField = maxTokensField
+            self.streamUsage = streamUsage
+            self.reasoningField = reasoningField
+            self.requireReasoning = requireReasoning
+            self.requireAssistantAfterTool = requireAssistantAfterTool
+            self.requireFinishReason = requireFinishReason
+        }
+    }
+
     public struct ModelSpec: Codable, Sendable, Equatable {
         public var id: String
         public var displayName: String?
@@ -137,8 +155,9 @@ public enum ProtocolV0 {
         public var supportsThinking: Bool?
         public var supportsVision: Bool?
         public var family: String?
+        public var compatibility: ProviderCompatibility?
 
-        public init(id: String, displayName: String? = nil, contextLength: Int? = nil, parameterCountB: Double? = nil, supportsTools: Bool? = nil, supportsThinking: Bool? = nil, supportsVision: Bool? = nil, family: String? = nil) {
+        public init(id: String, displayName: String? = nil, contextLength: Int? = nil, parameterCountB: Double? = nil, supportsTools: Bool? = nil, supportsThinking: Bool? = nil, supportsVision: Bool? = nil, family: String? = nil, compatibility: ProviderCompatibility? = nil) {
             self.id = id
             self.displayName = displayName
             self.contextLength = contextLength
@@ -147,6 +166,7 @@ public enum ProtocolV0 {
             self.supportsThinking = supportsThinking
             self.supportsVision = supportsVision
             self.family = family
+            self.compatibility = compatibility
         }
     }
 

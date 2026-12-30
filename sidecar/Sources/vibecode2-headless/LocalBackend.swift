@@ -175,9 +175,17 @@ final class LocalOpenAIBackend: InferenceBackend, @unchecked Sendable {
     nonisolated let identifier: BackendIdentifier
     private let inner: OpenAICompatibleBackend
 
-    init(identifier: BackendIdentifier, baseURL: URL, apiKey: String?) {
+    init(
+        identifier: BackendIdentifier,
+        baseURL: URL,
+        apiKey: String?,
+        compatibility: OpenAICompatibility = .default
+    ) {
         self.identifier = identifier
-        self.inner = OpenAICompatibleBackend(baseURL: baseURL, apiKey: apiKey)
+        self.inner = OpenAICompatibleBackend(
+            baseURL: baseURL,
+            apiKey: apiKey,
+            compatibility: compatibility)
     }
 
     func listModels() async throws -> [ModelDescriptor] {

@@ -97,6 +97,14 @@
       "baseURL?": "string",
       "apiKey?": "string"
     },
+    "ProviderCompatibility": {
+      "maxTokensField?": "string",
+      "streamUsage?": "bool",
+      "reasoningField?": "string",
+      "requireReasoning?": "bool",
+      "requireAssistantAfterTool?": "bool",
+      "requireFinishReason?": "bool"
+    },
     "ModelSpec": {
       "id": "string",
       "displayName?": "string",
@@ -105,7 +113,8 @@
       "supportsTools?": "bool",
       "supportsThinking?": "bool",
       "supportsVision?": "bool",
-      "family?": "string"
+      "family?": "string",
+      "compatibility?": "ProviderCompatibility"
     },
     "ToolCall": {
       "id": "string",

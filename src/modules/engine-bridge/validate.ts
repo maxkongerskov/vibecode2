@@ -69,6 +69,42 @@ function backend(value: unknown): BackendConfig | null {
   return { kind: kind as BackendConfig['kind'] }
 }
 
+const MAX_TOKENS_FIELDS = new Set(['max_tokens', 'max_completion_tokens'])
+const RESERVED_REASONING_FIELDS = new Set(['role', 'content', 'refusal', 'tool_calls'])
+const REASONING_FIELD = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
+
+function compatibility(value: unknown): ModelSpec['compatibility'] | null {
+  if (value === undefined) return undefined
+  if (!isRecord(value)) return null
+  const out: NonNullable<ModelSpec['compatibility']> = {}
+  if (value.maxTokensField !== undefined) {
+    if (typeof value.maxTokensField !== 'string' || !MAX_TOKENS_FIELDS.has(value.maxTokensField)) return null
+    out.maxTokensField = value.maxTokensField
+  }
+  if (value.reasoningField !== undefined) {
+    if (
+      typeof value.reasoningField !== 'string' ||
+      !REASONING_FIELD.test(value.reasoningField) ||
+      RESERVED_REASONING_FIELDS.has(value.reasoningField.toLowerCase())
+    ) {
+      return null
+    }
+    out.reasoningField = value.reasoningField
+  }
+  for (const flag of [
+    'streamUsage',
+    'requireReasoning',
+    'requireAssistantAfterTool',
+    'requireFinishReason'
+  ] as const) {
+    if (value[flag] !== undefined) {
+      if (typeof value[flag] !== 'boolean') return null
+      out[flag] = value[flag] as boolean
+    }
+  }
+  return out
+}
+
 function modelSpec(value: unknown): ModelSpec | null {
   if (!isRecord(value)) return null
   const id = nonEmptyString(value.id, 300)
@@ -99,6 +135,11 @@ function modelSpec(value: unknown): ModelSpec | null {
     const family = nonEmptyString(value.family, 80)
     if (!family) return null
     spec.family = family
+  }
+  if (value.compatibility !== undefined) {
+    const parsed = compatibility(value.compatibility)
+    if (!parsed) return null
+    spec.compatibility = parsed
   }
   return spec
 }

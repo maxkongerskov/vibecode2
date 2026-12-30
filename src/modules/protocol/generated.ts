@@ -22,6 +22,15 @@ export interface BackendConfig {
   apiKey?: string
 }
 
+export interface ProviderCompatibility {
+  maxTokensField?: string
+  streamUsage?: boolean
+  reasoningField?: string
+  requireReasoning?: boolean
+  requireAssistantAfterTool?: boolean
+  requireFinishReason?: boolean
+}
+
 export interface ModelSpec {
   id: string
   displayName?: string
@@ -31,6 +40,7 @@ export interface ModelSpec {
   supportsThinking?: boolean
   supportsVision?: boolean
   family?: string
+  compatibility?: ProviderCompatibility
 }
 
 export interface ToolCall {
@@ -779,6 +789,14 @@ export const PROTOCOL_SCHEMA = {
       "baseURL?": "string",
       "apiKey?": "string"
     },
+    "ProviderCompatibility": {
+      "maxTokensField?": "string",
+      "streamUsage?": "bool",
+      "reasoningField?": "string",
+      "requireReasoning?": "bool",
+      "requireAssistantAfterTool?": "bool",
+      "requireFinishReason?": "bool"
+    },
     "ModelSpec": {
       "id": "string",
       "displayName?": "string",
@@ -787,7 +805,8 @@ export const PROTOCOL_SCHEMA = {
       "supportsTools?": "bool",
       "supportsThinking?": "bool",
       "supportsVision?": "bool",
-      "family?": "string"
+      "family?": "string",
+      "compatibility?": "ProviderCompatibility"
     },
     "ToolCall": {
       "id": "string",

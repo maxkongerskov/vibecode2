@@ -102,7 +102,15 @@ describe('sanitizeStartInput', () => {
           supportsTools: true,
           supportsThinking: true,
           supportsVision: false,
-          family: 'glm'
+          family: 'glm',
+          compatibility: {
+            maxTokensField: 'max_completion_tokens',
+            streamUsage: false,
+            reasoningField: 'reasoning_content',
+            requireReasoning: true,
+            requireAssistantAfterTool: true,
+            requireFinishReason: true
+          }
         }
       })
     ).toEqual({
@@ -117,7 +125,15 @@ describe('sanitizeStartInput', () => {
         supportsTools: true,
         supportsThinking: true,
         supportsVision: false,
-        family: 'glm'
+        family: 'glm',
+        compatibility: {
+          maxTokensField: 'max_completion_tokens',
+          streamUsage: false,
+          reasoningField: 'reasoning_content',
+          requireReasoning: true,
+          requireAssistantAfterTool: true,
+          requireFinishReason: true
+        }
       },
       permission: 'build'
     })
@@ -141,6 +157,11 @@ describe('sanitizeStartInput', () => {
     expect(sanitizeStartInput({ ...valid, model: { id: 'm', family: '' } })).toBeNull()
     expect(sanitizeStartInput({ ...valid, model: { id: 'm', parameterCountB: 0 } })).toBeNull()
     expect(sanitizeStartInput({ ...valid, model: { id: 'm', parameterCountB: 1e9 } })).toBeNull()
+    expect(sanitizeStartInput({ ...valid, model: { id: 'm', compatibility: { maxTokensField: 'bogus' } } })).toBeNull()
+    expect(sanitizeStartInput({ ...valid, model: { id: 'm', compatibility: { reasoningField: 'role' } } })).toBeNull()
+    expect(sanitizeStartInput({ ...valid, model: { id: 'm', compatibility: { reasoningField: 'bad-key' } } })).toBeNull()
+    expect(sanitizeStartInput({ ...valid, model: { id: 'm', compatibility: { streamUsage: 'yes' } } })).toBeNull()
+    expect(sanitizeStartInput({ ...valid, model: { id: 'm', compatibility: [] } })).toBeNull()
     expect(sanitizeStartInput({ ...valid, permission: 'admin' })).toBeNull()
     expect(sanitizeStartInput({ ...valid, effort: 'turbo' })).toBeNull()
   })

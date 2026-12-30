@@ -1,7 +1,7 @@
 # VibeCode2 harness benchmark
 
-Generated: 2026-12-30T01:00:13.266Z
-Mode: scripted-local · tasks: 33 · duration: 7312ms
+Generated: 2026-12-30T01:06:40.447Z
+Mode: scripted-local · tasks: 33 · duration: 6940ms
 Environment: darwin 27.3.0 arm64 · Apple M3 Ultra · 512 GiB · Node v26.8.2
 
 ## Score
@@ -15,7 +15,7 @@ Environment: darwin 27.3.0 arm64 · Apple M3 Ultra · 512 GiB · Node v26.8.2
 | Repeated failed calls | 2 |
 | Premature-stop rate | 0.0% |
 | Context tokens (avg / max, est.) | 4736 / 6433 |
-| Average steps / wall time | 3.88 / 196ms |
+| Average steps / wall time | 3.88 / 188ms |
 
 ## By category
 

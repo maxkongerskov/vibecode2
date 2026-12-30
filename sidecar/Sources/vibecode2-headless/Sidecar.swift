@@ -8,7 +8,7 @@ import VibeCode2Protocol
 actor Sidecar {
     static let version = "0.0.1"
     /// The AgentCore revision this sidecar was pinned to when built.
-    static let engineRevision = "0dc94a718505bc9980423bbc138a77ba643ddd2d"
+    static let engineRevision = "599063a70bad9559d4ee089e7cb1fd56fe768395"
 
     private struct LiveSession: Sendable {
         let id: String
@@ -887,7 +887,15 @@ actor Sidecar {
     ) async throws -> Conversation {
         // Session start validated the backend; model.set validates it again. Each local
         // backend kind gets AgentCore's own client (custom → OpenAI-compatible at baseURL).
-        let backend = Self.makeBackend(snapshot.backend, modelID: snapshot.model.id)
+        let capabilities = ModelCapabilityProfile.detect(snapshot.model)
+        let compatibility = ProviderCompatibility.resolve(
+            backend: snapshot.backend,
+            model: snapshot.model,
+            capabilities: capabilities)
+        let backend = Self.makeBackend(
+            snapshot.backend,
+            modelID: snapshot.model.id,
+            compatibility: compatibility)
         let model = Self.modelDescriptor(snapshot.model, backend: snapshot.backend)
         let permission = Self.agentPermission(snapshot.permission)
         let safeMode = permission.enablesSafeMode
@@ -931,7 +939,6 @@ actor Sidecar {
                 decision: decision == .acceptAll ? .acceptAll : .rejectAll))
             return decision == .acceptAll ? .acceptAll : .rejectAll
         })
-        let capabilities = ModelCapabilityProfile.detect(snapshot.model)
         let thinking: ThinkingRequestConfig? = {
             guard let requested = snapshot.effort,
                   let capability = capabilities.thinking else { return nil }
@@ -1066,12 +1073,20 @@ actor Sidecar {
     /// opt-in and host-validated by LocalBackendPolicy. The exact configured base URL is
     /// preserved (scheme, host, port, subpath), and no client reads a credential file outside
     /// VibeCode2's own store. All kinds share AgentCore's OpenAI-compatible wire encoding.
-    private static func makeBackend(_ config: ProtocolV0.BackendConfig, modelID: String) -> InferenceBackend {
+    private static func makeBackend(
+        _ config: ProtocolV0.BackendConfig,
+        modelID: String,
+        compatibility: OpenAICompatibility = .default
+    ) -> InferenceBackend {
         let key = config.apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         let apiKey = (key?.isEmpty == false) ? key : nil
         let baseURL = LocalBackendPolicy.resolvedBaseURL(for: config)
             ?? URL(string: "http://127.0.0.1:1234/v1")!
-        return LocalOpenAIBackend(identifier: agentBackend(config.kind), baseURL: baseURL, apiKey: apiKey)
+        return LocalOpenAIBackend(
+            identifier: agentBackend(config.kind),
+            baseURL: baseURL,
+            apiKey: apiKey,
+            compatibility: compatibility)
     }
 
     /// Validate a backend config through VibeCode2's local-first endpoint policy (mirrored in

@@ -63,6 +63,14 @@ interface ScenarioOptions {
     supportsThinking?: boolean
     supportsVision?: boolean
     family?: string
+    compatibility?: {
+      maxTokensField?: string
+      streamUsage?: boolean
+      reasoningField?: string
+      requireReasoning?: boolean
+      requireAssistantAfterTool?: boolean
+      requireFinishReason?: boolean
+    }
   }
   /** Initial thinking effort sent with session.start. */
   effort?: 'off' | 'low' | 'medium' | 'high' | 'max'
@@ -2171,6 +2179,115 @@ rl.on('line', (line) => {
       const text = requestBodyText(mock, 0)
       expect(text).toContain('Family guidance: GLM')
       expect(text).toContain('thinking=on')
+      await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('applies explicit wire compatibility overrides to the request body and prior reasoning', async () => {
+    const history = JSON.stringify([
+      { role: 'user', content: 'first question' },
+      { role: 'assistant', content: 'prior answer', reasoningContent: 'prior plan' },
+      { role: 'user', content: 'second question' }
+    ])
+    const scenario = await startScenario(
+      [{ chunks: [{ content: 'Continued.' }, { finish: 'stop' }] }],
+      'yolo',
+      undefined,
+      {
+        history,
+        model: {
+          id: 'compat-model',
+          compatibility: {
+            maxTokensField: 'max_completion_tokens',
+            streamUsage: false,
+            reasoningField: 'reasoning_text',
+            requireReasoning: true
+          }
+        }
+      }
+    )
+    try {
+      const { client, mock } = scenario
+      await runTurn(client, 3, 'Continue')
+      const body = mock.requests[0]?.body as {
+        max_tokens?: number
+        max_completion_tokens?: number
+        stream_options?: unknown
+        messages?: Array<{ role?: string; content?: string; reasoning_text?: string }>
+      }
+      expect(body.max_completion_tokens).toBeGreaterThan(0)
+      expect(body.max_tokens).toBeUndefined()
+      expect(body.stream_options).toBeUndefined()
+      const prior = (body.messages ?? []).find(
+        (message) => message.role === 'assistant' && message.content === 'prior answer'
+      )
+      expect(prior?.reasoning_text).toBe('prior plan')
+      await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('auto-detects DeepSeek compatibility and replays reasoning_content on prior assistant rows', async () => {
+    const history = JSON.stringify([
+      { role: 'user', content: 'first question' },
+      { role: 'assistant', content: 'prior answer' },
+      { role: 'user', content: 'second question' }
+    ])
+    const scenario = await startScenario(
+      [{ chunks: [{ content: 'Done.' }, { finish: 'stop' }] }],
+      'yolo',
+      undefined,
+      { history, model: { id: 'deepseek-r1' } }
+    )
+    try {
+      const { client, mock } = scenario
+      await runTurn(client, 3, 'Continue')
+      const body = mock.requests[0]?.body as {
+        max_tokens?: number
+        max_completion_tokens?: number
+        messages?: Array<{ role?: string; content?: string; reasoning_content?: string }>
+      }
+      expect(body.max_tokens).toBeGreaterThan(0)
+      expect(body.max_completion_tokens).toBeUndefined()
+      const prior = (body.messages ?? []).find(
+        (message) => message.role === 'assistant' && message.content === 'prior answer'
+      )
+      expect(prior?.reasoning_content).toBe('')
+      await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('auto-detects Mistral compatibility and inserts an assistant row between tool and user', async () => {
+    const history = JSON.stringify([
+      { role: 'user', content: 'read the file' },
+      {
+        role: 'assistant',
+        content: null,
+        toolCalls: [{ id: 'call_1', name: 'read_file', arguments: JSON.stringify({ path: 'hello.txt' }) }]
+      },
+      { role: 'tool', toolCallID: 'call_1', content: 'hello from the fixture project' },
+      { role: 'user', content: 'next question' }
+    ])
+    const scenario = await startScenario(
+      [{ chunks: [{ content: 'Done.' }, { finish: 'stop' }] }],
+      'yolo',
+      undefined,
+      { history, model: { id: 'mistral-small', family: 'mistral' } }
+    )
+    try {
+      const { client, mock } = scenario
+      await runTurn(client, 3, 'Continue')
+      const body = mock.requests[0]?.body as { messages?: Array<{ role?: string; content?: string }> }
+      const messages = body.messages ?? []
+      const toolIndex = messages.findIndex((message) => message.role === 'tool')
+      expect(toolIndex).toBeGreaterThanOrEqual(0)
+      expect(messages[toolIndex + 1]?.role).toBe('assistant')
+      expect(messages[toolIndex + 2]?.role).toBe('user')
       await closeSession(client, 4)
     } finally {
       await scenario.finish()
