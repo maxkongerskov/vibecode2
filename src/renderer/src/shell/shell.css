@@ -2173,7 +2173,10 @@
 .vc-shell--thread .vc-desk__dock::before {
   content: '';
   position: absolute;
-  inset: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: var(--vc-composer-mid, 27px);
   z-index: -1;
   background: var(--vc-surface);
   pointer-events: none;

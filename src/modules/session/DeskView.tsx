@@ -144,14 +144,25 @@ export function DeskView({
   const [problemsOpen, setProblemsOpen] = useState(false)
   const dockRef = useRef<HTMLDivElement>(null)
   const [dockHeight, setDockHeight] = useState(0)
+  const [composerMid, setComposerMid] = useState(27)
   useLayoutEffect(() => {
     const node = dockRef.current
     if (!node) return
-    const update = (): void => setDockHeight(Math.ceil(node.getBoundingClientRect().height))
+    const update = (): void => {
+      const dockBox = node.getBoundingClientRect()
+      setDockHeight(Math.ceil(dockBox.height))
+      const card = node.querySelector<HTMLElement>('.vc-composer')
+      if (card) {
+        const cardBox = card.getBoundingClientRect()
+        setComposerMid(Math.max(1, Math.round(cardBox.top - dockBox.top + cardBox.height / 2)))
+      }
+    }
     update()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(update)
     observer.observe(node)
+    const card = node.querySelector<HTMLElement>('.vc-composer')
+    if (card) observer.observe(card)
     return () => observer.disconnect()
   }, [])
   const [checkpointsOpen, setCheckpointsOpen] = useState(false)
@@ -652,7 +663,12 @@ export function DeskView({
       </header>
       <div
         className="vc-desk__main"
-        style={{ '--vc-dock-height': `${dockHeight > 0 ? dockHeight : 112}px` } as CSSProperties}
+        style={
+          {
+            '--vc-dock-height': `${dockHeight > 0 ? dockHeight : 112}px`,
+            '--vc-composer-mid': `${composerMid}px`
+          } as CSSProperties
+        }
       >
         {state.status === 'error' ? (
           <div className="vc-desk__error" data-testid="desk-error" role="alert">
