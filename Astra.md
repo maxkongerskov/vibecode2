@@ -551,3 +551,9 @@ The previous architectural emphasis on where model weights reside has become too
 I would address the document hierarchy and architectural contract first, leaving DeepSeek’s ongoing engineering work untouched.
 
 **No changes made. This was an audit only.**
+
+### Thread concept — user review changes (2026-12-30)
+
+- [ ] **Dark theme ASAP** — Thread must ship with the dark theme as a first-class default, not light-only.
+- [ ] **Review-changes control** — replace the review card with a Claude Desktop-style **down arrow** disclosure control for reviewing changes.
+- [ ] **Answer timestamps on hover only** — remove timestamps above answers; show them only when hovering the answer, placed **under** the answer (Claude Desktop thread style).
