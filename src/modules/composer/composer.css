@@ -1013,9 +1013,9 @@
   min-width: 230px;
   max-width: 320px;
   min-height: 0;
-  padding: 14px 18px 14px 16px;
+  padding: 16px 20px 16px 18px;
   border: 0;
-  border-radius: 16px;
+  border-radius: 18px;
   background: var(--vc-composer-tile);
   color: var(--vc-ink);
   font-size: 13.5px;

@@ -482,7 +482,7 @@ export function Composer({
                 >
                   {folder ? (
                     <span className="vc-attachment__icon" aria-hidden="true">
-                      <Icon name="folder" size={38} strokeWidth={0.72} />
+                      <Icon name="folder" size={40} strokeWidth={0.66} />
                     </span>
                   ) : (
                     <Icon name={attachment.kind === 'file' ? 'file' : 'paperclip'} size={12} />

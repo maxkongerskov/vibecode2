@@ -157,7 +157,7 @@ const UserAttachmentCards = memo(function UserAttachmentCards({ attachments }: {
             title={attachment.path}
           >
             <span className="vc-user-attachment__icon" aria-hidden="true">
-              <Icon name={folder ? 'folder' : 'file'} size={folder ? 38 : 26} strokeWidth={folder ? 0.72 : 1.25} />
+              <Icon name={folder ? 'folder' : 'file'} size={folder ? 40 : 26} strokeWidth={folder ? 0.66 : 1.25} />
             </span>
             <span className="vc-user-attachment__body">
               <span className="vc-user-attachment__name">{attachment.name}</span>
