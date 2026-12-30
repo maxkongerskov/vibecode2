@@ -360,6 +360,14 @@ export interface WorkspaceContextExpansion {
   error?: string
 }
 
+export interface FullDiskAccessStatus {
+  platform: string
+  supported: boolean
+  granted: boolean
+  checkedAt: number
+  reason?: 'denied' | 'unverified'
+}
+
 export interface WorkspaceBridge {
   load(): Promise<WorkspaceSnapshot>
   pickFolder(): Promise<string | null>
@@ -406,6 +414,9 @@ export interface WorkspaceBridge {
   createSkill?(root: string, name: string, description?: string): Promise<{ ok: boolean; path?: string; name?: string; error?: string }>
   computerUseProbe?(): Promise<{ installed: boolean; path: string | null; version: string | null; permissions: string | null }>
   computerUseOpen?(): Promise<{ ok: boolean; error?: string }>
+  fullDiskAccessStatus?(): Promise<FullDiskAccessStatus>
+  fullDiskAccessOpen?(): Promise<{ ok: boolean; error?: string }>
+  relaunchApp?(): Promise<{ ok: boolean }>
   runDiagnostics?(root: string): Promise<DiagnosticsReport>
   probeMcp?(server: { id: string; transport: 'stdio' | 'http' | 'sse'; command?: string; args?: string[]; url?: string; env?: { name: string; value: string }[]; enabled: boolean }): Promise<McpProbeResult>
   mcpOAuthStatus?(id: string, url?: string): Promise<{ signedIn: boolean; expiresAt: number | null }>

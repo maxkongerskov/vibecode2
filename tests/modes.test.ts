@@ -285,6 +285,51 @@ describe('detectThinkingForModel (native metadata)', () => {
     })
   })
 
+  it('uses catalog/provider reasoning profiles for every supported family and level subset', () => {
+    expect(
+      detectThinkingForModel({
+        id: 'unsloth/Qwen4-35B-A3B-GGUF',
+        supportsThinking: true,
+        family: 'qwen',
+        reasoning: { levels: ['off', 'low', 'high', 'max'], defaultLevel: 'high' }
+      })
+    ).toEqual({
+      style: 'openaiReasoningEffort',
+      levels: ['off', 'low', 'high', 'max'],
+      defaultLevel: 'high',
+      label: 'Thinking'
+    })
+    expect(
+      detectThinkingForModel({
+        id: 'mystery-glm',
+        supportsThinking: true,
+        family: 'glm',
+        reasoning: { levels: ['off', 'low', 'high', 'max'], defaultLevel: 'high' }
+      })
+    ).toEqual({
+      style: 'glmThinking',
+      levels: ['off', 'low', 'high', 'max'],
+      defaultLevel: 'high',
+      label: 'Thinking'
+    })
+    expect(
+      detectThinkingForModel({
+        id: 'unsloth/Muse-Glimmer-1.5-30B-GGUF',
+        supportsThinking: true,
+        family: 'glimmer',
+        reasoning: { levels: ['off', 'low', 'medium', 'high', 'max'], defaultLevel: 'medium' }
+      })
+    ).toMatchObject({ levels: ['off', 'low', 'medium', 'high', 'max'], defaultLevel: 'medium' })
+    expect(detectThinking('qwen4-35b-a3b')).toMatchObject({
+      levels: ['off', 'low', 'high', 'max'],
+      defaultLevel: 'high'
+    })
+    expect(detectThinking('deepseek-v3.2')).toMatchObject({ levels: ['off', 'low', 'medium', 'high', 'max'] })
+    expect(detectThinking('nemochonk-nano-95b-a7b-preview')).toMatchObject({ defaultLevel: 'medium' })
+    expect(detectThinking('muse-glimmer-1.5-30b')).not.toBeNull()
+    expect(detectThinking('magistral-small')).not.toBeNull()
+  })
+
   it('honours explicit supportsThinking false and keeps id detection when metadata is absent', () => {
     expect(detectThinkingForModel({ id: 'qwen3-8b', supportsThinking: false })).toBeNull()
     expect(detectThinkingForModel({ id: 'qwen3-8b' })).toEqual(detectThinking('qwen3-8b'))

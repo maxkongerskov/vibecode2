@@ -19,10 +19,13 @@ function normalizeId(raw) {
   id = id.replace(/\.(gguf|safetensors|bin|mlx)$/i, '')
   id = id.replace(/:(latest)$/i, '')
   id = id.replace(/:/g, '-')
-  id = id.replace(/-(gguf|mlx)$/i, '')
-  id = id.replace(/[-_](iq\d(?:_[a-z0-9]+)*|q\d(?:_[a-z0-9]+)*|f16|bf16|fp16|4bit|8bit)$/i, '')
-  id = id.replace(/-(instruct|it)$/i, '')
-  id = id.replace(/-20\d{2}[-_]?\d{2}[-_]?\d{2}$/i, '')
+  let previous = ''
+  while (previous !== id) {
+    previous = id
+    id = id.replace(/[-_](?:(?:ud|imatrix)[-_])?(?:iq\d(?:_[a-z0-9]+)*|q\d(?:_[a-z0-9]+)*|f16|bf16|fp16|4bit|8bit)$/i, '')
+    id = id.replace(/-(gguf|mlx|safetensors|instruct|it)$/i, '')
+    id = id.replace(/-20\d{2}[-_]?\d{2}[-_]?\d{2}$/i, '')
+  }
   id = id.replace(/^gemma(\d)/i, 'gemma-$1')
   id = id.replace(/^llama(\d)/i, 'llama-$1')
   return id
@@ -187,10 +190,13 @@ export function renderSwift(catalog) {
   lines.push('        id = id.replacingOccurrences(of: #"\\.(gguf|safetensors|bin|mlx)$"#, with: "", options: .regularExpression)')
   lines.push('        id = id.replacingOccurrences(of: #":latest$"#, with: "", options: .regularExpression)')
   lines.push('        id = id.replacingOccurrences(of: ":", with: "-")')
-  lines.push('        id = id.replacingOccurrences(of: #"-(gguf|mlx)$"#, with: "", options: .regularExpression)')
-  lines.push('        id = id.replacingOccurrences(of: #"[-_](iq\\d(?:_[a-z0-9]+)*|q\\d(?:_[a-z0-9]+)*|f16|bf16|fp16|4bit|8bit)$"#, with: "", options: .regularExpression)')
-  lines.push('        id = id.replacingOccurrences(of: #"-(instruct|it)$"#, with: "", options: .regularExpression)')
-  lines.push('        id = id.replacingOccurrences(of: #"-20\\d{2}[-_]?\\d{2}[-_]?\\d{2}$"#, with: "", options: .regularExpression)')
+  lines.push('        var previous = ""')
+  lines.push('        while previous != id {')
+  lines.push('            previous = id')
+  lines.push('            id = id.replacingOccurrences(of: #"[-_](?:(?:ud|imatrix)[-_])?(?:iq\\d(?:_[a-z0-9]+)*|q\\d(?:_[a-z0-9]+)*|f16|bf16|fp16|4bit|8bit)$"#, with: "", options: .regularExpression)')
+  lines.push('            id = id.replacingOccurrences(of: #"-(gguf|mlx|safetensors|instruct|it)$"#, with: "", options: .regularExpression)')
+  lines.push('            id = id.replacingOccurrences(of: #"-20\\d{2}[-_]?\\d{2}[-_]?\\d{2}$"#, with: "", options: .regularExpression)')
+  lines.push('        }')
   lines.push('        id = id.replacingOccurrences(of: #"^gemma(\\d)"#, with: "gemma-$1", options: .regularExpression)')
   lines.push('        id = id.replacingOccurrences(of: #"^llama(\\d)"#, with: "llama-$1", options: .regularExpression)')
   lines.push('        return id')

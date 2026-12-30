@@ -9,7 +9,7 @@ import { promisify } from 'node:util'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
-import { clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
+import { app, clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
 import {
   WorkspaceStore,
   createWorktree,
@@ -67,6 +67,7 @@ import {
 import { apiKeyStore, type ApiKeyStore } from './api-keys'
 import { AcpEvents } from './acp-events'
 import { ConversationSearchIndex } from './search-index'
+import { fullDiskAccessSettingsURLs, probeFullDiskAccess } from './full-disk-access'
 
 export interface WorkspaceIpcOptions {
   /** Store directory: Electron userData (…/Application Support/VibeCode2) or a smoke temp dir. */
@@ -134,7 +135,10 @@ const CHANNELS = [
   'workspace:diagnostics',
   'workspace:mcp:probe',
   'workspace:computer-use:open',
-  'workspace:plugins:list'
+  'workspace:plugins:list',
+  'workspace:system:fda-status',
+  'workspace:system:fda-open',
+  'workspace:app:relaunch'
 ] as const
 
 const SYNC_CHANNELS = ['workspace:session:put-sync'] as const
@@ -663,6 +667,27 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
       permissions = error instanceof Error ? error.message : null
     }
     return { installed: true, path, version, permissions }
+  })
+
+  ipcMain.handle('workspace:system:fda-status', () => probeFullDiskAccess())
+
+  ipcMain.handle('workspace:system:fda-open', async () => {
+    if (process.platform !== 'darwin') return { ok: false, error: 'Full Disk Access is only needed on macOS.' }
+    for (const url of fullDiskAccessSettingsURLs()) {
+      try {
+        await shell.openExternal(url)
+        return { ok: true }
+      } catch {
+        // try the legacy pane link
+      }
+    }
+    return { ok: false, error: 'Could not open System Settings.' }
+  })
+
+  ipcMain.handle('workspace:app:relaunch', () => {
+    app.relaunch()
+    app.exit(0)
+    return { ok: true }
   })
 
   ipcMain.handle('workspace:skill:create', async (_event, rawRoot: unknown, rawName: unknown, rawDescription: unknown) => {

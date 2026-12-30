@@ -9,7 +9,7 @@
 - **Provider compatibility & protocols**: full compatibility schema with Settings
   overrides; native Anthropic Messages, Google Gemini and OpenAI Responses adapters
   with offline mock protocol tests; prompt-cache routing/keys.
-- **Model catalog v2**: 48 curated entries with limits/reasoning/sampling/
+- **Model catalog v2**: 53 curated entries with limits/reasoning/sampling/
   compatibility metadata, TS + generated Swift loaders, validation/drift checks,
   vLLM/health/version discovery, embedding filtering, fresh cache + last-good
   inventory on outages.

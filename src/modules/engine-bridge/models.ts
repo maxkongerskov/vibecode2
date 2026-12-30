@@ -4,9 +4,11 @@
 // a window when the server and the catalog both say nothing.
 import { CLOUD_PROVIDERS, validateBackendURL, type BackendKind } from '@modules/protocol'
 import {
+  advertisedReasoningProfile,
   catalogContextLength,
   lookupModelCatalog,
-  type ModelCatalogProfile
+  type ModelCatalogProfile,
+  type ModelReasoningProfile
 } from './model-catalog'
 
 export interface BackendDefaults {
@@ -142,26 +144,29 @@ export function knownContextLength(modelId: string): number | undefined {
 /** Fill missing model metadata from the compatibility catalog; runtime values win. */
 function applyCatalogDefaults(model: ProbedModel): void {
   const catalog = lookupModelCatalog(model.id)
-  if (!catalog) return
-  if (model.contextLength === undefined && catalog.contextLength !== undefined) {
+  const advertised = model.profile
+  if (!catalog && !advertised) return
+  if (model.contextLength === undefined && catalog?.contextLength !== undefined) {
     model.contextLength = catalog.contextLength
   }
-  if (model.parameterCountB === undefined && catalog.parameterCountB !== undefined) {
+  if (model.parameterCountB === undefined && catalog?.parameterCountB !== undefined) {
     model.parameterCountB = catalog.parameterCountB
   }
-  if (model.supportsThinking === undefined && catalog.supportsThinking !== undefined) {
-    model.supportsThinking = catalog.supportsThinking
+  if (model.supportsThinking === undefined) {
+    if (advertised?.reasoning) model.supportsThinking = advertised.supportsThinking ?? true
+    else if (catalog?.supportsThinking !== undefined) model.supportsThinking = catalog.supportsThinking
   }
-  if (model.supportsVision === undefined && catalog.supportsVision !== undefined) {
+  if (model.supportsVision === undefined && catalog?.supportsVision !== undefined) {
     model.supportsVision = catalog.supportsVision
   }
-  if (model.family === undefined && catalog.family !== undefined) {
+  if (model.family === undefined && catalog?.family !== undefined) {
     model.family = catalog.family
   }
   // Merge runtime-known fields over the catalog profile so the UI can show detailed
   // limits/reasoning/sampling metadata. Never expose undefined catalog fields.
   model.profile = {
     ...catalog,
+    ...(advertised ?? {}),
     ...(model.contextLength !== undefined ? { contextLength: model.contextLength } : {}),
     ...(model.parameterCountB !== undefined ? { parameterCountB: model.parameterCountB } : {}),
     ...(model.supportsTools !== undefined ? { supportsTools: model.supportsTools } : {}),
@@ -170,6 +175,63 @@ function applyCatalogDefaults(model: ProbedModel): void {
     ...(model.family !== undefined ? { family: model.family } : {}),
     ...(model.quantization !== undefined ? { quantization: model.quantization } : {})
   }
+}
+
+function booleanValue(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined
+}
+
+function recordValue(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined
+}
+
+/** Read native capability blocks (Unsloth Studio / LM Studio / generic OpenAI-compatible). */
+function parseCapabilityMetadata(item: Record<string, unknown>): {
+  tools?: boolean
+  vision?: boolean
+  thinking?: boolean
+  reasoning?: ModelReasoningProfile
+} {
+  const caps = recordValue(item['capabilities']) ?? recordValue(item['capability'])
+  const reasoningBlock = caps ? recordValue(caps['reasoning']) : undefined
+  const tools =
+    booleanValue(item['supports_tools']) ??
+    booleanValue(item['supportsTools']) ??
+    booleanValue(caps?.['tools']) ??
+    booleanValue(caps?.['trained_for_tool_use'])
+  const vision =
+    booleanValue(item['supports_vision']) ??
+    booleanValue(item['supportsVision']) ??
+    booleanValue(caps?.['vision'])
+  const thinking =
+    booleanValue(item['supports_thinking']) ??
+    booleanValue(item['supportsThinking']) ??
+    booleanValue(caps?.['supports_thinking']) ??
+    booleanValue(caps?.['supportsThinking']) ??
+    booleanValue(caps?.['reasoning']) ??
+    (reasoningBlock ? true : undefined) ??
+    booleanValue(caps?.['supports_reasoning'])
+  const levelSource =
+    caps?.['reasoning_effort_levels'] ??
+    reasoningBlock?.['levels'] ??
+    reasoningBlock?.['effort_levels'] ??
+    reasoningBlock?.['allowed_options']
+  const defaultSource =
+    caps?.['reasoning_effort_default'] ??
+    reasoningBlock?.['default'] ??
+    reasoningBlock?.['defaultLevel']
+  const alwaysOnSource = caps?.['reasoning_always_on'] ?? reasoningBlock?.['always_on']
+  const reasoning =
+    thinking === false
+      ? undefined
+      : advertisedReasoningProfile({
+          levels: levelSource,
+          defaultLevel: defaultSource,
+          alwaysOn: booleanValue(alwaysOnSource)
+        })
+  return { tools, vision, thinking, reasoning }
 }
 
 /** Embedding-only models are never useful in the chat picker, regardless of runtime. */
@@ -226,9 +288,10 @@ export function parseModelsResponse(json: unknown): ProbedModel[] {
     const name = item['name'] ?? item['display_name'] ?? item['displayName']
     const contextLength = resolveContextLength(id, advertisedContextLength(item))
     const params = intField(item, ['parameter_count_b', 'parameterCountB', 'params_b'])
-    const tools = item['supports_tools'] ?? item['supportsTools']
-    const thinking = item['supports_thinking'] ?? item['supportsThinking']
-    const vision = item['supports_vision'] ?? item['supportsVision']
+    const capabilities = parseCapabilityMetadata(item)
+    const tools = capabilities.tools
+    const thinking = capabilities.thinking
+    const vision = capabilities.vision
     const owner = typeof item['owned_by'] === 'string' ? item['owned_by'].trim() : ''
     const model: ProbedModel = { id }
     const loaded = loadedFlagFromItem(item)
@@ -239,6 +302,14 @@ export function parseModelsResponse(json: unknown): ProbedModel[] {
     if (typeof tools === 'boolean') model.supportsTools = tools
     if (typeof thinking === 'boolean') model.supportsThinking = thinking
     if (typeof vision === 'boolean') model.supportsVision = vision
+    if (capabilities.reasoning) {
+      model.supportsThinking = true
+      model.profile = {
+        ...(model.profile ?? {}),
+        supportsThinking: true,
+        reasoning: capabilities.reasoning
+      }
+    }
     if (owner === 'vllm' || item['max_model_len'] !== undefined) {
       model.runtime = 'vllm'
     } else if (owner) {
@@ -366,8 +437,22 @@ export function parseLmStudioV1Models(json: unknown): Array<{ id: string; patch:
     if (capabilities && typeof capabilities === 'object' && !Array.isArray(capabilities)) {
       const caps = capabilities as Record<string, unknown>
       if (typeof caps['trained_for_tool_use'] === 'boolean') patch.supportsTools = caps['trained_for_tool_use']
+      else if (typeof caps['tools'] === 'boolean') patch.supportsTools = caps['tools']
       if (typeof caps['vision'] === 'boolean') patch.supportsVision = caps['vision']
-      if (caps['reasoning'] && typeof caps['reasoning'] === 'object') patch.supportsThinking = true
+      if (typeof caps['reasoning'] === 'boolean') patch.supportsThinking = caps['reasoning']
+      else if (caps['reasoning'] && typeof caps['reasoning'] === 'object') patch.supportsThinking = true
+      if (patch.supportsThinking !== false) {
+        const reasoning = advertisedReasoningProfile({
+          levels: caps['reasoning_effort_levels'],
+          defaultLevel: caps['reasoning_effort_default'],
+          alwaysOn:
+            typeof caps['reasoning_always_on'] === 'boolean' ? (caps['reasoning_always_on'] as boolean) : undefined
+        })
+        if (reasoning) {
+          patch.supportsThinking = true
+          patch.profile = { ...(patch.profile ?? {}), supportsThinking: true, reasoning }
+        }
+      }
     }
     const quantization = quantizationLabel(item['quantization'])
     if (quantization) patch.quantization = quantization

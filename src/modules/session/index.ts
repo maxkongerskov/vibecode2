@@ -139,6 +139,7 @@ export {
 } from './workspace'
 export {
   windowWorkspace,
+  type FullDiskAccessStatus,
   type WorkspaceActionResult,
   type WorkspaceBridge,
   type WorkspaceBrowserVisit,

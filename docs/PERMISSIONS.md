@@ -53,3 +53,22 @@ Default for new chats: **Approve for me** (Unsloth's safe default); existing sto
   toggles sandbox off/on directly from the menu, confirms Bypass permissions (and that it disables the
   sandbox), then returns to Ask for approval with sandbox restored; all pre-existing approval/plan
   flows still pass.
+
+
+## macOS Full Disk Access
+
+The agent runs with your macOS user account. macOS itself protects Desktop, Documents,
+Downloads, Photos, Mail and other apps' data with TCC, so VibeCode2 asks for **Full Disk
+Access** to work with files anywhere on this Mac (especially when the agent's sandbox is
+off or computer use is enabled).
+
+- **Settings → Computer use → Full Disk Access** shows live status (Granted / Needed).
+- **Open Full Disk Access** deep-links straight to System Settings → Privacy & Security →
+  Full Disk Access; the probe re-checks automatically when VibeCode2 regains focus.
+- **Restart VibeCode2** is offered if macOS has not yet applied the switch.
+- The empty desk shows a quiet notice while access is off.
+- Probe implementation: `src/main/full-disk-access.ts` opens the TCC database read-only
+  and closes it immediately (no data is read). Without FDA macOS fails closed with
+  EPERM/EACCES without prompting.
+- Full Disk Access is granted by the user in System Settings; it is never silently
+  bypassed or bundled into the app. Non-macOS platforms report not applicable.

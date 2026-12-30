@@ -2,7 +2,7 @@
 
 ## Source of truth and loaders
 
-- JSON: `src/modules/engine-bridge/model-catalog.json` (schema version 2, catalog version `2026-12-30`, 48 curated entries).
+- JSON: `src/modules/engine-bridge/model-catalog.json` (schema version 2, catalog version `2026-12-30`, 53 curated entries).
 - TypeScript loader: `src/modules/engine-bridge/model-catalog.ts` imports the JSON directly and exposes `lookupModelCatalog`, `resolveModelProfile`, `reasoningProfileProblem`, `MODEL_CATALOG_FIXTURES` and `MODEL_CATALOG_VERSION`.
 - Swift loader: `sidecar/Sources/vibecode2-headless/ModelCatalog.generated.swift` is generated from the same JSON and used by `ModelCapabilityProfile.detect` for context, parameter count, tool/vision/thinking defaults and output reservation.
 - Maintenance script: `scripts/model-catalog.mjs`.
@@ -39,6 +39,26 @@ npm run catalog:check   # validate + fail if generated Swift is stale (runs in n
   "source": "builtin-curated"
 }
 ```
+
+## Thinking modes
+
+Every model that advertises or supports reasoning gets a **Think** control with the
+levels that family can encode. Capability resolution combines:
+
+1. Provider capability metadata in `/v1/models` — including Unsloth Studio's nested
+   `capabilities.reasoning`, `reasoning_effort_levels`, `reasoning_effort_default` and
+   `reasoning_always_on` blocks, plus Ollama `/api/show` and LM Studio metadata.
+2. The bundled catalog's `reasoning` profile (now covering Qwen4, Qwen3.8, Muse Glimmer,
+   NemoChonk / Mistral 5 Preview, DeepSeek V4.1 and GLM-5.x alongside the earlier families).
+3. The id family scanner (Qwen4/Qwen3, DeepSeek R1/V3.1+/V4, Ministral/Magistral,
+   MiniMax, GLM, Kimi, Claude, GPT-5/o-series/gpt-oss, Grok, and generic reason/think
+   ids).
+
+Provider levels `none`/`off` → `off`, `minimal` → `low`, `xhigh` → `max` so every
+advertised subset maps onto VibeCode2's `off · low · medium · high · max` ladder.
+Studio-style ids with `-GGUF:<quant>` suffixes normalize correctly (e.g.
+`unsloth/Qwen4-35B-A3B-GGUF:BF16` → `qwen4-35b-a3b`). The sidecar uses the same catalog
+profile to encode the chosen `reasoning_effort` without clamping it away.
 
 ## Discovery and cache policy
 

@@ -77,6 +77,11 @@ enum BundledModelCatalog {
         Entry(id: "gpt-5-codex", aliases: [], family: "gpt", contextLength: 400000, maxInputTokens: 400000, maxOutputTokens: 128000, parameterCountB: nil, supportsTools: true, supportsThinking: true, supportsVision: true, reasoning: Reasoning(toggle: false, levels: ["low", "medium", "high", "max"], defaultLevel: "medium", minBudgetTokens: 2048, maxBudgetTokens: 65536), promptStrategy: "batch-independent-reads-carry-edits-verify"),
         Entry(id: "gpt-4.1", aliases: [], family: "gpt", contextLength: 1047576, maxInputTokens: 1047576, maxOutputTokens: 32768, parameterCountB: nil, supportsTools: true, supportsThinking: nil, supportsVision: true, reasoning: nil, promptStrategy: "batch-independent-reads-carry-edits-verify"),
         Entry(id: "grok-4", aliases: [], family: "grok", contextLength: 256000, maxInputTokens: 256000, maxOutputTokens: 32768, parameterCountB: nil, supportsTools: true, supportsThinking: true, supportsVision: true, reasoning: Reasoning(toggle: false, levels: ["low", "medium", "high", "max"], defaultLevel: "medium", minBudgetTokens: 2048, maxBudgetTokens: 65536), promptStrategy: "literal-tool-calls-verify"),
+        Entry(id: "qwen4-35b-a3b", aliases: ["unsloth/Qwen4-35B-A3B-GGUF"], family: "qwen", contextLength: 262144, maxInputTokens: 262144, maxOutputTokens: 32768, parameterCountB: 35, supportsTools: true, supportsThinking: true, supportsVision: true, reasoning: Reasoning(toggle: true, levels: ["off", "low", "high", "max"], defaultLevel: "high", minBudgetTokens: 1024, maxBudgetTokens: 32768), promptStrategy: "compact-literal"),
+        Entry(id: "qwen3.8-flash-next", aliases: ["unsloth/Qwen3.8-Flash-Next-GGUF"], family: "qwen", contextLength: 262144, maxInputTokens: 262144, maxOutputTokens: 32768, parameterCountB: nil, supportsTools: true, supportsThinking: true, supportsVision: true, reasoning: Reasoning(toggle: true, levels: ["off", "low", "medium", "high", "max"], defaultLevel: "high", minBudgetTokens: 1024, maxBudgetTokens: 32768), promptStrategy: "compact-literal"),
+        Entry(id: "muse-glimmer-1.5-30b", aliases: ["unsloth/Muse-Glimmer-1.5-30B-GGUF"], family: "glimmer", contextLength: 262144, maxInputTokens: 262144, maxOutputTokens: 32768, parameterCountB: 30, supportsTools: true, supportsThinking: true, supportsVision: true, reasoning: Reasoning(toggle: true, levels: ["off", "low", "medium", "high", "max"], defaultLevel: "medium", minBudgetTokens: 1024, maxBudgetTokens: 32768), promptStrategy: "compact-literal"),
+        Entry(id: "nemochonk-nano-95b-a7b-preview", aliases: ["unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF"], family: "mistral", contextLength: 262144, maxInputTokens: 262144, maxOutputTokens: 32768, parameterCountB: 95, supportsTools: true, supportsThinking: true, supportsVision: true, reasoning: Reasoning(toggle: true, levels: ["off", "low", "high", "max"], defaultLevel: "high", minBudgetTokens: 1024, maxBudgetTokens: 32768), promptStrategy: "literal-bounded-verify"),
+        Entry(id: "deepseek-v4.1-flash-1214", aliases: ["unsloth/DeepSeek-V4.1-Flash-1214-GGUF", "deepseek-v4.1-flash"], family: "deepseek", contextLength: 262144, maxInputTokens: 262144, maxOutputTokens: 32768, parameterCountB: 748, supportsTools: true, supportsThinking: true, supportsVision: true, reasoning: Reasoning(toggle: true, levels: ["off", "low", "medium", "high", "max"], defaultLevel: "medium", minBudgetTokens: 2048, maxBudgetTokens: 32768), promptStrategy: "reason-privately-literal-calls"),
     ]
 
     private static let exactIndex: [String: Entry] = {
@@ -94,10 +99,13 @@ enum BundledModelCatalog {
         id = id.replacingOccurrences(of: #"\.(gguf|safetensors|bin|mlx)$"#, with: "", options: .regularExpression)
         id = id.replacingOccurrences(of: #":latest$"#, with: "", options: .regularExpression)
         id = id.replacingOccurrences(of: ":", with: "-")
-        id = id.replacingOccurrences(of: #"-(gguf|mlx)$"#, with: "", options: .regularExpression)
-        id = id.replacingOccurrences(of: #"[-_](iq\d(?:_[a-z0-9]+)*|q\d(?:_[a-z0-9]+)*|f16|bf16|fp16|4bit|8bit)$"#, with: "", options: .regularExpression)
-        id = id.replacingOccurrences(of: #"-(instruct|it)$"#, with: "", options: .regularExpression)
-        id = id.replacingOccurrences(of: #"-20\d{2}[-_]?\d{2}[-_]?\d{2}$"#, with: "", options: .regularExpression)
+        var previous = ""
+        while previous != id {
+            previous = id
+            id = id.replacingOccurrences(of: #"[-_](?:(?:ud|imatrix)[-_])?(?:iq\d(?:_[a-z0-9]+)*|q\d(?:_[a-z0-9]+)*|f16|bf16|fp16|4bit|8bit)$"#, with: "", options: .regularExpression)
+            id = id.replacingOccurrences(of: #"-(gguf|mlx|safetensors|instruct|it)$"#, with: "", options: .regularExpression)
+            id = id.replacingOccurrences(of: #"-20\d{2}[-_]?\d{2}[-_]?\d{2}$"#, with: "", options: .regularExpression)
+        }
         id = id.replacingOccurrences(of: #"^gemma(\d)"#, with: "gemma-$1", options: .regularExpression)
         id = id.replacingOccurrences(of: #"^llama(\d)"#, with: "llama-$1", options: .regularExpression)
         return id

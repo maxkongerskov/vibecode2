@@ -27,7 +27,7 @@ describe('assistant-first product surface', () => {
     expect(friendlyToolLabel('run_shell')).toBe('Working on your project')
     expect(friendlyToolLabel('edit_file')).toBe('Updating your files')
     expect(friendlyToolLabel('web_search')).toBe('Researching online')
-    expect(friendlyToolLabel('run_shell', true)).toContain('Something went wrong')
+    expect(friendlyToolLabel('run_shell', true)).toBe('Couldn’t finish that step')
     expect(friendlyApprovalPrompt('run_shell')).toContain('run a command on this Mac')
     expect(friendlyApprovalPrompt('edit_file')).toContain('change files')
     expect(friendlyApprovalPrompt('fetch_url')).toContain('internet')

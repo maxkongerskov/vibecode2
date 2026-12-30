@@ -18,6 +18,7 @@ import {
   Switch,
   useToast
 } from '@modules/design-system'
+import { useFullDiskAccess } from './use-full-disk-access'
 import {
   EMPTY_HOOK_DRAFT,
   EMPTY_MCP_DRAFT,
@@ -1655,6 +1656,56 @@ export function MemoryPanel({
 }
 
 
+function FullDiskAccessSection() {
+  const toast = useToast()
+  const fda = useFullDiskAccess()
+  if (fda.status?.supported === false) return null
+  const checking = fda.checking || fda.status === null
+  const granted = fda.status?.granted === true
+  return (
+    <div className="vc-engine__files vc-fda" data-testid="full-disk-access" data-granted={String(granted)}>
+      <div className="vc-engine__row">
+        <div className="vc-engine__rowtext">
+          <h4 className="vc-engine__subheading">Full Disk Access</h4>
+          <p className="vc-engine__note">
+            macOS protects Desktop, Documents, Downloads, Photos, Mail and other apps&apos; data. Give
+            VibeCode2 Full Disk Access so the agent can read and change files anywhere on this Mac,
+            including with computer use. Everything stays on this Mac.
+          </p>
+        </div>
+        <Badge tone={checking ? 'neutral' : granted ? 'ok' : 'warn'}>
+          {checking ? 'Checking…' : granted ? 'Granted' : 'Needed'}
+        </Badge>
+      </div>
+      <div className="vc-engine__form-actions">
+        <Button
+          size="sm"
+          onClick={() => {
+            void fda.openSettings().then((result) => {
+              if (!result.ok) toast.push(result.error ?? 'Could not open System Settings.', 'err')
+            })
+          }}
+        >
+          Open Full Disk Access
+        </Button>
+        <Button size="sm" variant="ghost" disabled={fda.checking} onClick={fda.refresh}>
+          {fda.checking ? 'Checking…' : 'Check again'}
+        </Button>
+        {!granted && !checking ? (
+          <Button size="sm" variant="ghost" onClick={() => void fda.relaunch()}>
+            Restart VibeCode2
+          </Button>
+        ) : null}
+      </div>
+      <p className="vc-engine__note">
+        {granted
+          ? 'Full Disk Access is on. macOS remembers this for VibeCode2.'
+          : 'Turn on VibeCode2 in System Settings → Privacy & Security → Full Disk Access, then come back here. Restart VibeCode2 if the switch does not apply right away.'}
+      </p>
+    </div>
+  )
+}
+
 export function ComputerUsePanel({ settings, projectRoot, onChange, onRefresh, refreshing }: EnginePanelProps) {
   const toast = useToast()
   const [probe, setProbe] = useState<{ installed: boolean; path: string | null; version: string | null; permissions: string | null } | null>(null)
@@ -1724,6 +1775,7 @@ export function ComputerUsePanel({ settings, projectRoot, onChange, onRefresh, r
 
   return (
     <>
+      <FullDiskAccessSection />
       <p className="vc-engine__note">
         Computer use is powered by Hermes Agent&apos;s recommended stack:{' '}
         <a href="https://github.com/trycua/cua" target="_blank" rel="noreferrer">trycua/cua</a>{' '}

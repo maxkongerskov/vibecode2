@@ -106,7 +106,7 @@ export function tidyEngineText(text: string | undefined): string | undefined {
 
 /** Plain-language label for a tool action — the default assistant transcript hides raw tool names. */
 export function friendlyToolLabel(name: string, isError = false): string {
-  if (isError) return 'Something went wrong — VibeCode2 is checking what happened'
+  if (isError) return 'Couldn’t finish that step'
   if (name === 'read_file' || name === 'list_directory' || name === 'glob_files' || name === 'grep_code' || name === 'find_symbol' || name === 'read_session_context' || name === 'search_sessions' || name === 'load_skill') {
     return 'Looking through your project'
   }

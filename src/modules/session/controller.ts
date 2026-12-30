@@ -330,7 +330,7 @@ export function enrichModels(
       ...(contextOverride !== undefined ? { contextLength: contextOverride } : {}),
       ...(profile !== undefined ? { profile } : {})
     }
-    return { ...next, thinking: detectThinkingForModel(next) }
+    return { ...next, thinking: detectThinkingForModel({ ...next, reasoning: next.profile?.reasoning }) }
   })
 }
 

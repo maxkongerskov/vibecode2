@@ -348,6 +348,46 @@ describe('transcript renderer (SSR)', () => {
     expect(html).toContain('The folder contains hello.txt.')
   })
 
+  it('folds consecutive standard tool calls into one quiet activity summary', () => {
+    let state = emptyTranscript()
+    state = applyEvent(state, { type: 'turn.started', turnId: 't1' }, 0)
+    state = applyEvent(state, { type: 'tool.started', id: 'c1', name: 'run_shell', label: 'Ran shell' }, 10)
+    state = applyEvent(state, { type: 'tool.finished', id: 'c1', name: 'run_shell', label: 'Ran shell', isError: false }, 130)
+    state = applyEvent(
+      state,
+      {
+        type: 'tool.result',
+        invocation: { id: 'c1', name: 'run_shell', arguments: '{"command":"echo one"}' },
+        result: { content: 'one', isError: false, mutatedPaths: [] }
+      },
+      140
+    )
+    state = applyEvent(state, { type: 'thinking.delta', text: 'Next step.' }, 150)
+    state = applyEvent(state, { type: 'tool.started', id: 'c2', name: 'run_shell', label: 'Ran shell' }, 160)
+    state = applyEvent(state, { type: 'tool.finished', id: 'c2', name: 'run_shell', label: 'Ran shell', isError: false }, 280)
+    state = applyEvent(
+      state,
+      {
+        type: 'tool.result',
+        invocation: { id: 'c2', name: 'run_shell', arguments: '{"command":"echo two"}' },
+        result: { content: 'two', isError: false, mutatedPaths: [] }
+      },
+      290
+    )
+    const html = render(state, { verbose: 'standard', focus: false })
+    expect(html).toContain('data-testid="tool-activity"')
+    expect(html).toContain('data-count="2"')
+    expect(html).toContain('vc-tool-group__summary')
+    expect(html).toContain('Worked for')
+    expect(html).toContain('2 steps')
+    expect((html.match(/class="vc-tool /g) ?? []).length).toBe(2)
+    expect(html).not.toContain('vc-tool__args')
+
+    const verbose = render(state, { verbose: 'verbose', focus: false })
+    expect(verbose).not.toContain('data-testid="tool-activity"')
+    expect((verbose.match(/class="vc-tool /g) ?? []).length).toBe(2)
+  })
+
   it('renders the streaming caret only while prose is streaming', () => {
     let streaming = emptyTranscript()
     streaming = applyEvent(streaming, { type: 'turn.started', turnId: 't1' }, 0)

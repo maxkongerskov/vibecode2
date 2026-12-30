@@ -959,6 +959,158 @@
         "maxBudgetTokens": 65536
       },
       "promptStrategy": "literal-tool-calls-verify"
+    },
+    {
+      "id": "qwen4-35b-a3b",
+      "source": "builtin-curated",
+      "aliases": [
+        "unsloth/Qwen4-35B-A3B-GGUF"
+      ],
+      "family": "qwen",
+      "contextLength": 262144,
+      "maxInputTokens": 262144,
+      "maxOutputTokens": 32768,
+      "parameterCountB": 35,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "supportsVision": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "low",
+          "high",
+          "max"
+        ],
+        "defaultLevel": "high",
+        "minBudgetTokens": 1024,
+        "maxBudgetTokens": 32768
+      },
+      "sampling": {
+        "temperature": 0.3,
+        "topP": 0.9
+      },
+      "promptStrategy": "compact-literal"
+    },
+    {
+      "id": "qwen3.8-flash-next",
+      "source": "builtin-curated",
+      "aliases": [
+        "unsloth/Qwen3.8-Flash-Next-GGUF"
+      ],
+      "family": "qwen",
+      "contextLength": 262144,
+      "maxInputTokens": 262144,
+      "maxOutputTokens": 32768,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "supportsVision": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "low",
+          "medium",
+          "high",
+          "max"
+        ],
+        "defaultLevel": "high",
+        "minBudgetTokens": 1024,
+        "maxBudgetTokens": 32768
+      },
+      "promptStrategy": "compact-literal"
+    },
+    {
+      "id": "muse-glimmer-1.5-30b",
+      "source": "builtin-curated",
+      "aliases": [
+        "unsloth/Muse-Glimmer-1.5-30B-GGUF"
+      ],
+      "family": "glimmer",
+      "contextLength": 262144,
+      "maxInputTokens": 262144,
+      "maxOutputTokens": 32768,
+      "parameterCountB": 30,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "supportsVision": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "low",
+          "medium",
+          "high",
+          "max"
+        ],
+        "defaultLevel": "medium",
+        "minBudgetTokens": 1024,
+        "maxBudgetTokens": 32768
+      },
+      "promptStrategy": "compact-literal"
+    },
+    {
+      "id": "nemochonk-nano-95b-a7b-preview",
+      "source": "builtin-curated",
+      "aliases": [
+        "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF"
+      ],
+      "family": "mistral",
+      "contextLength": 262144,
+      "maxInputTokens": 262144,
+      "maxOutputTokens": 32768,
+      "parameterCountB": 95,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "supportsVision": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "low",
+          "high",
+          "max"
+        ],
+        "defaultLevel": "high",
+        "minBudgetTokens": 1024,
+        "maxBudgetTokens": 32768
+      },
+      "promptStrategy": "literal-bounded-verify"
+    },
+    {
+      "id": "deepseek-v4.1-flash-1214",
+      "source": "builtin-curated",
+      "aliases": [
+        "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+        "deepseek-v4.1-flash"
+      ],
+      "family": "deepseek",
+      "contextLength": 262144,
+      "maxInputTokens": 262144,
+      "maxOutputTokens": 32768,
+      "parameterCountB": 748,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "supportsVision": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "low",
+          "medium",
+          "high",
+          "max"
+        ],
+        "defaultLevel": "medium",
+        "minBudgetTokens": 2048,
+        "maxBudgetTokens": 32768
+      },
+      "compatibility": {
+        "maxTokensField": "max_tokens",
+        "reasoningField": "reasoning_content",
+        "requireReasoning": true
+      },
+      "promptStrategy": "reason-privately-literal-calls"
     }
   ]
 }

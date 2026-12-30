@@ -103,6 +103,88 @@ describe('context length resolution', () => {
 })
 
 describe('parseModelsResponse', () => {
+  it('parses nested Studio capabilities and advertised reasoning ladders', () => {
+    const models = parseModelsResponse({
+      object: 'list',
+      data: [
+        {
+          id: 'unsloth/Qwen4-35B-A3B-GGUF',
+          capabilities: {
+            vision: true,
+            tools: true,
+            reasoning: true,
+            reasoning_style: 'enable_thinking_effort',
+            reasoning_always_on: false,
+            reasoning_effort_levels: ['low', 'high', 'xhigh'],
+            reasoning_effort_default: 'high'
+          }
+        },
+        {
+          id: 'unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF',
+          capabilities: {
+            vision: true,
+            tools: true,
+            reasoning: true,
+            reasoning_style: 'reasoning_effort',
+            reasoning_always_on: false,
+            reasoning_effort_levels: ['low', 'high', 'max']
+          }
+        },
+        {
+          id: 'unsloth/Muse-Glimmer-1.5-30B-GGUF',
+          capabilities: {
+            reasoning: true,
+            reasoning_always_on: false,
+            reasoning_effort_levels: ['low', 'medium', 'high', 'xhigh']
+          }
+        },
+        {
+          id: 'unsloth/DeepSeek-V4.1-Flash-1214-GGUF:UD-Q2_K_XL',
+          capabilities: {
+            reasoning: true,
+            reasoning_always_on: false,
+            reasoning_effort_levels: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+          }
+        },
+        {
+          id: 'unsloth/Qwen3.5-4B-MTP-GGUF',
+          capabilities: { tools: true, reasoning: true, reasoning_style: 'enable_thinking', reasoning_always_on: false }
+        },
+        {
+          id: 'always-on-model',
+          capabilities: { reasoning: true, reasoning_always_on: true, reasoning_effort_levels: ['high', 'max'] }
+        },
+        { id: 'plain-chat', capabilities: { reasoning: false, tools: false } }
+      ]
+    })
+    const qwen4 = models.find((model) => model.id === 'unsloth/Qwen4-35B-A3B-GGUF')
+    expect(qwen4).toMatchObject({
+      supportsTools: true,
+      supportsVision: true,
+      supportsThinking: true,
+      profile: { reasoning: { toggle: true, levels: ['off', 'low', 'high', 'max'], defaultLevel: 'high' } }
+    })
+    const nemo = models.find((model) => model.id === 'unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF')
+    expect(nemo?.profile?.reasoning).toMatchObject({ levels: ['off', 'low', 'high', 'max'], defaultLevel: 'high' })
+    const glimmer = models.find((model) => model.id === 'unsloth/Muse-Glimmer-1.5-30B-GGUF')
+    expect(glimmer?.profile?.reasoning).toMatchObject({
+      levels: ['off', 'low', 'medium', 'high', 'max'],
+      defaultLevel: 'medium'
+    })
+    const deepseek = models.find((model) => model.id === 'unsloth/DeepSeek-V4.1-Flash-1214-GGUF:UD-Q2_K_XL')
+    expect(deepseek?.profile?.reasoning).toMatchObject({
+      levels: ['off', 'low', 'medium', 'high', 'max'],
+      defaultLevel: 'medium'
+    })
+    const qwen35 = models.find((model) => model.id === 'unsloth/Qwen3.5-4B-MTP-GGUF')
+    expect(qwen35?.supportsThinking).toBe(true)
+    expect(qwen35?.profile?.reasoning).toBeUndefined()
+    const alwaysOn = models.find((model) => model.id === 'always-on-model')
+    expect(alwaysOn?.profile?.reasoning).toMatchObject({ toggle: false, levels: ['high', 'max'], defaultLevel: 'high' })
+    const plain = models.find((model) => model.id === 'plain-chat')
+    expect(plain).toMatchObject({ supportsTools: false, supportsThinking: false })
+  })
+
   it('accepts { data } and bare arrays, dedupes, sorts, and resolves context', () => {
     const models = parseModelsResponse({
       object: 'list',
@@ -471,6 +553,32 @@ describe('local model compatibility catalog', () => {
       supportsThinking: true
     })
     expect(lookupModelCatalog('totally-unknown-custom-model')).toBeNull()
+  })
+
+  it('normalizes Studio GGUF:quant ids and knows the newer local reasoning models', () => {
+    expect(normalizeCatalogModelId('unsloth/DeepSeek-V4.1-Flash-1214-GGUF:UD-Q2_K_XL')).toBe('deepseek-v4.1-flash-1214')
+    expect(normalizeCatalogModelId('unsloth/Qwen4-35B-A3B-GGUF:BF16')).toBe('qwen4-35b-a3b')
+    expect(normalizeCatalogModelId('unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-Q8_K_XL')).toBe(
+      'nemochonk-nano-95b-a7b-preview'
+    )
+    expect(normalizeCatalogModelId('unsloth/Muse-Glimmer-1.5-30B-GGUF:BF16')).toBe('muse-glimmer-1.5-30b')
+    expect(lookupModelCatalog('unsloth/Qwen4-35B-A3B-GGUF:BF16')).toMatchObject({
+      family: 'qwen',
+      supportsThinking: true,
+      reasoning: { levels: ['off', 'low', 'high', 'max'], defaultLevel: 'high' }
+    })
+    expect(lookupModelCatalog('unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-Q8_K_XL')).toMatchObject({
+      family: 'mistral',
+      supportsThinking: true,
+      reasoning: { levels: ['off', 'low', 'high', 'max'], defaultLevel: 'high' }
+    })
+    expect(lookupModelCatalog('unsloth/DeepSeek-V4.1-Flash-1214-GGUF:UD-Q2_K_XL')).toMatchObject({
+      family: 'deepseek',
+      supportsThinking: true
+    })
+    expect(lookupModelCatalog('unsloth/Muse-Glimmer-1.5-30B-GGUF:BF16')).toMatchObject({ supportsThinking: true })
+    expect(lookupModelCatalog('qwen4-custom')?.supportsThinking).toBe(true)
+    expect(lookupModelCatalog('magistral-medium')?.supportsThinking).toBe(true)
   })
 
   it('lets runtime metadata override catalog defaults', () => {

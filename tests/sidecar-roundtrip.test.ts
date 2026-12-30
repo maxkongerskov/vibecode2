@@ -2352,6 +2352,32 @@ rl.on('line', (line) => {
     }
   })
 
+  it('uses catalog reasoning levels for newer local models (Qwen4 max effort)', async () => {
+    const scenario = await startScenario(
+      [{ chunks: [{ content: 'Done.' }, { finish: 'stop' }] }],
+      'yolo',
+      undefined,
+      {
+        effort: 'max',
+        model: { id: 'unsloth/Qwen4-35B-A3B-GGUF', supportsThinking: true, family: 'qwen' }
+      }
+    )
+    try {
+      const { client, mock } = scenario
+      const started = client.transcript.find(
+        (message): message is Extract<ServerMessage, { type: 'session.started' }> =>
+          message.type === 'session.started' && message.replyTo === 2
+      )
+      expect(started?.thinkingSupported).toBe(true)
+      await runTurn(client, 3, 'Say done')
+      const body = mock.requests[0]?.body as { reasoning_effort?: string } | undefined
+      expect(body?.reasoning_effort).toBe('max')
+      await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
   it('applies explicit wire compatibility overrides to the request body and prior reasoning', async () => {
     const history = JSON.stringify([
       { role: 'user', content: 'first question' },

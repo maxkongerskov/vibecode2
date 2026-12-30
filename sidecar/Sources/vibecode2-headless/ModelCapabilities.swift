@@ -111,7 +111,7 @@ struct ModelCapabilityProfile: Sendable, Equatable {
 
         let supportsTools = spec.supportsTools ?? catalog?.supportsTools ?? true
         let supportsVision = spec.supportsVision ?? catalog?.supportsVision ?? inferVision(id: id)
-        let thinking = resolveThinking(spec: spec, family: family)
+        let thinking = resolveThinking(spec: spec, family: family, catalog: catalog)
         let supportsThinking = spec.supportsThinking ?? catalog?.supportsThinking ?? (thinking != nil)
         let policy: ToolSchemaPolicy = {
             guard supportsTools else { return .none }
@@ -219,9 +219,43 @@ struct ModelCapabilityProfile: Sendable, Equatable {
 
     private static func resolveThinking(
         spec: ProtocolV0.ModelSpec,
-        family: Family
+        family: Family,
+        catalog: BundledModelCatalog.Entry?
     ) -> ThinkingCapability? {
         if spec.supportsThinking == false { return nil }
+        let style: ThinkingAPIStyle
+        let label: String
+        switch family {
+        case .glm:
+            style = .glmThinking
+            label = "Thinking"
+        case .claude:
+            style = .anthropicBudget
+            label = "Thinking"
+        case .grok, .gpt, .gptOss:
+            style = .openaiReasoningEffort
+            label = "Reasoning"
+        default:
+            style = .openaiReasoningEffort
+            label = "Thinking"
+        }
+        // Catalog reasoning profiles are the shared source of truth for both UI and
+        // engine encoding, so the effort the composer shows is never clamped away.
+        if let reasoning = catalog?.reasoning {
+            let levels = reasoning.levels.compactMap { ThinkingEffort(rawValue: $0) }
+            if !levels.isEmpty {
+                let requested = ThinkingEffort(rawValue: reasoning.defaultLevel)
+                let defaultLevel = requested.flatMap { levels.contains($0) ? $0 : nil }
+                    ?? (levels.contains(.medium) ? .medium
+                        : levels.contains(.high) ? .high
+                        : (levels.first(where: { $0 != .off }) ?? levels[0]))
+                return ThinkingCapability(
+                    style: style,
+                    levels: levels,
+                    defaultLevel: defaultLevel,
+                    label: label)
+            }
+        }
         if let detected = ThinkingModelScanner.detect(modelId: spec.id) { return detected }
         guard spec.supportsThinking == true else { return nil }
         switch family {
@@ -237,12 +271,20 @@ struct ModelCapabilityProfile: Sendable, Equatable {
                 levels: [.low, .medium, .high, .max],
                 defaultLevel: .high,
                 label: "Reasoning")
-        default:
+        case .claude:
             return ThinkingCapability(
-                style: .openaiReasoningEffort,
-                levels: [.off, .low, .medium, .high],
+                style: .anthropicBudget,
+                levels: [.off, .low, .medium, .high, .max],
                 defaultLevel: .medium,
                 label: "Thinking")
+        default:
+            // Runtime-advertised reasoning may carry richer levels (e.g. Studio's xhigh
+            // mapped to max); accept the full shared ladder rather than clamping it away.
+            return ThinkingCapability(
+                style: .openaiReasoningEffort,
+                levels: [.off, .low, .medium, .high, .max],
+                defaultLevel: .medium,
+                label: label)
         }
     }
 

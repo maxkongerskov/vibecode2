@@ -31,6 +31,7 @@ import { Palette, type PaletteAction } from './Palette'
 import { PermissionsSheet } from './PermissionsSheet'
 import { ReviewSheet } from './ReviewSheet'
 import { SettingsSheet, type SettingsGroup } from './SettingsSheet'
+import { useFullDiskAccess } from './use-full-disk-access'
 import { Sidebar, type SidebarSection } from './Sidebar'
 import { TitleMenu } from './TitleMenu'
 import './shell.css'
@@ -207,6 +208,7 @@ export function WorkspaceShell() {
   const [controller] = useState(() => new WorkspaceController())
   const ws = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot)
   const toast = useToast()
+  const fullDiskAccess = useFullDiskAccess()
   const now = useClock(30_000)
   const [section, setSection] = useState<SidebarSection>('chats')
   const [sidebarFolded, setSidebarFolded] = useState(false)
@@ -1323,6 +1325,27 @@ export function WorkspaceShell() {
                     {ws.projects.length === 0 ? 'Bind a project folder' : 'Bind another folder'}
                   </Button>
                 </div>
+                {fullDiskAccess.status &&
+                fullDiskAccess.status.supported &&
+                !fullDiskAccess.status.granted ? (
+                  <div className="vc-shell__fda" data-testid="empty-fda-notice">
+                    <div className="vc-shell__fda-text">
+                      <strong>Full Disk Access is off</strong>
+                      <span>VibeCode2 needs it to work with files anywhere on your Mac.</span>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        void fullDiskAccess.openSettings().then((result) => {
+                          if (!result.ok) toast.push(result.error ?? 'Could not open System Settings.', 'err')
+                        })
+                      }}
+                    >
+                      Open Settings
+                    </Button>
+                  </div>
+                ) : null}
                 <div className="vc-shell__keys" aria-label="Shortcuts">
                   <span>
                     <kbd>⌘K</kbd> command palette

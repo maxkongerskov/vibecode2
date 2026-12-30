@@ -42,6 +42,7 @@ export const THINK_CHIP_VALUES: Record<ThinkEffort, string> = {
 
 const OPENAI_FULL: ThinkEffort[] = ['off', 'low', 'medium', 'high', 'max']
 const QWEN_LEVELS: ThinkEffort[] = ['off', 'low', 'medium', 'high']
+const QWEN4_LEVELS: ThinkEffort[] = ['off', 'low', 'high', 'max']
 const GLM_LEVELS: ThinkEffort[] = ['off', 'high', 'max']
 const O_SERIES_LEVELS: ThinkEffort[] = ['low', 'medium', 'high']
 const GROK_LEVELS: ThinkEffort[] = ['low', 'medium', 'high', 'max']
@@ -84,15 +85,24 @@ export function detectThinking(modelId: string): ThinkingCapability | null {
     return cap('openaiReasoningEffort', full ? OPENAI_FULL : O_SERIES_LEVELS, 'medium', 'Reasoning')
   }
 
-  // DeepSeek reasoners.
-  if (matches(id, ['deepseek-r1', 'deepseek-reasoner', 'deepseek-v4', 'r1-'])) {
+  // DeepSeek reasoners (R1 / V3.1+ / V4.x; V3.2 thinking dumps included).
+  if (matches(id, ['deepseek-r1', 'deepseek-reasoner', 'deepseek-v4', 'deepseek-v3.1', 'deepseek-v3.2', 'r1-'])) {
     return cap('openaiReasoningEffort', OPENAI_FULL, 'medium', 'Thinking')
   }
 
   // Qwen / QwQ thinking variants (not plain qwen2.5 instruct, not Qwen3 Instruct 2507).
+  // Qwen4 ships a high/xhigh ladder; preserve its encodable subset.
+  if (matches(id, ['qwen4', 'qwen-4'])) {
+    return cap('openaiReasoningEffort', QWEN4_LEVELS, 'high', 'Thinking')
+  }
   const isQwen3Instruct2507 = id.includes('qwen3') && id.includes('instruct') && id.includes('2507')
   if (!isQwen3Instruct2507 && (matches(id, ['qwq', 'qwen3']) || (id.includes('qwen') && id.includes('think')))) {
     return cap('openaiReasoningEffort', QWEN_LEVELS, 'medium', 'Thinking')
+  }
+
+  // Mistral/Magistral and the newer local preview reasoning families.
+  if (matches(id, ['magistral', 'nemochonk', 'mistral-5', 'mistral5', 'muse-glimmer', 'glimmer-1.5'])) {
+    return cap('openaiReasoningEffort', OPENAI_FULL, 'medium', 'Thinking')
   }
 
   // Grok reasoning ids.
@@ -124,25 +134,68 @@ export function detectThinking(modelId: string): ThinkingCapability | null {
   return null
 }
 
+export interface ThinkingReasoningHint {
+  levels?: readonly string[]
+  defaultLevel?: string
+  toggle?: boolean
+}
+
 export interface ThinkingModelHint {
   id: string
   supportsThinking?: boolean
   family?: string
+  /** Catalog or provider-advertised effort profile (runtime metadata wins over detection). */
+  reasoning?: ThinkingReasoningHint | null
+}
+
+function styleAndLabelFor(model: ThinkingModelHint): { style: ThinkingStyle; label: string } {
+  const text = `${model.family ?? ''} ${normalizeModelId(model.id)}`.toLowerCase()
+  if (text.includes('glm')) return { style: 'glmThinking', label: 'Thinking' }
+  if (text.includes('claude')) return { style: 'anthropicBudget', label: 'Thinking' }
+  if (text.includes('grok') || text.includes('gpt') || /(^|[\s/_-])o[134]([-_.]|$)/.test(text) || text.includes('codex')) {
+    return { style: 'openaiReasoningEffort', label: 'Reasoning' }
+  }
+  return { style: 'openaiReasoningEffort', label: 'Thinking' }
+}
+
+function capabilityFromReasoning(model: ThinkingModelHint): ThinkingCapability | null {
+  const raw = model.reasoning
+  if (!raw || !Array.isArray(raw.levels) || raw.levels.length === 0) return null
+  const wanted = new Set(raw.levels.filter((level): level is ThinkEffort => (THINK_EFFORTS as readonly string[]).includes(level)))
+  if (wanted.size === 0) return null
+  const levels = THINK_EFFORTS.filter((level) => wanted.has(level))
+  if (levels.length === 0) return null
+  const requestedDefault = typeof raw.defaultLevel === 'string' && (THINK_EFFORTS as readonly string[]).includes(raw.defaultLevel)
+    ? (raw.defaultLevel as ThinkEffort)
+    : undefined
+  const defaultLevel =
+    requestedDefault && levels.includes(requestedDefault)
+      ? requestedDefault
+      : levels.includes('medium')
+        ? 'medium'
+        : levels.includes('high')
+          ? 'high'
+          : (levels.find((level) => level !== 'off') ?? levels[0]!)
+  const { style, label } = styleAndLabelFor(model)
+  return cap(style, levels, defaultLevel, label)
 }
 
 /**
  * Resolve thinking capability from the model id plus native runtime metadata.
- * Explicit `supportsThinking: false` wins; native `true` enables a conservative fallback
- * for model families the id scanner does not know yet (mirrors ModelCapabilities.swift).
+ * Explicit `supportsThinking: false` wins; catalog/provider effort levels are used when
+ * present; native `true` otherwise enables a conservative fallback for unknown families.
  */
 export function detectThinkingForModel(model: ThinkingModelHint): ThinkingCapability | null {
   if (model.supportsThinking === false) return null
+  const fromProfile = capabilityFromReasoning(model)
+  if (fromProfile) return fromProfile
   const direct = detectThinking(model.id)
   if (direct) return direct
   if (model.supportsThinking !== true) return null
   const family = (model.family ?? '').toLowerCase()
   if (family.includes('glm')) return cap('glmThinking', GLM_LEVELS, 'high', 'Thinking')
   if (family.includes('grok')) return cap('openaiReasoningEffort', GROK_LEVELS, 'high', 'Reasoning')
+  if (family.includes('claude')) return cap('anthropicBudget', OPENAI_FULL, 'medium', 'Thinking')
   return cap('openaiReasoningEffort', QWEN_LEVELS, 'medium', 'Thinking')
 }
 

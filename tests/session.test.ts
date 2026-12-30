@@ -885,6 +885,57 @@ describe('DeskView (SSR)', () => {
   })
 })
 
+describe('thinking capability enrichment', () => {
+  it('enriches Studio models with catalog reasoning subsets instead of hiding Think', () => {
+    const enriched = enrichModels([
+      {
+        id: 'unsloth/Qwen4-35B-A3B-GGUF',
+        contextLength: 262_144,
+        supportsThinking: true,
+        profile: {
+          family: 'qwen',
+          reasoning: { toggle: true, levels: ['off', 'low', 'high', 'max'], defaultLevel: 'high' }
+        }
+      }
+    ])
+    expect(enriched[0]?.thinking).toEqual({
+      style: 'openaiReasoningEffort',
+      levels: ['off', 'low', 'high', 'max'],
+      defaultLevel: 'high',
+      label: 'Thinking'
+    })
+  })
+
+  it('clamps a stored effort to the advertised model ladder on session start', async () => {
+    const bridge = new FakeBridge()
+    const controller = new DeskController({
+      bridge,
+      storage: memoryStorage(),
+      now: () => 1000
+    })
+    bridge.probeResult = (url) => ({
+      ok: true,
+      baseURL: url,
+      latencyMs: 1,
+      probedAt: 0,
+      models: [
+        {
+          id: 'unsloth/Qwen4-35B-A3B-GGUF',
+          contextLength: 262_144,
+          supportsThinking: true,
+          profile: {
+            family: 'qwen',
+            reasoning: { toggle: true, levels: ['off', 'low', 'high', 'max'], defaultLevel: 'high' }
+          }
+        }
+      ]
+    })
+    await controller.connect({ projectRoot: PROJECT, backend: { kind: 'unslothStudio' }, modelId: 'unsloth/Qwen4-35B-A3B-GGUF' })
+    expect(bridge.starts[0]?.effort).toBe('high')
+    expect(bridge.starts[0]?.model.supportsThinking).toBe(true)
+  })
+})
+
 describe('phase 3/4 user model overrides', () => {
   it('applies context and compatibility overrides to the session model and probe cache metadata', async () => {
     const models = enrichModels(
