@@ -129,6 +129,10 @@
   background: var(--vc-err-soft);
 }
 
+.vc-composer__send--stop .vc-icon rect {
+  fill: currentColor;
+}
+
 .vc-composer__send--stop:hover:not(:disabled) {
   background: var(--vc-err-soft);
   color: var(--vc-err);

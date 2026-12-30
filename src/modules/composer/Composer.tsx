@@ -562,17 +562,6 @@ export function Composer({
           <div className="vc-composer__actions">
             {onAttach ? <IconButton icon={attachAffordance} label="Attach a file" size="sm" onClick={onAttach} /> : null}
             {onMention ? <IconButton icon="at" label="Mention a file" size="sm" onClick={onMention} /> : null}
-            <button
-              type="button"
-              className="vc-composer__send"
-              aria-label={busy ? 'Send follow-up' : 'Send'}
-              title={busy ? 'Send follow-up' : 'Send'}
-              onClick={submitDraft}
-              disabled={disabled || trimmed.length === 0}
-              data-testid="composer-send"
-            >
-              <Icon name="arrow-up" size={18} />
-            </button>
             {busy ? (
               <button
                 type="button"
@@ -585,7 +574,19 @@ export function Composer({
               >
                 <Icon name="stop" size={15} />
               </button>
-            ) : null}
+            ) : (
+              <button
+                type="button"
+                className="vc-composer__send"
+                aria-label="Send"
+                title="Send"
+                onClick={submitDraft}
+                disabled={disabled || trimmed.length === 0}
+                data-testid="composer-send"
+              >
+                <Icon name="arrow-up" size={18} />
+              </button>
+            )}
           </div>
         </div>
       </div>

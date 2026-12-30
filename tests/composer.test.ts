@@ -213,17 +213,18 @@ describe('Unsloth-style permission menu', () => {
 })
 
 describe('Composer actions and readouts', () => {
-  it('keeps Send available and adds Stop while busy', () => {
+  it('turns the send button into a stop square while busy', () => {
     const idle = html({ value: 'hello' })
     expect(idle).toContain('data-testid="composer-send"')
     expect(idle).toContain('data-busy="false"')
     expect(idle).not.toContain('data-testid="composer-stop"')
 
     const busy = html({ busy: true, value: 'follow up', onStop: () => undefined })
-    expect(busy).toContain('data-testid="composer-send"')
+    expect(busy).not.toContain('data-testid="composer-send"')
     expect(busy).toContain('data-testid="composer-stop"')
+    expect(busy).toContain('aria-label="Stop"')
+    expect(busy).toContain('vc-composer__send--stop')
     expect(busy).toContain('data-busy="true"')
-    expect(busy).toContain('Send follow-up')
   })
 
   it('keeps Steer actions out of the input card', () => {
@@ -232,8 +233,8 @@ describe('Composer actions and readouts', () => {
     expect(markup).not.toContain('data-testid="steer-bar"')
     expect(markup).not.toContain('data-testid="queue-bar"')
     const empty = html({ busy: true, value: '   ', onStop: () => undefined })
-    expect(empty).toContain('data-testid="composer-send"')
-    expect(empty).toContain('disabled=""')
+    expect(empty).not.toContain('data-testid="composer-send"')
+    expect(empty).toContain('data-testid="composer-stop"')
   })
 
   it('shows the connection readout in each state with a test button', () => {
