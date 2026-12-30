@@ -60,6 +60,7 @@ enum LocalBackendPolicy {
         switch kind {
         case .openrouter: return "https://openrouter.ai/api/v1"
         case .openai: return "https://api.openai.com/v1"
+        case .anthropic: return "https://api.anthropic.com/v1"
         case .groq: return "https://api.groq.com/openai/v1"
         case .deepseek: return "https://api.deepseek.com/v1"
         case .xai: return "https://api.x.ai/v1"
@@ -159,7 +160,7 @@ enum LocalBackendPolicy {
         case .lmStudio: port = 1234
         case .exo: port = 52415
         case .omlx: port = 8080
-        case .custom, .openrouter, .openai, .groq, .deepseek, .xai, .mistral, .together, .fireworks, .google:
+        case .custom, .openrouter, .openai, .anthropic, .groq, .deepseek, .xai, .mistral, .together, .fireworks, .google:
             return nil
         }
         return URL(string: "http://127.0.0.1:\(port)/v1")

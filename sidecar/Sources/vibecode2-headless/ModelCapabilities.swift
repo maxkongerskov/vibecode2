@@ -33,6 +33,9 @@ struct ModelCapabilityProfile: Sendable, Equatable {
 
     enum ToolSchemaPolicy: String, Sendable {
         case full
+        /// Compact/tiny-window local models get the core coding tools only;
+        /// discovery via `tool_search` remains available.
+        case core
         /// The model explicitly reports no tool calling; send no tool schemas.
         case none
     }
@@ -66,13 +69,16 @@ struct ModelCapabilityProfile: Sendable, Equatable {
         hardware: HardwareBudget = .detect()
     ) -> ModelCapabilityProfile {
         let id = normalizeModelId(spec.id)
-        let family = detectFamily(id: id, advertised: spec.family)
+        let catalog = BundledModelCatalog.lookup(spec.id)
+        let family = detectFamily(id: id, advertised: spec.family ?? catalog?.family)
         let scale = detectScale(
             id: id,
-            parameterCountB: spec.parameterCountB,
-            contextLength: spec.contextLength)
+            parameterCountB: spec.parameterCountB ?? catalog?.parameterCountB,
+            contextLength: spec.contextLength ?? catalog?.contextLength)
 
-        let advertisedWindow = spec.contextLength.flatMap { $0 > 0 ? $0 : nil }
+        // Precedence: runtime/user model.spec > bundled catalog > hardware fallback.
+        let advertisedWindow = (spec.contextLength ?? catalog?.contextLength)
+            .flatMap { $0 > 0 ? $0 : nil }
         let fallbackWindow = hardware.recommendedWindow(
             compact: scale == .compact,
             frontier: scale == .frontier)
@@ -103,11 +109,15 @@ struct ModelCapabilityProfile: Sendable, Equatable {
             calls = 64
         }
 
-        let supportsTools = spec.supportsTools ?? true
-        let supportsVision = spec.supportsVision ?? inferVision(id: id)
+        let supportsTools = spec.supportsTools ?? catalog?.supportsTools ?? true
+        let supportsVision = spec.supportsVision ?? catalog?.supportsVision ?? inferVision(id: id)
         let thinking = resolveThinking(spec: spec, family: family)
-        let supportsThinking = spec.supportsThinking ?? (thinking != nil)
-        let policy: ToolSchemaPolicy = supportsTools ? .full : .none
+        let supportsThinking = spec.supportsThinking ?? catalog?.supportsThinking ?? (thinking != nil)
+        let policy: ToolSchemaPolicy = {
+            guard supportsTools else { return .none }
+            if scale == .compact && window <= 16_384 { return .core }
+            return .full
+        }()
         let quantization = spec.quantization?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let quantLabel = (quantization?.isEmpty == false) ? quantization : nil
@@ -123,7 +133,7 @@ struct ModelCapabilityProfile: Sendable, Equatable {
             family: family,
             scale: scale,
             contextWindow: window,
-            outputReserve: min(baseOutput, max(1, window / 8)),
+            outputReserve: min(baseOutput, catalog?.maxOutputTokens ?? baseOutput, max(1, window / 8)),
             compactionTriggerPercent: triggerPercent,
             toolResultBytes: min(baseToolBytes, window / 2),
             maxSteps: steps,

@@ -46,6 +46,7 @@ struct HeldCompactionSummary: Sendable {
 struct LLMHistorySummarizer: HistorySummarizing {
     let backend: any InferenceBackend
     let model: ModelDescriptor
+    var promptCacheKey: String? = nil
 
     static let marker = "[vibecode2-compaction-summary]"
 
@@ -70,7 +71,8 @@ struct LLMHistorySummarizer: HistorySummarizing {
             ],
             tools: [],
             sampling: SamplingParams(temperature: 0.2, topP: 0.9, maxTokens: maxTokens),
-            streamID: UUID())
+            streamID: UUID(),
+            promptCacheKey: promptCacheKey)
         let streamID = request.streamID
         return try await withTaskCancellationHandler {
             var out = ""

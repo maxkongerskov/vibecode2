@@ -577,6 +577,33 @@ describe('WorkspaceController', () => {
       modelId: null
     })
 
+    // Sandbox can be disabled and re-enabled (persisted, effective for new sessions).
+    await controller.setSandbox(false)
+    expect(bridge.store.settings.sandbox).toBe(false)
+    expect(controller.getSnapshot().settings.sandbox).toBe(false)
+    await controller.setSandbox(true)
+    expect(bridge.store.settings.sandbox).toBe(true)
+
+    // Model context + compatibility overrides persist per model id and clear cleanly.
+    await controller.setModelContext('qwen3-8b', 65_536)
+    expect(bridge.store.settings.modelContext['qwen3-8b']).toBe(65_536)
+    await controller.setModelCompatibility('qwen3-8b', {
+      maxTokensField: 'max_completion_tokens',
+      reasoningField: 'reasoning_content',
+      requireReasoning: true,
+      supportsPromptCacheKey: true
+    })
+    expect(bridge.store.settings.modelCompatibility?.['qwen3-8b']).toEqual({
+      maxTokensField: 'max_completion_tokens',
+      reasoningField: 'reasoning_content',
+      requireReasoning: true,
+      supportsPromptCacheKey: true
+    })
+    await controller.setModelCompatibility('qwen3-8b', null)
+    expect(bridge.store.settings.modelCompatibility?.['qwen3-8b']).toBeUndefined()
+    await controller.setModelContext('qwen3-8b', null)
+    expect(bridge.store.settings.modelContext['qwen3-8b']).toBeUndefined()
+
     await controller.setTheme('dark')
     expect(bridge.store.settings.theme).toBe('dark')
     await controller.setTheme('system')

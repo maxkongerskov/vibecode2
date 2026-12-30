@@ -18,6 +18,7 @@ import type {
   ModelSpec,
   PatchDecision,
   PermissionRule,
+  ProviderCompatibility,
   ServerMessage,
   ThinkingEffort
 } from '@modules/protocol'
@@ -153,6 +154,10 @@ export interface DeskConnectInput {
   mainCheckout?: string | null
   /** Keep the current transcript across a reconnect (e.g. switching into a worktree). */
   preserveTranscript?: boolean
+  /** User-stated context windows per model id (highest precedence after runtime metadata). */
+  modelContext?: Record<string, number>
+  /** User compatibility overrides per model id. */
+  modelCompatibility?: Record<string, ProviderCompatibility>
 }
 
 export interface DeskControllerOptions {
@@ -286,8 +291,31 @@ function patchToState(patch: EngineSettings, current: DeskEngineState): DeskEngi
   }
 }
 
-export function enrichModels(models: DeskProbedModel[]): DeskModel[] {
-  return models.map((model) => ({ ...model, thinking: detectThinkingForModel(model) }))
+export function enrichModels(
+  models: DeskProbedModel[],
+  overrides: {
+    modelContext?: Record<string, number>
+    modelCompatibility?: Record<string, ProviderCompatibility>
+  } = {}
+): DeskModel[] {
+  return models.map((model) => {
+    const contextOverride = overrides.modelContext?.[model.id]
+    const compatOverride = overrides.modelCompatibility?.[model.id]
+    const profile =
+      contextOverride !== undefined || compatOverride !== undefined
+        ? {
+            ...(model.profile ?? {}),
+            ...(contextOverride !== undefined ? { contextLength: contextOverride } : {}),
+            ...(compatOverride !== undefined ? { compatibility: compatOverride } : {})
+          }
+        : model.profile
+    const next: DeskProbedModel = {
+      ...model,
+      ...(contextOverride !== undefined ? { contextLength: contextOverride } : {}),
+      ...(profile !== undefined ? { profile } : {})
+    }
+    return { ...next, thinking: detectThinkingForModel(next) }
+  })
 }
 
 export function activeModel(state: DeskState): DeskModel | null {
@@ -314,6 +342,9 @@ export function modelSpec(model: DeskModel): ModelSpec {
   if (model.supportsVision !== undefined) spec.supportsVision = model.supportsVision
   if (model.family !== undefined) spec.family = model.family
   if (model.quantization !== undefined) spec.quantization = model.quantization
+  if (model.profile?.compatibility && Object.keys(model.profile.compatibility).length > 0) {
+    spec.compatibility = model.profile.compatibility
+  }
   return spec
 }
 
@@ -338,6 +369,10 @@ function connectionFrom(probe: { ok: boolean; latencyMs?: number; error?: string
 
 export class DeskController {
   private state: DeskState = initialDeskState()
+  private modelOverrides: {
+    modelContext?: Record<string, number>
+    modelCompatibility?: Record<string, ProviderCompatibility>
+  } = {}
   private readonly listeners = new Set<() => void>()
   private readonly bridge: DeskBridge | null
   private readonly storage: ModeStorage | null
@@ -468,7 +503,9 @@ export class DeskController {
       input.resetModes === true,
       input.modes ?? null,
       input.rules ?? null,
-      input.engine ?? null
+      input.engine ?? null,
+      input.modelContext ?? null,
+      input.modelCompatibility ?? null
     ])
     this.deferredSwitch?.resolve(false)
     this.deferredSwitch = undefined
@@ -499,6 +536,10 @@ export class DeskController {
     const bridge = this.bridge
     if (!bridge) return false
     const epoch = ++this.connectEpoch
+    this.modelOverrides = {
+      ...(input.modelContext ? { modelContext: input.modelContext } : {}),
+      ...(input.modelCompatibility ? { modelCompatibility: input.modelCompatibility } : {})
+    }
     const modesKey = input.modesKey ?? input.projectRoot
     const continuing = input.preserveTranscript && this.state.modesKey === modesKey
     const history = input.history ?? (continuing ? this.state.engineHistory ?? undefined : undefined)
@@ -539,7 +580,7 @@ export class DeskController {
 
     const probe = await bridge.probe(rawURL, input.backend.kind)
     if (epoch !== this.connectEpoch) return false
-    const models = enrichModels(probe.models)
+    const models = enrichModels(probe.models, this.modelOverrides)
     const resolvedBackend: BackendConfig = probe.ok && probe.baseURL ? { ...input.backend, baseURL: probe.baseURL } : input.backend
     this.set({ models, connection: connectionFrom(probe), backend: resolvedBackend })
 
@@ -619,7 +660,7 @@ export class DeskController {
     const previousConnection = this.state.connection
     this.set({ connection: { state: 'probing' } })
     const probe = await bridge.probe(rawURL, backend.kind)
-    const models = enrichModels(probe.models)
+    const models = enrichModels(probe.models, this.modelOverrides)
     const previousActive = this.state.activeModelId
     // A probe timeout while a turn is actively streaming from this very backend is a busy
     // server, not a dead connection; keep the live ok readout instead of flipping to Unreachable.

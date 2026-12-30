@@ -533,6 +533,20 @@ export class WorkspaceController {
     await this.putSettings({ ...this.state.settings, modelContext })
   }
 
+  /** Compatibility override for one model id; null/empty removes it (auto defaults return). */
+  async setModelCompatibility(
+    modelId: string,
+    compatibility: import('@modules/protocol').ProviderCompatibility | null
+  ): Promise<void> {
+    const modelCompatibility = { ...(this.state.settings.modelCompatibility ?? {}) }
+    if (!compatibility || Object.keys(compatibility).length === 0) delete modelCompatibility[modelId]
+    else modelCompatibility[modelId] = compatibility
+    const next = { ...this.state.settings }
+    if (Object.keys(modelCompatibility).length) next.modelCompatibility = modelCompatibility
+    else delete next.modelCompatibility
+    await this.putSettings(next)
+  }
+
   /* ── Permissions and blocked log (Phase 7) ────────────────────────────────── */
 
   permissionRulesFor(projectRoot: string): PermissionRule[] {

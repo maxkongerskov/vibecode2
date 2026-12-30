@@ -6,13 +6,14 @@ import { promisify } from 'node:util'
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { basename, join, relative, resolve, sep } from 'node:path'
+import { MAX_ATTACHMENT_CHARS, MAX_CLIPBOARD_BYTES } from '@modules/protocol'
 
 const run = promisify(execFile)
 
 export const MAX_INDEX_FILES = 500
-export const MAX_CONTEXT_CHARS = 48_000
+export const MAX_CONTEXT_CHARS = MAX_ATTACHMENT_CHARS
 const MAX_SOURCE_BYTES = 512 * 1024
-const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'out', 'build', '.build', '.next', '.cache'])
+export const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'out', 'build', '.build', '.next', '.cache'])
 
 export interface ContextExpansion {
   ok: boolean
@@ -189,10 +190,10 @@ const ATTACHMENT_MIME: Record<string, string> = {
   'image/gif': '.gif',
   'image/webp': '.webp',
   'image/heic': '.heic',
+  'image/heif': '.heif',
   'image/bmp': '.bmp',
   'image/tiff': '.tiff'
 }
-const MAX_ATTACHMENT_BYTES = 12 * 1024 * 1024
 
 /** Save a pasted/dropped image data URL into VibeCode2's store attachments folder. */
 export async function saveImageAttachment(
@@ -202,24 +203,26 @@ export async function saveImageAttachment(
 ): Promise<{ ok: boolean; path?: string; name?: string; error?: string }> {
   const match = /^data:([^;,]+);base64,([\s\S]+)$/.exec(dataUrl)
   if (!match) return { ok: false, error: 'Unsupported image data.' }
-  const mime = match[1]!.toLowerCase()
-  const ext = ATTACHMENT_MIME[mime]
-  if (!ext) return { ok: false, error: 'Only PNG, JPEG, GIF, WebP, HEIC, BMP and TIFF images are supported.' }
-  let buffer: Buffer
-  try {
-    buffer = Buffer.from(match[2]!, 'base64')
-  } catch {
-    return { ok: false, error: 'Invalid image data.' }
-  }
+  return saveImageBytes(storeDir, Buffer.from(match[2]!, 'base64'), match[1]!, rawName)
+}
+
+export async function saveImageBytes(
+  storeDir: string,
+  buffer: Buffer,
+  mime: string,
+  rawName?: string
+): Promise<{ ok: boolean; path?: string; name?: string; error?: string }> {
+  const ext = ATTACHMENT_MIME[mime.toLowerCase()]
+  if (typeof ext !== 'string') return { ok: false, error: 'Unsupported image type.' }
   if (buffer.length === 0) return { ok: false, error: 'Empty image.' }
-  if (buffer.length > MAX_ATTACHMENT_BYTES) return { ok: false, error: 'Image is larger than 12 MB.' }
+  if (buffer.length > MAX_CLIPBOARD_BYTES) return { ok: false, error: 'Image is larger than 12 MB.' }
   const stem = (rawName ?? 'pasted-image').replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'pasted-image'
   const name = `${stem}${ext}`
   const dir = join(storeDir, 'attachments')
   const path = join(dir, `${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${name}`)
   try {
     await mkdir(dir, { recursive: true })
-    await writeFile(path, buffer)
+    await writeFile(path, buffer, { flag: 'wx', mode: 0o600 })
     return { ok: true, path, name }
   } catch {
     return { ok: false, error: 'Could not save the image attachment.' }

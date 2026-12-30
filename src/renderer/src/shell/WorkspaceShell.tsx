@@ -22,6 +22,7 @@ import {
   saveAutomations,
   type Automation,
   type ThemeChoice,
+  type WorkspaceSettings,
   type WorkspaceEngineSettings,
   type WorkspaceSearchResult,
   type WorkspaceSession,
@@ -65,6 +66,8 @@ interface DeskHostProps {
   onRulesChange(rules: PermissionRule[]): void
   /** This project's engine settings, pushed to the sidecar on change (Phase 8). */
   engine: EngineSettings
+  modelContext: Record<string, number>
+  modelCompatibility: WorkspaceSettings['modelCompatibility']
   onCapabilitiesReady(inspect: () => Promise<EngineReport | null>): void
   /** The desk answers with its catalog at session start and after every settings.update. */
   onCapabilities(report: EngineReport | null): void
@@ -88,6 +91,8 @@ function DeskHost({
   rules,
   onRulesChange,
   engine,
+  modelContext,
+  modelCompatibility,
   onCapabilitiesReady,
   onCapabilities,
   onOpenPermissions,
@@ -151,6 +156,8 @@ function DeskHost({
       rules={rules}
       onRulesChange={onRulesChange}
       engine={engine}
+      modelContext={modelContext}
+      modelCompatibility={modelCompatibility}
       onCapabilitiesReady={onCapabilitiesReady}
       onOpenPermissions={onOpenPermissions}
       onBlocked={onBlocked}
@@ -1035,6 +1042,8 @@ export function WorkspaceShell() {
             onReviewWorktree={() => setReviewSessionId(activeSession.id)}
             rules={projectRules}
             engine={engineSettingsFrom(engineSettings)}
+            modelContext={ws.settings.modelContext}
+            modelCompatibility={ws.settings.modelCompatibility}
             onCapabilitiesReady={handleCapabilitiesReady}
             onCapabilities={setReport}
             onRulesChange={(next) => void saveRules(rulesRoot, next)}
@@ -1118,6 +1127,7 @@ export function WorkspaceShell() {
         onAutomationsChange={setAutomations}
         onRunAutomation={runAutomationNow}
         onModelContext={(modelId, tokens) => void controller.setModelContext(modelId, tokens)}
+        onModelCompatibility={(modelId, compatibility) => void controller.setModelCompatibility(modelId, compatibility)}
         onOpenPermissions={() => {
           setSettingsOpen(false)
           setPermissionsOpen(true)

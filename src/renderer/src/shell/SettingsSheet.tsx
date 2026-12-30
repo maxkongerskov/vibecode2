@@ -3,7 +3,12 @@
 // engine; Appearance and Shortcuts are the desk itself. Engine edits land in VibeCode2's own
 // store and are pushed to the running session — the sheet never writes an engine file itself.
 import { useEffect, useMemo, useState, type JSX } from 'react'
-import { isCloudBackendKind, type BackendKind, type EngineReport } from '@modules/protocol'
+import {
+  isCloudBackendKind,
+  type BackendKind,
+  type EngineReport,
+  type ProviderCompatibility
+} from '@modules/protocol'
 import { Badge, Button, Sheet, Switch, useToast } from '@modules/design-system'
 import {
   BACKEND_CHOICES,
@@ -15,6 +20,8 @@ import {
   engineSettingsSummary,
   probeBackend,
   saveApiKey,
+  searchSettings,
+  type DeskModelProfile,
   type DeskProbe,
   type ThemeChoice,
   type WorkspaceEngineSettings,
@@ -76,6 +83,8 @@ export interface SettingsSheetProps {
   onAutomationsChange?(tasks: import('@modules/session').Automation[]): void
   onRunAutomation?(task: import('@modules/session').Automation): void
   onModelContext(modelId: string, tokens: number | null): void
+  /** Save or clear compatibility overrides for one model. */
+  onModelCompatibility?(modelId: string, compatibility: ProviderCompatibility | null): void
   onOpenPermissions(): void
   onClearBrowse(projectRoot: string): void
 }
@@ -184,6 +193,7 @@ export function SettingsSheet({
   onAutomationsChange,
   onRunAutomation,
   onModelContext,
+  onModelCompatibility,
   onOpenPermissions,
   onClearBrowse
 }: SettingsSheetProps) {
@@ -199,6 +209,7 @@ export function SettingsSheet({
   const [keyKinds, setKeyKinds] = useState<BackendKind[]>([])
   const [keyDraft, setKeyDraft] = useState('')
   const [keyBusy, setKeyBusy] = useState(false)
+  const [settingQuery, setSettingQuery] = useState('')
   const hasKey = keyKinds.includes(backend.kind)
   const panelProps = {
     settings: engine,
@@ -297,6 +308,8 @@ export function SettingsSheet({
         supportsVision?: boolean
         family?: string
         quantization?: string
+        runtime?: string
+        profile?: DeskModelProfile
       }
     >()
     for (const model of probe?.models ?? []) {
@@ -309,7 +322,9 @@ export function SettingsSheet({
         supportsThinking: model.supportsThinking,
         supportsVision: model.supportsVision,
         family: model.family,
-        quantization: model.quantization
+        quantization: model.quantization,
+        runtime: model.runtime,
+        profile: model.profile
       })
     }
     // Models you already vouched for a window for stay listed even before a probe.
@@ -318,6 +333,8 @@ export function SettingsSheet({
     }
     return [...seen.values()].sort((a, b) => (a.label < b.label ? -1 : 1))
   }, [probe, settings.modelContext])
+
+  const searchHits = useMemo(() => searchSettings(settingQuery), [settingQuery])
 
   const meta = GROUPS.find((entry) => entry.id === group)
   const scoped = meta?.needsProject === true && projectRoot !== ''
@@ -522,54 +539,206 @@ export function SettingsSheet({
               Fill one in when you know what the model was trained with — the
               desk never guesses a window to make a number appear.
             </p>
+            {probe?.stale ? (
+              <p className="vc-settings__note" data-testid="probe-stale">
+                The endpoint is unreachable; showing the last good model list from{' '}
+                {new Date(probe.cachedAt ?? probe.probedAt).toLocaleString()}.
+              </p>
+            ) : null}
             {models.length === 0 ? (
               <p className="vc-engine__empty">
                 No models listed yet. Run a check on the Connection group and
                 the endpoint&apos;s models appear here.
               </p>
             ) : (
-              models.map((model) => (
-                <div
-                  className="vc-engine__row"
-                  key={model.id}
-                  data-testid="model-row"
-                >
-                  <div className="vc-engine__rowtext">
-                    <span className="vc-engine__rowlabel">{model.label}</span>
-                    <span className="vc-engine__rowsub">
-                      <code>{model.id}</code>
-                      {model.parameterCountB
-                        ? ` · ${model.parameterCountB}B`
-                        : ''}
-                      {model.quantization ? ` · ${model.quantization}` : ''}
-                      {model.family ? ` · ${model.family}` : ''}
-                      {model.supportsThinking ? ' · reasoning' : ''}
-                      {model.supportsVision ? ' · vision' : ''}
-                      {model.supportsTools === false
-                        ? ' · no tool calling'
-                        : ''}
-                    </span>
-                  </div>
-                  <input
-                    className="vc-engine__number"
-                    inputMode="numeric"
-                    aria-label={`Context window for ${model.label}`}
-                    placeholder={
-                      model.contextLength
-                        ? String(model.contextLength)
-                        : 'tokens'
+              models.map((model) => {
+                const profile = model.profile
+                const compat = settings.modelCompatibility?.[model.id] ?? {}
+                const saveCompat = (patch: Partial<ProviderCompatibility>): void => {
+                  if (!onModelCompatibility) return
+                  const next: ProviderCompatibility = { ...compat, ...patch }
+                  for (const [key, value] of Object.entries(next)) {
+                    if (value === undefined || value === '') {
+                      delete (next as Record<string, unknown>)[key]
                     }
-                    value={settings.modelContext[model.id] ?? ''}
-                    onChange={(event) => {
-                      const raw = event.target.value.replace(/[^0-9]/g, '')
-                      onModelContext(
-                        model.id,
-                        raw.length === 0 ? null : Number(raw)
-                      )
-                    }}
-                  />
-                </div>
-              ))
+                  }
+                  onModelCompatibility(
+                    model.id,
+                    Object.keys(next).length > 0 ? next : null
+                  )
+                }
+                const hasCompat = Object.keys(compat).length > 0
+                return (
+                  <div className="vc-engine__modelcard" key={model.id} data-testid="model-row">
+                    <div className="vc-engine__row">
+                      <div className="vc-engine__rowtext">
+                        <span className="vc-engine__rowlabel">{model.label}</span>
+                        <span className="vc-engine__rowsub">
+                          <code>{model.id}</code>
+                          {model.parameterCountB
+                            ? ` · ${model.parameterCountB}B`
+                            : ''}
+                          {model.quantization ? ` · ${model.quantization}` : ''}
+                          {model.family ? ` · ${model.family}` : ''}
+                          {model.runtime ? ` · ${model.runtime}` : ''}
+                          {model.supportsThinking ? ' · reasoning' : ''}
+                          {model.supportsVision ? ' · vision' : ''}
+                          {model.supportsTools === false
+                            ? ' · no tool calling'
+                            : ''}
+                        </span>
+                        {profile ? (
+                          <span className="vc-engine__rowsub vc-settings__profilestats">
+                            {profile.contextLength
+                              ? `window ${profile.contextLength.toLocaleString()}`
+                              : ''}
+                            {profile.maxOutputTokens
+                              ? ` · max out ${profile.maxOutputTokens.toLocaleString()}`
+                              : ''}
+                            {profile.reasoning
+                              ? ` · effort ${profile.reasoning.levels.join('/')} (default ${profile.reasoning.defaultLevel})`
+                              : ''}
+                            {profile.promptStrategy
+                              ? ` · strategy ${profile.promptStrategy}`
+                              : ''}
+                            {profile.source ? ` · source ${profile.source}` : ''}
+                          </span>
+                        ) : null}
+                      </div>
+                      <input
+                        className="vc-engine__number"
+                        inputMode="numeric"
+                        aria-label={`Context window for ${model.label}`}
+                        placeholder={
+                          model.contextLength
+                            ? String(model.contextLength)
+                            : 'tokens'
+                        }
+                        value={settings.modelContext[model.id] ?? ''}
+                        onChange={(event) => {
+                          const raw = event.target.value.replace(/[^0-9]/g, '')
+                          onModelContext(
+                            model.id,
+                            raw.length === 0 ? null : Number(raw)
+                          )
+                        }}
+                      />
+                    </div>
+                    <details className="vc-settings__compat" data-testid="model-compatibility">
+                      <summary>
+                        Compatibility overrides
+                        {hasCompat ? ' · custom' : ' · automatic'}
+                      </summary>
+                      <div className="vc-settings__compatgrid">
+                        <label className="vc-settings__compatfield">
+                          <span>Max tokens field</span>
+                          <select
+                            value={compat.maxTokensField ?? ''}
+                            onChange={(event) =>
+                              saveCompat({
+                                maxTokensField:
+                                  event.target.value === ''
+                                    ? undefined
+                                    : (event.target.value as 'max_tokens' | 'max_completion_tokens')
+                              })
+                            }
+                          >
+                            <option value="">Automatic</option>
+                            <option value="max_tokens">max_tokens</option>
+                            <option value="max_completion_tokens">max_completion_tokens</option>
+                          </select>
+                        </label>
+                        <label className="vc-settings__compatfield">
+                          <span>Reasoning replay field</span>
+                          <input
+                            value={compat.reasoningField ?? ''}
+                            placeholder="Automatic"
+                            spellCheck={false}
+                            onChange={(event) => {
+                              const cleaned = event.target.value.replace(/[^A-Za-z0-9_]/g, '')
+                              saveCompat({ reasoningField: cleaned || undefined })
+                            }}
+                          />
+                        </label>
+                        <label className="vc-settings__compatfield">
+                          <span>Prompt cache format</span>
+                          <select
+                            value={compat.cacheFormat ?? ''}
+                            onChange={(event) =>
+                              saveCompat({
+                                cacheFormat:
+                                  event.target.value === ''
+                                    ? undefined
+                                    : (event.target.value as 'anthropic' | 'alibaba')
+                              })
+                            }
+                          >
+                            <option value="">Automatic</option>
+                            <option value="anthropic">anthropic</option>
+                            <option value="alibaba">alibaba</option>
+                          </select>
+                        </label>
+                        <label className="vc-settings__compatfield">
+                          <span>Media input</span>
+                          <select
+                            value={compat.mediaInput ?? ''}
+                            onChange={(event) =>
+                              saveCompat({
+                                mediaInput:
+                                  event.target.value === ''
+                                    ? undefined
+                                    : (event.target.value as 'assets' | 'state' | 'root')
+                              })
+                            }
+                          >
+                            <option value="">Automatic</option>
+                            <option value="assets">assets</option>
+                            <option value="state">state</option>
+                            <option value="root">root</option>
+                          </select>
+                        </label>
+                      </div>
+                      <div className="vc-settings__compatflags">
+                        {([
+                          ['streamUsage', 'Stream usage'],
+                          ['requireReasoning', 'Require reasoning'],
+                          ['requireAssistantAfterTool', 'Assistant after tool'],
+                          ['requireFinishReason', 'Require finish reason'],
+                          ['supportsPromptCacheKey', 'Prompt cache key'],
+                          ['requireSignature', 'Require signature'],
+                          ['supportsEffortUpdates', 'Effort updates'],
+                          ['supportsSystemUpdates', 'System updates']
+                        ] as const).map(([key, label]) => (
+                          <label key={key} className="vc-settings__compatflag">
+                            <input
+                              type="checkbox"
+                              checked={compat[key] === true}
+                              onChange={(event) =>
+                                saveCompat({ [key]: event.target.checked || undefined })
+                              }
+                            />
+                            <span>{label}</span>
+                          </label>
+                        ))}
+                      </div>
+                      {hasCompat && onModelCompatibility ? (
+                        <Button
+                          size="sm"
+                          variant="quiet"
+                          onClick={() => onModelCompatibility(model.id, null)}
+                          data-testid="model-compatibility-reset"
+                        >
+                          Reset to automatic
+                        </Button>
+                      ) : null}
+                      <p className="vc-settings__note">
+                        Automatic defaults are detected from the provider and model family.
+                        Overrides apply the next time this chat connects.
+                      </p>
+                    </details>
+                  </div>
+                )
+              })
             )}
           </>
         )
@@ -724,7 +893,61 @@ export function SettingsSheet({
         data-group={group}
       >
         <nav className="vc-settings__rail" aria-label="Settings groups">
-          {GROUPS.map((entry) => (
+          <div className="vc-settings__searchwrap">
+            <input
+              className="vc-settings__search"
+              type="search"
+              value={settingQuery}
+              placeholder="Search settings"
+              aria-label="Search settings"
+              data-testid="settings-search"
+              onChange={(event) => setSettingQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && searchHits.length > 0) {
+                  event.preventDefault()
+                  setGroup(searchHits[0].group as SettingsGroup)
+                  setSettingQuery('')
+                } else if (event.key === 'Escape' && settingQuery) {
+                  event.stopPropagation()
+                  setSettingQuery('')
+                }
+              }}
+            />
+            {settingQuery.trim() ? (
+              <div
+                className="vc-settings__searchresults"
+                role="listbox"
+                aria-label="Matching settings"
+                data-testid="settings-search-results"
+              >
+                {searchHits.length === 0 ? (
+                  <p className="vc-settings__searchempty">No matching settings</p>
+                ) : (
+                  searchHits.map((hit) => (
+                    <button
+                      key={`${hit.group}:${hit.label}`}
+                      type="button"
+                      role="option"
+                      aria-selected={false}
+                      className="vc-settings__searchresult"
+                      data-testid="settings-search-result"
+                      data-group={hit.group}
+                      onClick={() => {
+                        setGroup(hit.group as SettingsGroup)
+                        setSettingQuery('')
+                      }}
+                    >
+                      <span className="vc-settings__searchresult-label">{hit.label}</span>
+                      <span className="vc-settings__searchresult-group">
+                        {GROUPS.find((entry) => entry.id === hit.group)?.label ?? hit.group}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            ) : null}
+          </div>
+          {(settingQuery.trim() ? GROUPS.filter((entry) => searchHits.some((hit) => hit.group === entry.id)) : GROUPS).map((entry) => (
             <button
               key={entry.id}
               type="button"

@@ -17,7 +17,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "lint": "eslint src tests",
     "test": "vitest run",
-    "check": "npm run protocol:check && npm run typecheck && npm run lint && npm run test",
+    "check": "npm run protocol:check && npm run catalog:check && npm run typecheck && npm run lint && npm run test",
     "protocol:gen": "node scripts/codegen-protocol.mjs",
     "protocol:check": "node scripts/codegen-protocol.mjs --check",
     "sidecar:build": "swift build --package-path sidecar",
@@ -38,7 +38,9 @@
     "smoke:live": "node scripts/smoke-live.mjs",
     "smoke:parity": "node scripts/smoke-parity.mjs",
     "bench": "node scripts/benchmark/run.mjs",
-    "bench:cross-agent": "node scripts/benchmark/cross-agent.mjs"
+    "bench:cross-agent": "node scripts/benchmark/cross-agent.mjs",
+    "catalog:gen": "node scripts/model-catalog.mjs",
+    "catalog:check": "node scripts/model-catalog.mjs --check"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

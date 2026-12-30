@@ -3,7 +3,11 @@
 // advertised metadata with AgentCore's ModelContextLengthResolver rules — never invents
 // a window when the server and the catalog both say nothing.
 import { CLOUD_PROVIDERS, validateBackendURL, type BackendKind } from '@modules/protocol'
-import { catalogContextLength, lookupModelCatalog } from './model-catalog'
+import {
+  catalogContextLength,
+  lookupModelCatalog,
+  type ModelCatalogProfile
+} from './model-catalog'
 
 export interface BackendDefaults {
   kind: BackendKind
@@ -39,6 +43,10 @@ export interface ProbedModel {
   supportsVision?: boolean
   family?: string
   quantization?: string
+  /** Runtime hint discovered from the server's model metadata (e.g. "vllm"). */
+  runtime?: string
+  /** Detailed models.dev-style capability profile (catalog + runtime). */
+  profile?: ModelCatalogProfile
 }
 
 export interface ModelsProbe {
@@ -49,6 +57,10 @@ export interface ModelsProbe {
   latencyMs: number
   probedAt: number
   error?: string
+  /** True when an outage fell back to the last-good model inventory. */
+  stale?: boolean
+  /** Timestamp of the cached inventory when `stale` is true. */
+  cachedAt?: number
 }
 
 export interface ProbeOptions {
@@ -144,6 +156,25 @@ function applyCatalogDefaults(model: ProbedModel): void {
   if (model.family === undefined && catalog.family !== undefined) {
     model.family = catalog.family
   }
+  // Merge runtime-known fields over the catalog profile so the UI can show detailed
+  // limits/reasoning/sampling metadata. Never expose undefined catalog fields.
+  model.profile = {
+    ...catalog,
+    ...(model.contextLength !== undefined ? { contextLength: model.contextLength } : {}),
+    ...(model.parameterCountB !== undefined ? { parameterCountB: model.parameterCountB } : {}),
+    ...(model.supportsTools !== undefined ? { supportsTools: model.supportsTools } : {}),
+    ...(model.supportsThinking !== undefined ? { supportsThinking: model.supportsThinking } : {}),
+    ...(model.supportsVision !== undefined ? { supportsVision: model.supportsVision } : {}),
+    ...(model.family !== undefined ? { family: model.family } : {}),
+    ...(model.quantization !== undefined ? { quantization: model.quantization } : {})
+  }
+}
+
+/** Embedding-only models are never useful in the chat picker, regardless of runtime. */
+export function isEmbeddingModelId(modelId: string): boolean {
+  const id = modelId.trim().toLowerCase()
+  if (!id) return false
+  return /(^|[-_/.])(embed|embedding|embeddings|nomic-embed|text-embed|bge-|e5-|gte-|snowflake-arctic-embed)/.test(id)
 }
 
 /** API-advertised value first; catalog known only when the server sent nothing. */
@@ -167,7 +198,7 @@ export function parseModelsResponse(json: unknown): ProbedModel[] {
     const rawId = item['id']
     if (typeof rawId !== 'string') continue
     const id = rawId.trim()
-    if (!id || seen.has(id)) continue
+    if (!id || seen.has(id) || isEmbeddingModelId(id)) continue
     seen.add(id)
     const name = item['name'] ?? item['display_name'] ?? item['displayName']
     const contextLength = resolveContextLength(id, advertisedContextLength(item))
@@ -175,6 +206,7 @@ export function parseModelsResponse(json: unknown): ProbedModel[] {
     const tools = item['supports_tools'] ?? item['supportsTools']
     const thinking = item['supports_thinking'] ?? item['supportsThinking']
     const vision = item['supports_vision'] ?? item['supportsVision']
+    const owner = typeof item['owned_by'] === 'string' ? item['owned_by'].trim() : ''
     const model: ProbedModel = { id }
     if (typeof name === 'string' && name.trim() && name.trim() !== id) model.displayName = name.trim()
     if (contextLength !== undefined) model.contextLength = contextLength
@@ -182,6 +214,11 @@ export function parseModelsResponse(json: unknown): ProbedModel[] {
     if (typeof tools === 'boolean') model.supportsTools = tools
     if (typeof thinking === 'boolean') model.supportsThinking = thinking
     if (typeof vision === 'boolean') model.supportsVision = vision
+    if (owner === 'vllm' || item['max_model_len'] !== undefined) {
+      model.runtime = 'vllm'
+    } else if (owner) {
+      model.runtime = owner
+    }
     applyCatalogDefaults(model)
     models.push(model)
   }
@@ -517,6 +554,109 @@ async function refusalMessage(response: Response): Promise<string> {
   return ''
 }
 
+/** Check a small health endpoint without requiring a JSON body (vLLM returns 200/empty). */
+async function fetchOk(
+  fetchImpl: typeof fetch,
+  url: string,
+  headers: Record<string, string>,
+  timeoutMs: number
+): Promise<boolean> {
+  try {
+    const response = await fetchImpl(url, {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+      redirect: 'error'
+    })
+    return response.ok
+  } catch {
+    return false
+  }
+}
+
+/** vLLM discovery: `/health` + `/version` confirms the runtime; `/v1/models` supplies limits. */
+async function enrichVllm(
+  baseURL: string,
+  models: ProbedModel[],
+  fetchImpl: typeof fetch,
+  headers: Record<string, string>,
+  timeoutMs: number
+): Promise<ProbedModel[]> {
+  const root = nativeRoot(baseURL)
+  const nativeTimeout = Math.min(timeoutMs, 4000)
+  if (!(await fetchOk(fetchImpl, `${root}/health`, headers, nativeTimeout))) return models
+  const versionJson = await fetchJson(fetchImpl, `${root}/version`, headers, nativeTimeout)
+  const version = versionJson && typeof versionJson === 'object' && !Array.isArray(versionJson)
+    ? (versionJson as Record<string, unknown>)['version']
+    : undefined
+  if (typeof version !== 'string' || !/^\d+\.\d+/.test(version.trim())) return models
+  for (const model of models) {
+    if (model.runtime === undefined) model.runtime = 'vllm'
+    if (model.profile && model.profile.runtime === undefined) model.profile.runtime = 'vllm'
+  }
+  return models
+}
+
+interface CachedInventory {
+  probe: ModelsProbe
+  at: number
+}
+
+const inventoryCache = new Map<string, CachedInventory>()
+export interface ModelCachePolicy {
+  /** How long a successful probe is served without re-fetching. */
+  freshTtlMs?: number
+  /** How long a last-good inventory may be shown during an outage. */
+  staleTtlMs?: number
+  /** Skip the fresh cache entry (explicit Refresh). */
+  refresh?: boolean
+  now?: number
+}
+
+export function resetModelInventoryCache(): void {
+  inventoryCache.clear()
+}
+
+/**
+ * Probe models with a last-good inventory cache. A fresh success is reused for
+ * `freshTtlMs`; on an outage the last good model list is preserved with
+ * `{ ok: false, stale: true, cachedAt, error }` so the picker does not go blank.
+ */
+export async function probeModelsCached(
+  rawBaseURL: string,
+  options: ProbeOptions = {},
+  policy: ModelCachePolicy = {}
+): Promise<ModelsProbe> {
+  const now = policy.now ?? Date.now()
+  const freshTtlMs = policy.freshTtlMs ?? 30_000
+  const staleTtlMs = policy.staleTtlMs ?? 24 * 60 * 60 * 1000
+  const verdict = validateBackendURL(rawBaseURL, options.kind)
+  const baseURL = verdict.baseURL ?? rawBaseURL
+  const key = `${options.kind ?? ''}\0${baseURL}\0${options.apiKey?.trim() ? 'keyed' : 'bare'}`
+  const cached = inventoryCache.get(key)
+  if (!policy.refresh && cached && now - cached.at <= freshTtlMs) {
+    return { ...cached.probe, probedAt: now }
+  }
+  const fresh = await probeModels(rawBaseURL, options)
+  if (fresh.ok) {
+    inventoryCache.set(key, { probe: fresh, at: now })
+    return fresh
+  }
+  if (cached && now - cached.at <= staleTtlMs) {
+    return {
+      ...cached.probe,
+      ok: false,
+      models: cached.probe.models,
+      latencyMs: fresh.latencyMs,
+      probedAt: fresh.probedAt,
+      error: fresh.error,
+      stale: true,
+      cachedAt: cached.at
+    }
+  }
+  return fresh
+}
+
 /** Connection test: GET {baseURL}/models with a short timeout; never throws. */
 export async function probeModels(rawBaseURL: string, options: ProbeOptions = {}): Promise<ModelsProbe> {
   const probedAt = Date.now()
@@ -567,6 +707,8 @@ export async function probeModels(rawBaseURL: string, options: ProbeOptions = {}
       models = await enrichLmStudio(baseURL, models, fetchImpl, headers, timeoutMs)
     } else if (options.kind === 'ollama') {
       models = await enrichOllama(baseURL, models, fetchImpl, headers, timeoutMs)
+    } else if (options.kind === 'custom' && models.length > 0) {
+      models = await enrichVllm(baseURL, models, fetchImpl, headers, timeoutMs)
     }
     return { ok: true, baseURL, models, latencyMs, probedAt }
   } catch (error) {

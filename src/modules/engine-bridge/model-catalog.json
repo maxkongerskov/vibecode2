@@ -1,0 +1,964 @@
+{
+  "version": "2026-12-30",
+  "source": "VibeCode2 builtin-curated models.dev-style profile (offline, no telemetry)",
+  "schemaVersion": 2,
+  "models": [
+    {
+      "id": "qwen3-coder-next",
+      "source": "builtin-curated",
+      "aliases": [
+        "qwen3-coder-next-instruct"
+      ],
+      "family": "qwen",
+      "contextLength": 262144,
+      "maxInputTokens": 262144,
+      "maxOutputTokens": 32768,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultLevel": "medium",
+        "minBudgetTokens": 1024,
+        "maxBudgetTokens": 32768
+      },
+      "sampling": {
+        "temperature": 0.2,
+        "topP": 0.9
+      },
+      "promptStrategy": "literal-tool-calls-verify",
+      "quantizationNotes": "Q4_K_M+ recommended for tool argument fidelity"
+    },
+    {
+      "id": "qwen3-coder-30b-a3b-instruct",
+      "source": "builtin-curated",
+      "family": "qwen",
+      "contextLength": 262144,
+      "maxInputTokens": 262144,
+      "maxOutputTokens": 32768,
+      "parameterCountB": 30,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultLevel": "medium",
+        "minBudgetTokens": 1024,
+        "maxBudgetTokens": 32768
+      },
+      "sampling": {
+        "temperature": 0.2,
+        "topP": 0.9
+      },
+      "promptStrategy": "literal-tool-calls-verify"
+    },
+    {
+      "id": "qwen3-coder-480b-a35b-instruct",
+      "source": "builtin-curated",
+      "family": "qwen",
+      "contextLength": 262144,
+      "maxInputTokens": 262144,
+      "maxOutputTokens": 32768,
+      "parameterCountB": 480,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultLevel": "medium",
+        "minBudgetTokens": 1024,
+        "maxBudgetTokens": 32768
+      },
+      "sampling": {
+        "temperature": 0.2,
+        "topP": 0.9
+      },
+      "promptStrategy": "literal-tool-calls-verify"
+    },
+    {
+      "id": "qwen3-235b-a22b",
+      "source": "builtin-curated",
+      "family": "qwen",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 32768,
+      "parameterCountB": 235,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultLevel": "medium",
+        "minBudgetTokens": 1024,
+        "maxBudgetTokens": 32768
+      },
+      "promptStrategy": "brief-plan-then-verify"
+    },
+    {
+      "id": "qwen3-32b",
+      "source": "builtin-curated",
+      "family": "qwen",
+      "contextLength": 40960,
+      "maxInputTokens": 40960,
+      "maxOutputTokens": 16384,
+      "parameterCountB": 32,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultLevel": "medium",
+        "minBudgetTokens": 1024,
+        "maxBudgetTokens": 32768
+      },
+      "promptStrategy": "brief-plan-then-verify"
+    },
+    {
+      "id": "qwen3-8b",
+      "source": "builtin-curated",
+      "aliases": [
+        "qwen3:8b"
+      ],
+      "family": "qwen",
+      "contextLength": 40960,
+      "maxInputTokens": 40960,
+      "maxOutputTokens": 8192,
+      "parameterCountB": 8,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultLevel": "medium",
+        "minBudgetTokens": 1024,
+        "maxBudgetTokens": 32768
+      },
+      "sampling": {
+        "temperature": 0.3,
+        "topP": 0.9
+      },
+      "promptStrategy": "compact-literal"
+    },
+    {
+      "id": "qwen3-4b",
+      "source": "builtin-curated",
+      "family": "qwen",
+      "contextLength": 40960,
+      "maxInputTokens": 40960,
+      "maxOutputTokens": 8192,
+      "parameterCountB": 4,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultLevel": "medium",
+        "minBudgetTokens": 1024,
+        "maxBudgetTokens": 32768
+      },
+      "promptStrategy": "compact-literal"
+    },
+    {
+      "id": "qwq-32b",
+      "source": "builtin-curated",
+      "family": "qwen",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 16384,
+      "parameterCountB": 32,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultLevel": "high",
+        "minBudgetTokens": 1024,
+        "maxBudgetTokens": 32768
+      },
+      "promptStrategy": "reason-privately-verify"
+    },
+    {
+      "id": "qwen2.5-coder-32b-instruct",
+      "source": "builtin-curated",
+      "family": "qwen",
+      "contextLength": 32768,
+      "maxInputTokens": 32768,
+      "maxOutputTokens": 8192,
+      "parameterCountB": 32,
+      "supportsTools": true,
+      "sampling": {
+        "temperature": 0.2,
+        "topP": 0.9
+      },
+      "promptStrategy": "literal-tool-calls-verify"
+    },
+    {
+      "id": "qwen2.5-coder-7b-instruct",
+      "source": "builtin-curated",
+      "family": "qwen",
+      "contextLength": 32768,
+      "maxInputTokens": 32768,
+      "maxOutputTokens": 8192,
+      "parameterCountB": 7,
+      "supportsTools": true,
+      "sampling": {
+        "temperature": 0.2,
+        "topP": 0.9
+      },
+      "promptStrategy": "compact-literal"
+    },
+    {
+      "id": "qwen2.5-coder-3b-instruct",
+      "source": "builtin-curated",
+      "family": "qwen",
+      "contextLength": 32768,
+      "maxInputTokens": 32768,
+      "maxOutputTokens": 4096,
+      "parameterCountB": 3,
+      "supportsTools": true,
+      "promptStrategy": "compact-literal"
+    },
+    {
+      "id": "qwen3-vl-235b-a22b",
+      "source": "builtin-curated",
+      "family": "qwen",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 32768,
+      "parameterCountB": 235,
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultLevel": "medium",
+        "minBudgetTokens": 1024,
+        "maxBudgetTokens": 32768
+      },
+      "promptStrategy": "brief-plan-then-verify"
+    },
+    {
+      "id": "qwen3-vl-32b",
+      "source": "builtin-curated",
+      "family": "qwen",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 16384,
+      "parameterCountB": 32,
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultLevel": "medium",
+        "minBudgetTokens": 1024,
+        "maxBudgetTokens": 32768
+      },
+      "promptStrategy": "brief-plan-then-verify"
+    },
+    {
+      "id": "qwen2.5-vl-72b-instruct",
+      "source": "builtin-curated",
+      "family": "qwen",
+      "contextLength": 32768,
+      "maxInputTokens": 32768,
+      "maxOutputTokens": 8192,
+      "parameterCountB": 72,
+      "supportsTools": true,
+      "supportsVision": true,
+      "promptStrategy": "brief-plan-then-verify"
+    },
+    {
+      "id": "glm-5",
+      "source": "builtin-curated",
+      "aliases": [
+        "glm-5.2"
+      ],
+      "family": "glm",
+      "contextLength": 256000,
+      "maxInputTokens": 256000,
+      "maxOutputTokens": 32768,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "high",
+          "max"
+        ],
+        "defaultLevel": "high",
+        "minBudgetTokens": 2048,
+        "maxBudgetTokens": 65536
+      },
+      "promptStrategy": "decide-privately-literal-calls"
+    },
+    {
+      "id": "glm-4.7",
+      "source": "builtin-curated",
+      "family": "glm",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 16384,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "high",
+          "max"
+        ],
+        "defaultLevel": "high",
+        "minBudgetTokens": 2048,
+        "maxBudgetTokens": 32768
+      },
+      "promptStrategy": "decide-privately-literal-calls"
+    },
+    {
+      "id": "glm-4.6",
+      "source": "builtin-curated",
+      "family": "glm",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 16384,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "high",
+          "max"
+        ],
+        "defaultLevel": "high",
+        "minBudgetTokens": 2048,
+        "maxBudgetTokens": 32768
+      },
+      "promptStrategy": "decide-privately-literal-calls"
+    },
+    {
+      "id": "glm-4.5-air",
+      "source": "builtin-curated",
+      "family": "glm",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 16384,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "high",
+          "max"
+        ],
+        "defaultLevel": "high",
+        "minBudgetTokens": 2048,
+        "maxBudgetTokens": 32768
+      },
+      "promptStrategy": "compact-literal"
+    },
+    {
+      "id": "deepseek-v3.2",
+      "source": "builtin-curated",
+      "family": "deepseek",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 16384,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "high"
+        ],
+        "defaultLevel": "high",
+        "minBudgetTokens": 2048,
+        "maxBudgetTokens": 32768
+      },
+      "compatibility": {
+        "maxTokensField": "max_tokens",
+        "reasoningField": "reasoning_content",
+        "requireReasoning": true
+      },
+      "promptStrategy": "reason-privately-literal-calls"
+    },
+    {
+      "id": "deepseek-v3.1",
+      "source": "builtin-curated",
+      "family": "deepseek",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 16384,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "high"
+        ],
+        "defaultLevel": "high",
+        "minBudgetTokens": 2048,
+        "maxBudgetTokens": 32768
+      },
+      "compatibility": {
+        "maxTokensField": "max_tokens",
+        "reasoningField": "reasoning_content",
+        "requireReasoning": true
+      },
+      "promptStrategy": "reason-privately-literal-calls"
+    },
+    {
+      "id": "deepseek-r1",
+      "source": "builtin-curated",
+      "aliases": [
+        "deepseek-reasoner"
+      ],
+      "family": "deepseek",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 32768,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "high"
+        ],
+        "defaultLevel": "high",
+        "minBudgetTokens": 2048,
+        "maxBudgetTokens": 32768
+      },
+      "compatibility": {
+        "maxTokensField": "max_tokens",
+        "reasoningField": "reasoning_content",
+        "requireReasoning": true
+      },
+      "promptStrategy": "reason-privately-literal-calls"
+    },
+    {
+      "id": "deepseek-v2.5",
+      "source": "builtin-curated",
+      "family": "deepseek",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 8192,
+      "supportsTools": true,
+      "compatibility": {
+        "maxTokensField": "max_tokens",
+        "reasoningField": "reasoning_content",
+        "requireReasoning": true
+      },
+      "promptStrategy": "reason-privately-literal-calls"
+    },
+    {
+      "id": "gpt-oss-120b",
+      "source": "builtin-curated",
+      "family": "gpt-oss",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 32768,
+      "parameterCountB": 120,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": false,
+        "levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultLevel": "medium",
+        "minBudgetTokens": 2048,
+        "maxBudgetTokens": 32768
+      },
+      "promptStrategy": "concise-tool-calls-inspect-errors"
+    },
+    {
+      "id": "gpt-oss-20b",
+      "source": "builtin-curated",
+      "family": "gpt-oss",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 16384,
+      "parameterCountB": 20,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": false,
+        "levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultLevel": "medium",
+        "minBudgetTokens": 2048,
+        "maxBudgetTokens": 16384
+      },
+      "promptStrategy": "concise-tool-calls-inspect-errors"
+    },
+    {
+      "id": "llama-3.3-70b-instruct",
+      "source": "builtin-curated",
+      "family": "llama",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 8192,
+      "parameterCountB": 70,
+      "supportsTools": true,
+      "promptStrategy": "small-focused-steps"
+    },
+    {
+      "id": "llama-3.2-3b-instruct",
+      "source": "builtin-curated",
+      "aliases": [
+        "llama3.2:3b",
+        "llama3.2-3b"
+      ],
+      "family": "llama",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 4096,
+      "parameterCountB": 3.2,
+      "supportsTools": true,
+      "promptStrategy": "small-focused-steps"
+    },
+    {
+      "id": "llama-3.1-8b-instruct",
+      "source": "builtin-curated",
+      "family": "llama",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 8192,
+      "parameterCountB": 8,
+      "supportsTools": true,
+      "promptStrategy": "small-focused-steps"
+    },
+    {
+      "id": "gemma-4-26b-a4b",
+      "source": "builtin-curated",
+      "family": "gemma",
+      "contextLength": 262144,
+      "maxInputTokens": 262144,
+      "maxOutputTokens": 16384,
+      "parameterCountB": 26,
+      "supportsTools": true,
+      "supportsVision": true,
+      "promptStrategy": "short-explicit-verify"
+    },
+    {
+      "id": "gemma-3-27b-it",
+      "source": "builtin-curated",
+      "family": "gemma",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 8192,
+      "parameterCountB": 27,
+      "supportsTools": true,
+      "supportsVision": true,
+      "promptStrategy": "short-explicit-verify"
+    },
+    {
+      "id": "gemma-3-12b-it",
+      "source": "builtin-curated",
+      "family": "gemma",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 8192,
+      "parameterCountB": 12,
+      "supportsTools": true,
+      "supportsVision": true,
+      "promptStrategy": "short-explicit-verify"
+    },
+    {
+      "id": "gemma-3-4b-it",
+      "source": "builtin-curated",
+      "family": "gemma",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 4096,
+      "parameterCountB": 4,
+      "supportsTools": true,
+      "supportsVision": true,
+      "promptStrategy": "short-explicit-verify"
+    },
+    {
+      "id": "mistral-large-latest",
+      "source": "builtin-curated",
+      "family": "mistral",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 16384,
+      "supportsTools": true,
+      "promptStrategy": "literal-bounded-verify"
+    },
+    {
+      "id": "devstral-small",
+      "source": "builtin-curated",
+      "family": "mistral",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 16384,
+      "supportsTools": true,
+      "promptStrategy": "literal-bounded-verify"
+    },
+    {
+      "id": "magistral-small",
+      "source": "builtin-curated",
+      "family": "mistral",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 16384,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": false,
+        "levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultLevel": "medium",
+        "minBudgetTokens": 1024,
+        "maxBudgetTokens": 32768
+      },
+      "promptStrategy": "literal-bounded-verify"
+    },
+    {
+      "id": "phi-4",
+      "source": "builtin-curated",
+      "family": "phi",
+      "contextLength": 16384,
+      "maxInputTokens": 16384,
+      "maxOutputTokens": 4096,
+      "parameterCountB": 14,
+      "supportsTools": true,
+      "promptStrategy": "one-focused-step-verify"
+    },
+    {
+      "id": "phi-4-mini-instruct",
+      "source": "builtin-curated",
+      "family": "phi",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 4096,
+      "parameterCountB": 3.8,
+      "supportsTools": true,
+      "promptStrategy": "one-focused-step-verify"
+    },
+    {
+      "id": "minimax-m2",
+      "source": "builtin-curated",
+      "family": "minimax",
+      "contextLength": 196608,
+      "maxInputTokens": 196608,
+      "maxOutputTokens": 32768,
+      "parameterCountB": 230,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultLevel": "medium",
+        "minBudgetTokens": 1024,
+        "maxBudgetTokens": 32768
+      },
+      "promptStrategy": "brief-plan-literal-calls"
+    },
+    {
+      "id": "minimax-m1",
+      "source": "builtin-curated",
+      "family": "minimax",
+      "contextLength": 196608,
+      "maxInputTokens": 196608,
+      "maxOutputTokens": 16384,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultLevel": "medium",
+        "minBudgetTokens": 1024,
+        "maxBudgetTokens": 32768
+      },
+      "promptStrategy": "brief-plan-literal-calls"
+    },
+    {
+      "id": "kimi-k2-instruct",
+      "source": "builtin-curated",
+      "family": "kimi",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 16384,
+      "supportsTools": true,
+      "compatibility": {
+        "maxTokensField": "max_tokens",
+        "reasoningField": "reasoning_content",
+        "requireReasoning": true
+      },
+      "promptStrategy": "compact-literal-verify"
+    },
+    {
+      "id": "kimi-k2-thinking",
+      "source": "builtin-curated",
+      "family": "kimi",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 16384,
+      "supportsTools": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultLevel": "medium",
+        "minBudgetTokens": 1024,
+        "maxBudgetTokens": 32768
+      },
+      "compatibility": {
+        "maxTokensField": "max_tokens",
+        "reasoningField": "reasoning_content",
+        "requireReasoning": true
+      },
+      "promptStrategy": "compact-literal-verify"
+    },
+    {
+      "id": "command-r-plus",
+      "source": "builtin-curated",
+      "family": "command",
+      "contextLength": 131072,
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 4096,
+      "supportsTools": true,
+      "promptStrategy": "explicit-steps-verify"
+    },
+    {
+      "id": "claude-sonnet-4-5",
+      "source": "builtin-curated",
+      "family": "claude",
+      "contextLength": 200000,
+      "maxInputTokens": 200000,
+      "maxOutputTokens": 64000,
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "low",
+          "medium",
+          "high",
+          "max"
+        ],
+        "defaultLevel": "high",
+        "minBudgetTokens": 2048,
+        "maxBudgetTokens": 32768
+      },
+      "promptStrategy": "batch-independent-reads-carry-edits-verify"
+    },
+    {
+      "id": "claude-opus-4-1",
+      "source": "builtin-curated",
+      "family": "claude",
+      "contextLength": 200000,
+      "maxInputTokens": 200000,
+      "maxOutputTokens": 32000,
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "low",
+          "medium",
+          "high",
+          "max"
+        ],
+        "defaultLevel": "high",
+        "minBudgetTokens": 2048,
+        "maxBudgetTokens": 32768
+      },
+      "promptStrategy": "batch-independent-reads-carry-edits-verify"
+    },
+    {
+      "id": "claude-haiku-4-5",
+      "source": "builtin-curated",
+      "family": "claude",
+      "contextLength": 200000,
+      "maxInputTokens": 200000,
+      "maxOutputTokens": 64000,
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": true,
+        "levels": [
+          "off",
+          "low",
+          "medium",
+          "high",
+          "max"
+        ],
+        "defaultLevel": "high",
+        "minBudgetTokens": 2048,
+        "maxBudgetTokens": 32768
+      },
+      "promptStrategy": "batch-independent-reads-carry-edits-verify"
+    },
+    {
+      "id": "gpt-5",
+      "source": "builtin-curated",
+      "family": "gpt",
+      "contextLength": 400000,
+      "maxInputTokens": 400000,
+      "maxOutputTokens": 128000,
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": false,
+        "levels": [
+          "low",
+          "medium",
+          "high",
+          "max"
+        ],
+        "defaultLevel": "medium",
+        "minBudgetTokens": 2048,
+        "maxBudgetTokens": 65536
+      },
+      "promptStrategy": "batch-independent-reads-carry-edits-verify"
+    },
+    {
+      "id": "gpt-5-codex",
+      "source": "builtin-curated",
+      "family": "gpt",
+      "contextLength": 400000,
+      "maxInputTokens": 400000,
+      "maxOutputTokens": 128000,
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": false,
+        "levels": [
+          "low",
+          "medium",
+          "high",
+          "max"
+        ],
+        "defaultLevel": "medium",
+        "minBudgetTokens": 2048,
+        "maxBudgetTokens": 65536
+      },
+      "promptStrategy": "batch-independent-reads-carry-edits-verify"
+    },
+    {
+      "id": "gpt-4.1",
+      "source": "builtin-curated",
+      "family": "gpt",
+      "contextLength": 1047576,
+      "maxInputTokens": 1047576,
+      "maxOutputTokens": 32768,
+      "supportsTools": true,
+      "supportsVision": true,
+      "promptStrategy": "batch-independent-reads-carry-edits-verify"
+    },
+    {
+      "id": "grok-4",
+      "source": "builtin-curated",
+      "family": "grok",
+      "contextLength": 256000,
+      "maxInputTokens": 256000,
+      "maxOutputTokens": 32768,
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsThinking": true,
+      "reasoning": {
+        "toggle": false,
+        "levels": [
+          "low",
+          "medium",
+          "high",
+          "max"
+        ],
+        "defaultLevel": "medium",
+        "minBudgetTokens": 2048,
+        "maxBudgetTokens": 65536
+      },
+      "promptStrategy": "literal-tool-calls-verify"
+    }
+  ]
+}

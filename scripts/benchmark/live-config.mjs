@@ -26,6 +26,7 @@ export const LOCAL_BACKEND_KINDS = ['ollama', 'unslothStudio', 'lmStudio', 'exo'
 // must match their named provider kind; local/LAN endpoints use `custom` or a local kind.
 export const CLOUD_BACKEND_HOSTS = {
   'api.openai.com': 'openai',
+  'api.anthropic.com': 'anthropic',
   'openrouter.ai': 'openrouter',
   'api.groq.com': 'groq',
   'api.deepseek.com': 'deepseek',

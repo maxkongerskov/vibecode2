@@ -12,6 +12,7 @@ import type {
   MCPServerTransport,
   MemorySettings as ProtocolMemorySettings,
   PermissionRule as ProtocolPermissionRule,
+  ProviderCompatibility,
   RuleKind
   } from '@modules/protocol'
 
@@ -85,6 +86,8 @@ export interface AppSettings {
   fontScale: FontScale
   /** Context window the user vouches for, per model id — the HUD never guesses one. */
   modelContext: Record<string, number>
+  /** User compatibility overrides per model id; absent means auto-detected defaults. */
+  modelCompatibility?: Record<string, ProviderCompatibility>
   /** Seatbelt sandbox for the engine sidecar (default on). */
   sandbox: boolean
   /** Opt-in to remote/cloud model providers; local servers only by default. */

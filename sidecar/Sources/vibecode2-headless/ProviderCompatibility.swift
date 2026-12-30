@@ -18,7 +18,7 @@ enum ProviderCompatibility {
         let combined = "\(metaFamily) \(id)"
         let isCloud: Bool = {
             switch kind {
-            case .openrouter, .openai, .groq, .deepseek, .xai, .mistral, .together, .fireworks, .google:
+            case .openrouter, .openai, .anthropic, .groq, .deepseek, .xai, .mistral, .together, .fireworks, .google:
                 return true
             default:
                 return false
@@ -66,6 +66,16 @@ enum ProviderCompatibility {
             if let requireReasoning = overrides.requireReasoning { compat.requireReasoning = requireReasoning }
             if let afterTool = overrides.requireAssistantAfterTool { compat.requireAssistantAfterTool = afterTool }
             if let finish = overrides.requireFinishReason { compat.requireFinishReason = finish }
+            if let cacheKey = overrides.supportsPromptCacheKey { compat.supportsPromptCacheKey = cacheKey }
+            if let cacheFormat = overrides.cacheFormat {
+                compat.cacheFormat = OpenAICompatibility.normalizedCacheFormat(cacheFormat)
+            }
+            if let signature = overrides.requireSignature { compat.requireSignature = signature }
+            if let effort = overrides.supportsEffortUpdates { compat.supportsEffortUpdates = effort }
+            if let system = overrides.supportsSystemUpdates { compat.supportsSystemUpdates = system }
+            if let media = overrides.mediaInput {
+                compat.mediaInput = OpenAICompatibility.normalizedMediaInput(media)
+            }
         }
         return compat
     }

@@ -45,11 +45,19 @@ export {
   type DeskCommand,
   type DeskCommandResult,
   type DeskExitInfo,
+  type DeskModelProfile,
   type DeskProbe,
   type DeskProbedModel,
   type DeskStartInput,
   type DeskStartResult
 } from './bridge'
+export {
+  SETTING_SEARCH_INDEX,
+  SETTINGS_GROUP_LABELS,
+  searchSettings,
+  type SettingSearchEntry,
+  type SettingsSearchGroup
+} from './settings-search'
 export { DeskView, type DeskRestore, type DeskViewProps, type DeskWorktreeView } from './DeskView'
 export { approvalDecisionFromRemote, patchDecisionFromRemote } from './remote-decision'
 export { acpStopReasonForOutcome } from './remote-outcome'

@@ -67,6 +67,7 @@ public enum ProtocolV0 {
         case custom = "custom"
         case openrouter = "openrouter"
         case openai = "openai"
+        case anthropic = "anthropic"
         case groq = "groq"
         case deepseek = "deepseek"
         case xai = "xai"
@@ -135,14 +136,26 @@ public enum ProtocolV0 {
         public var requireReasoning: Bool?
         public var requireAssistantAfterTool: Bool?
         public var requireFinishReason: Bool?
+        public var supportsPromptCacheKey: Bool?
+        public var requireSignature: Bool?
+        public var supportsEffortUpdates: Bool?
+        public var supportsSystemUpdates: Bool?
+        public var cacheFormat: String?
+        public var mediaInput: String?
 
-        public init(maxTokensField: String? = nil, streamUsage: Bool? = nil, reasoningField: String? = nil, requireReasoning: Bool? = nil, requireAssistantAfterTool: Bool? = nil, requireFinishReason: Bool? = nil) {
+        public init(maxTokensField: String? = nil, streamUsage: Bool? = nil, reasoningField: String? = nil, requireReasoning: Bool? = nil, requireAssistantAfterTool: Bool? = nil, requireFinishReason: Bool? = nil, supportsPromptCacheKey: Bool? = nil, requireSignature: Bool? = nil, supportsEffortUpdates: Bool? = nil, supportsSystemUpdates: Bool? = nil, cacheFormat: String? = nil, mediaInput: String? = nil) {
             self.maxTokensField = maxTokensField
             self.streamUsage = streamUsage
             self.reasoningField = reasoningField
             self.requireReasoning = requireReasoning
             self.requireAssistantAfterTool = requireAssistantAfterTool
             self.requireFinishReason = requireFinishReason
+            self.supportsPromptCacheKey = supportsPromptCacheKey
+            self.requireSignature = requireSignature
+            self.supportsEffortUpdates = supportsEffortUpdates
+            self.supportsSystemUpdates = supportsSystemUpdates
+            self.cacheFormat = cacheFormat
+            self.mediaInput = mediaInput
         }
     }
 

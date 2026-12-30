@@ -14,7 +14,10 @@ import {
   backendBaseURL,
   backendLabel,
   capabilityOf,
+  enrichModels,
+  modelSpec,
   parseDeskQuery,
+  searchSettings,
   type DeskBridge,
   type DeskCommand,
   type DeskCommandResult,
@@ -776,5 +779,55 @@ describe('DeskView (SSR)', () => {
     expect(markup).toContain('aria-label="Permission"')
     expect(markup).toContain('aria-label="Focus"')
     expect(markup).toContain('data-testid="desk-hint"')
+  })
+})
+
+describe('phase 3/4 user model overrides', () => {
+  it('applies context and compatibility overrides to the session model and probe cache metadata', async () => {
+    const models = enrichModels(
+      [
+        {
+          id: 'qwen3-8b',
+          contextLength: 40_960,
+          family: 'qwen',
+          supportsThinking: true,
+          profile: { family: 'qwen', contextLength: 40_960, maxOutputTokens: 8192 }
+        }
+      ],
+      {
+        modelContext: { 'qwen3-8b': 65_536 },
+        modelCompatibility: {
+          'qwen3-8b': { maxTokensField: 'max_completion_tokens', reasoningField: 'reasoning_content' }
+        }
+      }
+    )
+    expect(models[0]).toMatchObject({
+      contextLength: 65_536,
+      profile: {
+        contextLength: 65_536,
+        maxOutputTokens: 8192,
+        compatibility: { maxTokensField: 'max_completion_tokens', reasoningField: 'reasoning_content' }
+      }
+    })
+    expect(modelSpec(models[0])).toMatchObject({
+      id: 'qwen3-8b',
+      contextLength: 65_536,
+      compatibility: { maxTokensField: 'max_completion_tokens', reasoningField: 'reasoning_content' }
+    })
+    expect(modelSpec({ id: 'unknown-model', thinking: null })).toEqual({ id: 'unknown-model' })
+  })
+})
+
+describe('settings search', () => {
+  it('finds settings by function and label, including sandbox disable and model compatibility', () => {
+    expect(searchSettings('sandbox').map((hit) => hit.group)).toContain('connection')
+    expect(searchSettings('disable sandbox')[0]?.label).toBe('Sandbox engine sidecar')
+    expect(searchSettings('theme')[0]).toMatchObject({ group: 'appearance', label: 'Theme and text size' })
+    expect(searchSettings('api key')[0]?.group).toBe('connection')
+    expect(searchSettings('context compatibility')[0]?.group).toBe('models')
+    expect(searchSettings('permission rules')[0]?.group).toBe('permissions')
+    expect(searchSettings('permission').some((hit) => hit.group === 'permissions')).toBe(true)
+    expect(searchSettings('zzzz-no-match')).toEqual([])
+    expect(searchSettings('   ')).toEqual([])
   })
 })

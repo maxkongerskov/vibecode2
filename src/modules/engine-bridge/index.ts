@@ -15,13 +15,39 @@ export {
   parseModelsResponse,
   parseParameterCountB,
   probeModels,
+  probeModelsCached,
+  resetModelInventoryCache,
+  isEmbeddingModelId,
+  parseLmStudioV0Models,
+  parseLmStudioV1Models,
+  parseOllamaShow,
+  parseOllamaTags,
   resolveContextLength,
+  type ModelCachePolicy,
   type BackendDefaults,
   type ModelsProbe,
   type ProbeOptions,
   type ProbedModel
 } from './models'
-export { lookupModelCatalog, catalogContextLength, type ModelCatalogProfile } from './model-catalog'
+export {
+  lookupModelCatalog,
+  catalogContextLength,
+  normalizeCatalogModelId,
+  resolveModelProfile,
+  reasoningProfileProblem,
+  MODEL_CATALOG,
+  MODEL_CATALOG_FIXTURES,
+  MODEL_CATALOG_VERSION,
+  MODEL_CATALOG_SOURCE,
+  MODEL_CATALOG_SCHEMA_VERSION,
+  type ModelCatalogEntry,
+  type ModelCatalogProfile,
+  type ModelCompatibilityDefaults,
+  type ModelProfileResolution,
+  type ModelReasoningProfile,
+  type ModelRuntimeMetadata,
+  type ProfileSource
+} from './model-catalog'
 export { SidecarChannel, type RequestResult, type SidecarChannelOptions } from './sidecar'
 export {
   DirectSandboxRuntime,

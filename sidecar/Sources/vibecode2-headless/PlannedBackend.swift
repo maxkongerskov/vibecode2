@@ -8,6 +8,15 @@ struct PlannedBackend: InferenceBackend {
     let plan: ContextPlanner
     /// False when the model explicitly reports no tool calling; no tool schemas are sent.
     var allowTools = true
+    /// True for compact/tiny-window profiles: only core coding schemas (+ MCP namespaced tools).
+    var coreToolsOnly = false
+
+    static let coreToolNames: Set<String> = [
+        "tool_search", "read_file", "read_file_range", "write_file", "edit_file", "apply_patch",
+        "run_shell", "grep_code", "glob_files", "list_directory", "delete_file", "move_file",
+        "create_directory", "project_diagnostics", "execute_code", "ask_user", "load_skill",
+        "create_plan", "update_todo", "revise_plan"
+    ]
     var identifier: BackendIdentifier { base.identifier }
     func listModels() async throws -> [ModelDescriptor] { try await base.listModels() }
     func warmUp(model: ModelDescriptor) async throws { try await base.warmUp(model: model) }
@@ -44,12 +53,17 @@ struct PlannedBackend: InferenceBackend {
         let budget = plan.schemaBudget(system: system, pinned: required.reduce(0) { $0 + costs[$1] })
         let encoder = JSONEncoder()
         let priority = ["tool_search", "read_file", "grep_code", "edit_file", "write_file", "run_shell"]
-        let ranked = allowTools
-            ? request.tools.indices.sorted {
-                (priority.firstIndex(of: request.tools[$0].name) ?? priority.count) <
-                    (priority.firstIndex(of: request.tools[$1].name) ?? priority.count)
+        let candidates = allowTools
+            ? request.tools.indices.filter { index in
+                !coreToolsOnly
+                    || Self.coreToolNames.contains(request.tools[index].name)
+                    || request.tools[index].name.contains("__")
             }
             : []
+        let ranked = candidates.sorted {
+            (priority.firstIndex(of: request.tools[$0].name) ?? priority.count) <
+                (priority.firstIndex(of: request.tools[$1].name) ?? priority.count)
+        }
         var schemas = 0
         var included = Set<Int>()
         for i in ranked {

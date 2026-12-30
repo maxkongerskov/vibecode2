@@ -13,6 +13,7 @@ import type {
   ModelSpec,
   PatchDecision,
   PermissionRule,
+  ProviderCompatibility,
   ServerMessage,
   ThinkingEffort
 } from '@modules/protocol'
@@ -77,6 +78,8 @@ export interface ProbedModelView {
   supportsVision?: boolean
   family?: string
   quantization?: string
+  runtime?: string
+  profile?: Record<string, unknown>
 }
 
 export interface ModelsProbeView {
@@ -86,6 +89,8 @@ export interface ModelsProbeView {
   latencyMs: number
   probedAt: number
   error?: string
+  stale?: boolean
+  cachedAt?: number
 }
 
 export interface EngineExitInfo {
@@ -164,6 +169,7 @@ export interface AppSettingsView {
   theme: 'system' | 'light' | 'dark'
   fontScale?: 'small' | 'default' | 'large'
   modelContext?: Record<string, number>
+  modelCompatibility?: Record<string, ProviderCompatibility>
   sandbox?: boolean
   allowCloudProviders?: boolean
 }

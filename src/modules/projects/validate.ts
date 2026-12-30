@@ -10,6 +10,7 @@ import {
   type ComputerUseSettings,
   MAX_BROWSER_HOSTS,
   normalizedBrowserHost,
+  type ProviderCompatibility,
   redactSecrets,
   validateBackendURL
 } from '@modules/protocol'
@@ -46,6 +47,7 @@ const BACKEND_KINDS: readonly BackendKind[] = [
   'custom',
   'openrouter',
   'openai',
+  'anthropic',
   'groq',
   'deepseek',
   'xai',
@@ -282,9 +284,11 @@ export function sanitizeSettings(raw: unknown): AppSettings | null {
   if (raw.fontScale !== undefined && !FONT_SCALES.includes(raw.fontScale as FontScale)) return null
   const modelContext = sanitizeModelContext(raw.modelContext)
   if (modelContext === null) return null
+  const modelCompatibility = sanitizeModelCompatibility(raw.modelCompatibility)
+  if (modelCompatibility === null) return null
   if (raw.sandbox !== undefined && typeof raw.sandbox !== 'boolean') return null
   if (raw.allowCloudProviders !== undefined && typeof raw.allowCloudProviders !== 'boolean') return null
-  return {
+  const settings: AppSettings = {
     backend,
     theme: raw.theme as AppSettings['theme'],
     fontScale: (raw.fontScale as FontScale | undefined) ?? 'default',
@@ -292,6 +296,10 @@ export function sanitizeSettings(raw: unknown): AppSettings | null {
     sandbox: raw.sandbox === undefined ? true : raw.sandbox,
     allowCloudProviders: raw.allowCloudProviders === true
   }
+  if (modelCompatibility && Object.keys(modelCompatibility).length > 0) {
+    settings.modelCompatibility = modelCompatibility
+  }
+  return settings
 }
 
 /** Model id → a context window the user stated. Absent means "the desk does not know". */
@@ -303,6 +311,66 @@ export function sanitizeModelContext(raw: unknown): Record<string, number> | nul
     if (!key || key.length > 300) return null
     if (typeof value !== 'number' || !Number.isInteger(value) || value < 1024 || value > 100_000_000) return null
     out[key] = value
+  }
+  return out
+}
+
+const COMPAT_FLAGS = [
+  'streamUsage',
+  'requireReasoning',
+  'requireAssistantAfterTool',
+  'requireFinishReason',
+  'supportsPromptCacheKey',
+  'requireSignature',
+  'supportsEffortUpdates',
+  'supportsSystemUpdates'
+] as const
+
+/** One model's compatibility override (strict, mirrors engine-bridge validation). */
+export function sanitizeCompatibilityOverride(raw: unknown): ProviderCompatibility | null {
+  if (!isRecord(raw)) return null
+  const out: ProviderCompatibility = {}
+  if (raw.maxTokensField !== undefined) {
+    if (raw.maxTokensField !== 'max_tokens' && raw.maxTokensField !== 'max_completion_tokens') return null
+    out.maxTokensField = raw.maxTokensField
+  }
+  if (raw.reasoningField !== undefined) {
+    if (
+      typeof raw.reasoningField !== 'string' ||
+      !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(raw.reasoningField) ||
+      ['role', 'content', 'refusal', 'tool_calls'].includes(raw.reasoningField.toLowerCase())
+    ) {
+      return null
+    }
+    out.reasoningField = raw.reasoningField
+  }
+  if (raw.cacheFormat !== undefined) {
+    if (raw.cacheFormat !== 'anthropic' && raw.cacheFormat !== 'alibaba') return null
+    out.cacheFormat = raw.cacheFormat
+  }
+  if (raw.mediaInput !== undefined) {
+    if (raw.mediaInput !== 'assets' && raw.mediaInput !== 'state' && raw.mediaInput !== 'root') return null
+    out.mediaInput = raw.mediaInput
+  }
+  for (const flag of COMPAT_FLAGS) {
+    if (raw[flag] !== undefined) {
+      if (typeof raw[flag] !== 'boolean') return null
+      out[flag] = raw[flag] as boolean
+    }
+  }
+  return Object.keys(out).length > 0 ? out : null
+}
+
+/** Model id → compatibility override; absent/empty means no overrides. */
+export function sanitizeModelCompatibility(raw: unknown): Record<string, ProviderCompatibility> | undefined | null {
+  if (raw === undefined) return undefined
+  if (!isRecord(raw) || Object.keys(raw).length > 200) return null
+  const out: Record<string, ProviderCompatibility> = {}
+  for (const [key, value] of Object.entries(raw)) {
+    if (!key || key.length > 300) return null
+    const parsed = sanitizeCompatibilityOverride(value)
+    if (!parsed) return null
+    out[key] = parsed
   }
   return out
 }

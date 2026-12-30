@@ -13,9 +13,34 @@ import type {
   ModelSpec,
   PatchDecision,
   PermissionRule,
+  ProviderCompatibility,
   ServerMessage,
   ThinkingEffort
 } from '@modules/protocol'
+
+export interface DeskModelProfile {
+  family?: string
+  contextLength?: number
+  maxInputTokens?: number
+  maxOutputTokens?: number
+  parameterCountB?: number
+  supportsTools?: boolean
+  supportsThinking?: boolean
+  supportsVision?: boolean
+  reasoning?: {
+    toggle: boolean
+    levels: string[]
+    defaultLevel: string
+    minBudgetTokens?: number
+    maxBudgetTokens?: number
+  }
+  sampling?: { temperature?: number; topP?: number }
+  promptStrategy?: string
+  quantizationNotes?: string
+  compatibility?: ProviderCompatibility
+  source?: string
+  catalogVersion?: string
+}
 
 export interface DeskProbedModel {
   id: string
@@ -27,6 +52,8 @@ export interface DeskProbedModel {
   supportsVision?: boolean
   family?: string
   quantization?: string
+  runtime?: string
+  profile?: DeskModelProfile
 }
 
 export interface DeskProbe {
@@ -36,6 +63,8 @@ export interface DeskProbe {
   latencyMs: number
   probedAt: number
   error?: string
+  stale?: boolean
+  cachedAt?: number
 }
 
 export interface DeskStartInput {

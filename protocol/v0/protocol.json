@@ -47,6 +47,7 @@
       "custom",
       "openrouter",
       "openai",
+      "anthropic",
       "groq",
       "deepseek",
       "xai",
@@ -103,7 +104,13 @@
       "reasoningField?": "string",
       "requireReasoning?": "bool",
       "requireAssistantAfterTool?": "bool",
-      "requireFinishReason?": "bool"
+      "requireFinishReason?": "bool",
+      "supportsPromptCacheKey?": "bool",
+      "requireSignature?": "bool",
+      "supportsEffortUpdates?": "bool",
+      "supportsSystemUpdates?": "bool",
+      "cacheFormat?": "string",
+      "mediaInput?": "string"
     },
     "ModelSpec": {
       "id": "string",

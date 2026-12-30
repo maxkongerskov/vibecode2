@@ -9,7 +9,7 @@ import {
   type EngineStartInput,
   type EngineStartResult
 } from './host'
-import { probeModels, type ModelsProbe } from './models'
+import { probeModelsCached, type ModelsProbe } from './models'
 import { createSandboxRuntime, type SandboxRuntime, type SandboxRuntimeOptions } from './sandbox'
 
 export interface EngineSessionPoolOptions {
@@ -151,8 +151,8 @@ export class EngineSessionPool {
     this.disposeSandbox(chatKey)
   }
 
-  probe(baseURL: string, options?: { apiKey?: string; kind?: BackendKind }): Promise<ModelsProbe> {
-    return probeModels(baseURL, options)
+  probe(baseURL: string, options?: { apiKey?: string; kind?: BackendKind; refresh?: boolean }): Promise<ModelsProbe> {
+    return probeModelsCached(baseURL, options)
   }
 
   dispose(): void {

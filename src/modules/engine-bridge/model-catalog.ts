@@ -1,19 +1,100 @@
-// Local-model compatibility catalog. Runtime discovery (native Ollama / LM Studio metadata)
-// always wins; these known family entries fill gaps when a server omits context, parameter,
-// family or reasoning/vision metadata. Values are conservative — never invent a window for an
-// unknown model id.
+// Local-model compatibility catalog (schema v2, version 2026-12-30).
+// Source of truth: model-catalog.json. Runtime native metadata always wins, then an
+// explicit user override, then this catalog, then conservative heuristics. Values are
+// conservative and never invent a context window for an unknown model id.
+// A maintenance script validates the JSON and regenerates the Swift loader.
+import catalogData from './model-catalog.json'
+
+export type CatalogReasoningEffort = 'off' | 'low' | 'medium' | 'high' | 'max'
+
+export interface ModelReasoningProfile {
+  toggle: boolean
+  levels: CatalogReasoningEffort[]
+  defaultLevel: CatalogReasoningEffort
+  minBudgetTokens?: number
+  maxBudgetTokens?: number
+  field?: string
+}
+
+export interface ModelSamplingProfile {
+  temperature?: number
+  topP?: number
+}
+
+export interface ModelCompatibilityDefaults {
+  maxTokensField?: 'max_tokens' | 'max_completion_tokens'
+  streamUsage?: boolean
+  reasoningField?: string
+  requireReasoning?: boolean
+  requireAssistantAfterTool?: boolean
+  requireFinishReason?: boolean
+  supportsPromptCacheKey?: boolean
+  cacheFormat?: 'anthropic' | 'alibaba'
+  requireSignature?: boolean
+  supportsEffortUpdates?: boolean
+  supportsSystemUpdates?: boolean
+  mediaInput?: 'assets' | 'state' | 'root'
+}
 
 export interface ModelCatalogProfile {
   family?: string
   contextLength?: number
+  quantization?: string
+  runtime?: string
+  maxInputTokens?: number
+  maxOutputTokens?: number
   parameterCountB?: number
+  supportsTools?: boolean
   supportsThinking?: boolean
   supportsVision?: boolean
+  reasoning?: ModelReasoningProfile
+  sampling?: ModelSamplingProfile
+  promptStrategy?: string
+  quantizationNotes?: string
+  compatibility?: ModelCompatibilityDefaults
+  source?: string
+  catalogVersion?: string
 }
 
-interface CatalogRule {
-  pattern: RegExp
-  profile: ModelCatalogProfile
+export interface ModelCatalogEntry extends ModelCatalogProfile {
+  id: string
+  aliases?: string[]
+}
+
+interface CatalogFile {
+  version: string
+  source: string
+  schemaVersion: number
+  models: ModelCatalogEntry[]
+}
+
+const CATALOG = catalogData as unknown as CatalogFile
+
+export const MODEL_CATALOG_VERSION = CATALOG.version
+export const MODEL_CATALOG_SOURCE = CATALOG.source
+export const MODEL_CATALOG_SCHEMA_VERSION = CATALOG.schemaVersion
+export const MODEL_CATALOG: readonly ModelCatalogEntry[] = CATALOG.models
+
+/** Model ids used by the drift/fixture tests (all 48 curated entries). */
+export const MODEL_CATALOG_FIXTURES: readonly string[] = CATALOG.models.map((entry) => entry.id)
+
+const EFFORT_LEVELS: readonly CatalogReasoningEffort[] = ['off', 'low', 'medium', 'high', 'max']
+
+/** Normalize provider prefix, GGUF/Ollama suffixes, quant tags and instruction suffixes. */
+export function normalizeCatalogModelId(raw: string): string {
+  let id = raw.trim().toLowerCase()
+  if (id.includes('/')) id = id.slice(id.lastIndexOf('/') + 1)
+  id = id.replace(/\.(gguf|safetensors|bin|mlx)$/i, '')
+  id = id.replace(/:(latest)$/i, '')
+  id = id.replace(/:/g, '-')
+  id = id.replace(/-(gguf|mlx)$/i, '')
+  // Trailing quantization markers (`-q4_k_m`, `-iq3_xxs`, `-f16`, `-4bit`).
+  id = id.replace(/[-_](iq\d(?:_[a-z0-9]+)*|q\d(?:_[a-z0-9]+)*|f16|bf16|fp16|4bit|8bit)$/i, '')
+  id = id.replace(/-(instruct|it)$/i, '')
+  id = id.replace(/-20\d{2}[-_]?\d{2}[-_]?\d{2}$/i, '')
+  id = id.replace(/^gemma(\d)/i, 'gemma-$1')
+  id = id.replace(/^llama(\d)/i, 'llama-$1')
+  return id
 }
 
 function familyOf(id: string): string | undefined {
@@ -42,18 +123,23 @@ function parameterCountOf(id: string): number | undefined {
   return Number.isFinite(value) && value > 0 ? value : undefined
 }
 
-const RULES: CatalogRule[] = [
-  // Specific ids first so the generic family fallbacks never shadow them.
-  { pattern: /glm-?5(?:[.-]|$)|glm5/, profile: { family: 'glm', contextLength: 256_000, supportsThinking: true } },
-  { pattern: /qwen3-coder-next|qwen3\.6/, profile: { family: 'qwen', contextLength: 262_144, supportsThinking: true } },
-  { pattern: /qwen3-coder/, profile: { family: 'qwen', contextLength: 262_144, supportsThinking: true } },
+const EXACT_INDEX = new Map<string, ModelCatalogEntry>()
+for (const entry of CATALOG.models) {
+  EXACT_INDEX.set(normalizeCatalogModelId(entry.id), entry)
+  for (const alias of entry.aliases ?? []) {
+    EXACT_INDEX.set(normalizeCatalogModelId(alias), entry)
+  }
+}
+
+// Generic family fallbacks for ids older/newer than the curated table.
+const RULES: Array<{ pattern: RegExp; profile: ModelCatalogProfile }> = [
+  { pattern: /glm-?4\.[567]|glm-moe|glm_moe/, profile: { family: 'glm', contextLength: 131_072, supportsThinking: true } },
   { pattern: /qwen3-vl/, profile: { family: 'qwen', contextLength: 131_072, supportsThinking: true, supportsVision: true } },
   { pattern: /qwen2(?:\.5)?-vl/, profile: { family: 'qwen', contextLength: 32_768, supportsVision: true } },
   { pattern: /qwen3-instruct-2507/, profile: { family: 'qwen', contextLength: 40_960 } },
   { pattern: /qwen3/, profile: { family: 'qwen', contextLength: 40_960, supportsThinking: true } },
   { pattern: /qwq/, profile: { family: 'qwen', contextLength: 131_072, supportsThinking: true } },
   { pattern: /qwen2\.5/, profile: { family: 'qwen', contextLength: 32_768 } },
-  { pattern: /glm-4\.[567]|glm-moe|glm_moe/, profile: { family: 'glm', contextLength: 131_072, supportsThinking: true } },
   { pattern: /deepseek-r1|deepseek-reasoner|deepseek-v4/, profile: { family: 'deepseek', contextLength: 131_072, supportsThinking: true } },
   { pattern: /deepseek-v[23]/, profile: { family: 'deepseek', contextLength: 131_072 } },
   { pattern: /gpt[-_]?oss/, profile: { family: 'gpt-oss', contextLength: 131_072, supportsThinking: true } },
@@ -65,34 +151,163 @@ const RULES: CatalogRule[] = [
   { pattern: /mistral|mixtral|magistral|devstral/, profile: { family: 'mistral', contextLength: 131_072 } },
   { pattern: /phi-?4/, profile: { family: 'phi', contextLength: 16_384 } },
   { pattern: /pixtral|llava|minicpm-v|vision/, profile: { supportsVision: true } },
-  { pattern: /claude/, profile: { family: 'claude' } },
   { pattern: /grok/, profile: { family: 'grok', supportsThinking: true } },
   { pattern: /command-[ra]/, profile: { family: 'command', contextLength: 131_072 } }
 ]
 
-/** Look up known family metadata for a model id. Unknown ids return null. */
+/** Look up known model metadata for an id. Unknown ids return null. */
 export function lookupModelCatalog(modelId: string): ModelCatalogProfile | null {
-  const id = modelId.trim().toLowerCase()
+  const raw = modelId.trim()
+  if (!raw) return null
+  const id = normalizeCatalogModelId(raw)
   if (!id) return null
   const matched: ModelCatalogProfile = {}
   const seen = new Set<string>()
-  for (const rule of RULES) {
-    if (!rule.pattern.test(id)) continue
-    for (const [key, value] of Object.entries(rule.profile)) {
-      if (value === undefined || seen.has(key)) continue
+  const explicit = EXACT_INDEX.get(id)
+  const apply = (source: ModelCatalogProfile | undefined): void => {
+    if (!source) return
+    for (const [key, value] of Object.entries(source)) {
+      if (value === undefined || seen.has(key) || key === 'id' || key === 'aliases') continue
       ;(matched as Record<string, unknown>)[key] = value
       seen.add(key)
     }
+  }
+  apply(explicit)
+  for (const rule of RULES) {
+    if (!rule.pattern.test(id)) continue
+    apply(rule.profile)
   }
   if (Object.keys(matched).length === 0) return null
   const family = matched.family ?? familyOf(id)
   const params = parameterCountOf(id)
   if (family !== undefined) matched.family = family
-  if (params !== undefined) matched.parameterCountB = params
+  if (params !== undefined && matched.parameterCountB === undefined) matched.parameterCountB = params
+  matched.catalogVersion = MODEL_CATALOG_VERSION
   return matched
 }
 
 /** Conservative catalog context length for an id that omitted server metadata. */
 export function catalogContextLength(modelId: string): number | undefined {
   return lookupModelCatalog(modelId)?.contextLength
+}
+
+export type ProfileSource = 'runtime' | 'user' | 'catalog' | 'heuristic' | 'none'
+
+export interface ModelRuntimeMetadata {
+  contextLength?: number
+  maxInputTokens?: number
+  maxOutputTokens?: number
+  parameterCountB?: number
+  supportsTools?: boolean
+  supportsThinking?: boolean
+  supportsVision?: boolean
+  family?: string
+  quantization?: string
+}
+
+export interface ModelProfileResolution {
+  id: string
+  profile: ModelCatalogProfile
+  contextSource: ProfileSource
+  compatibilitySource: ProfileSource
+  reasoningSource: ProfileSource
+}
+
+/**
+ * Resolve the effective model profile with the blueprint precedence:
+ * runtime native metadata > explicit user override > catalog > conservative heuristics.
+ * Context length is never invented: unknown ids keep `contextLength` undefined.
+ */
+export function resolveModelProfile(input: {
+  id: string
+  runtime?: ModelRuntimeMetadata
+  userOverride?: ModelCatalogProfile
+}): ModelProfileResolution {
+  const catalog = lookupModelCatalog(input.id)
+  const runtime = input.runtime ?? {}
+  const user = input.userOverride ?? {}
+  const profile: ModelCatalogProfile = {}
+  const sources: Record<'contextLength' | 'compatibility' | 'reasoning', ProfileSource> = {
+    contextLength: 'none',
+    compatibility: 'none',
+    reasoning: 'none'
+  }
+  const pick = <K extends keyof ModelCatalogProfile>(
+    key: K,
+    source: ProfileSource
+  ): void => {
+    if (profile[key] !== undefined) return
+    const runtimeValue = (runtime as Record<string, unknown>)[key]
+    if (runtimeValue !== undefined) {
+      profile[key] = runtimeValue as ModelCatalogProfile[K]
+      if (key === 'contextLength' || key === 'reasoning' || key === 'compatibility') {
+        ;(sources as Record<string, ProfileSource>)[key] = 'runtime'
+      }
+      return
+    }
+    if (user[key] !== undefined) {
+      profile[key] = user[key]
+      if (key === 'contextLength' || key === 'reasoning' || key === 'compatibility') {
+        ;(sources as Record<string, ProfileSource>)[key] = 'user'
+      }
+      return
+    }
+    if (catalog?.[key] !== undefined) {
+      profile[key] = catalog[key]
+      if (key === 'contextLength' || key === 'reasoning' || key === 'compatibility') {
+        ;(sources as Record<string, ProfileSource>)[key] = 'catalog'
+      }
+      return
+    }
+    void source
+  }
+  pick('contextLength', 'runtime')
+  pick('maxInputTokens', 'runtime')
+  pick('maxOutputTokens', 'runtime')
+  pick('parameterCountB', 'runtime')
+  pick('supportsTools', 'runtime')
+  pick('supportsThinking', 'runtime')
+  pick('supportsVision', 'runtime')
+  pick('family', 'runtime')
+  pick('quantization', 'runtime')
+  pick('reasoning', 'runtime')
+  pick('sampling', 'runtime')
+  pick('promptStrategy', 'runtime')
+  pick('quantizationNotes', 'runtime')
+  pick('compatibility', 'runtime')
+  // Conservative heuristics fill only descriptive fields, never a context window.
+  if (profile.family === undefined) {
+    profile.family = familyOf(normalizeCatalogModelId(input.id))
+  }
+  if (profile.parameterCountB === undefined) {
+    profile.parameterCountB = parameterCountOf(normalizeCatalogModelId(input.id))
+  }
+  if (profile.promptStrategy === undefined && profile.family !== undefined) {
+    profile.promptStrategy = `${profile.family}-conservative`
+  }
+  return {
+    id: input.id,
+    profile,
+    contextSource: sources.contextLength,
+    compatibilitySource: sources.compatibility,
+    reasoningSource: sources.reasoning
+  }
+}
+
+/** Validate a reasoning profile (used by the catalog maintenance script and tests). */
+export function reasoningProfileProblem(profile: ModelReasoningProfile | undefined): string | null {
+  if (!profile) return null
+  if (!Array.isArray(profile.levels) || profile.levels.length === 0) return 'reasoning.levels must be non-empty'
+  if (profile.levels.some((level) => !EFFORT_LEVELS.includes(level))) return 'reasoning.levels contains unknown level'
+  if (!profile.levels.includes(profile.defaultLevel)) return 'reasoning.defaultLevel must be in levels'
+  if (profile.toggle && !profile.levels.includes('off')) return 'toggle=true requires off in levels'
+  if (profile.minBudgetTokens !== undefined && profile.minBudgetTokens <= 0) return 'minBudgetTokens must be positive'
+  if (
+    profile.minBudgetTokens !== undefined &&
+    profile.maxBudgetTokens !== undefined &&
+    profile.maxBudgetTokens < profile.minBudgetTokens
+  ) {
+    return 'maxBudgetTokens must be >= minBudgetTokens'
+  }
+  return null
 }

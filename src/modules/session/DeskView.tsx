@@ -5,7 +5,7 @@
 // persist to VibeCode2's store), a session-title node, the worktree chip and a restored
 // transcript; the legacy #/desk gate route still builds its own controller.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
-import type { BackendConfig, EngineReport, EngineSettings, PermissionRule,
+import type { BackendConfig, EngineReport, EngineSettings, PermissionRule, ProviderCompatibility,
   EventMessage
 } from '@modules/protocol'
 import { Badge, Icon } from '@modules/design-system'
@@ -67,6 +67,10 @@ export interface DeskViewProps {
   rules?: PermissionRule[]
   /** Tools, hooks, skills, MCP and memory for this project (Phase 8); pushed on change. */
   engine?: EngineSettings
+  /** User-stated context windows per model id (override catalog metadata). */
+  modelContext?: Record<string, number>
+  /** User compatibility overrides per model id. */
+  modelCompatibility?: Record<string, ProviderCompatibility>
   /** Handed the desk's capabilities inspector so the shell can ask on demand. */
   onCapabilitiesReady?(inspect: () => Promise<EngineReport | null>): void
   /** A rule was added from an approval row (the shell persists the full list). */
@@ -110,6 +114,8 @@ export function DeskView({
   worktree = null,
   rules,
   engine,
+  modelContext,
+  modelCompatibility,
   onCapabilitiesReady,
   onRulesChange,
   onOpenPermissions,
@@ -171,6 +177,8 @@ export function DeskView({
   const rootRef = useRef<string | null>(null)
   const backendRef = useRef(`${backend.kind}\0${backend.baseURL ?? ''}`)
   const modelRef = useRef(modelId)
+  const overridesKey = `${JSON.stringify(modelContext ?? {})}\0${JSON.stringify(modelCompatibility ?? {})}`
+  const overridesRef = useRef(overridesKey)
   const restoreRef = useRef<DeskRestore | undefined>(restore)
   const blockedBrowseRef = useRef(onBrowseVisit)
   blockedBrowseRef.current = onBrowseVisit
@@ -184,11 +192,13 @@ export function DeskView({
     const backendKey = `${backend.kind}\0${backend.baseURL ?? ''}`
     const changedBackend = backendRef.current !== backendKey
     const changedModel = modelRef.current !== modelId
+    const changedOverrides = overridesRef.current !== overridesKey
     modelRef.current = modelId
     backendRef.current = backendKey
+    overridesRef.current = overridesKey
     const pendingRestore = restoreRef.current
     restoreRef.current = undefined
-    if (changedRoot || changedBackend || changedModel) {
+    if (changedRoot || changedBackend || changedModel || changedOverrides) {
       // The session moved into/out of its worktree or the user switched provider: reconnect
       // but keep the conversation on screen and the engine's own message history.
       const history = ctrl.getSnapshot().engineHistory
@@ -202,7 +212,9 @@ export function DeskView({
         ...(mainCheckout !== undefined ? { mainCheckout } : {}),
         ...(history ? { history } : {}),
         ...(rules ? { rules } : {}),
-        ...(engine ? { engine } : {})
+        ...(engine ? { engine } : {}),
+        ...(modelContext ? { modelContext } : {}),
+        ...(modelCompatibility ? { modelCompatibility } : {})
       })
       return
     }
@@ -216,10 +228,12 @@ export function DeskView({
       ...(pendingRestore?.history ? { history: pendingRestore.history } : {}),
       ...(mainCheckout !== undefined ? { mainCheckout } : {}),
       ...(rules ? { rules } : {}),
-      ...(engine ? { engine } : {})
+      ...(engine ? { engine } : {}),
+      ...(modelContext ? { modelContext } : {}),
+      ...(modelCompatibility ? { modelCompatibility } : {})
     })
     // Primitives only: callers may rebuild the backend object (and rules array) every render.
-  }, [ctrl, projectRoot, modesKey, backend.kind, backend.baseURL, modelId, resetModes])
+  }, [ctrl, projectRoot, modesKey, backend.kind, backend.baseURL, modelId, resetModes, overridesKey])
 
   // Rules edited while the session runs: push permissions.set (never reconnect).
   useEffect(() => {

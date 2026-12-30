@@ -9,7 +9,8 @@ import type {
   HookSpec,
   MCPServerSpec,
   MemorySettings,
-  PermissionRule
+  PermissionRule,
+  ProviderCompatibility
 } from '@modules/protocol'
 import type { ModesState } from '@modules/modes'
 import type { TranscriptBlock } from '@modules/transcript'
@@ -71,6 +72,8 @@ export interface WorkspaceSettings {
   fontScale: WorkspaceFontScale
   /** Context window the user vouches for, per model id. Never guessed. */
   modelContext: Record<string, number>
+  /** Compatibility overrides per model id; absent means auto defaults. */
+  modelCompatibility?: Record<string, ProviderCompatibility>
   /** Seatbelt sandbox for the engine sidecar (default on). */
   sandbox: boolean
   /** Opt-in to remote/cloud model providers. */

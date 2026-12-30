@@ -8,7 +8,7 @@ import VibeCode2Protocol
 actor Sidecar {
     static let version = "0.0.1"
     /// The AgentCore revision this sidecar was pinned to when built.
-    static let engineRevision = "62f165a2f4b88b9db4d4c8ea37ae9f1124ded977"
+    static let engineRevision = "754c5750cfa097c07f77b72cd4878e9e62d70445"
 
     private struct LiveSession: Sendable {
         let id: String
@@ -709,7 +709,10 @@ actor Sidecar {
             modelID: live.model.id,
             compatibility: compatibility)
         let model = Self.modelDescriptor(live.model, backend: live.backend)
-        return LLMHistorySummarizer(backend: backend, model: model)
+        return LLMHistorySummarizer(
+            backend: backend,
+            model: model,
+            promptCacheKey: "vc2-compact-\(live.id)")
     }
 
     /// Start generating a summary ahead of time once the active conversation reaches 60% of
@@ -1153,6 +1156,7 @@ actor Sidecar {
         await ToolRegistry.shared.registerBuiltins()
 
         var config = prepared.config
+        config.promptCacheKey = "vc2-\(snapshot.id)"
         config.safePointHandler = { conversation, iteration in
             journal.recordSafePoint(conversation, iteration: iteration)
         }
@@ -1194,7 +1198,11 @@ actor Sidecar {
             maxImages: VisionImageEncoder.maxImagesPerMessage)
         let work = Task {
             let loop = AgentLoop(
-                backend: PlannedBackend(base: backend, plan: plan, allowTools: capabilities.supportsTools),
+                backend: PlannedBackend(
+                    base: backend,
+                    plan: plan,
+                    allowTools: capabilities.supportsTools,
+                    coreToolsOnly: capabilities.toolSchemaPolicy == .core),
                 model: model,
                 config: config)
             let handleEvent: @Sendable (LoopEvent) async -> Void = { loopEvent in
@@ -1232,7 +1240,7 @@ actor Sidecar {
         case .exo: return .exo
         case .omlx: return .omlx
         case .custom: return .custom
-        case .openrouter, .openai, .groq, .deepseek, .xai, .mistral, .together, .fireworks, .google:
+        case .openrouter, .openai, .anthropic, .groq, .deepseek, .xai, .mistral, .together, .fireworks, .google:
             return .custom
         }
     }
@@ -1274,6 +1282,18 @@ actor Sidecar {
         let apiKey = (key?.isEmpty == false) ? key : nil
         let baseURL = LocalBackendPolicy.resolvedBaseURL(for: config)
             ?? URL(string: "http://127.0.0.1:1234/v1")!
+        if config.kind == .anthropic {
+            return AnthropicBackend(baseURL: baseURL, apiKey: apiKey)
+        }
+        if config.kind == .google {
+            // VibeCode2's validation base URL is the OpenAI-compatible endpoint
+            // (`/v1beta/openai`); the native Gemini adapter uses the versioned root.
+            let native = URL(string: baseURL.absoluteString.replacingOccurrences(of: "/openai", with: "")) ?? baseURL
+            return GoogleGeminiBackend(baseURL: native, apiKey: apiKey)
+        }
+        if config.kind == .openai {
+            return OpenAIResponsesBackend(baseURL: baseURL, apiKey: apiKey)
+        }
         return LocalOpenAIBackend(
             identifier: agentBackend(config.kind),
             baseURL: baseURL,

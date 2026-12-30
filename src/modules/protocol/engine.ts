@@ -119,6 +119,13 @@ export const CLOUD_PROVIDERS: readonly CloudProvider[] = [
     keyHint: 'OpenAI API key (starts with sk-).'
   },
   {
+    kind: 'anthropic',
+    label: 'Anthropic',
+    baseURL: 'https://api.anthropic.com/v1',
+    host: 'api.anthropic.com',
+    keyHint: 'Anthropic API key (starts with sk-ant-).'
+  },
+  {
     kind: 'groq',
     label: 'Groq',
     baseURL: 'https://api.groq.com/openai/v1',

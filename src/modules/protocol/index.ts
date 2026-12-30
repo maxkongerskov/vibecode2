@@ -5,6 +5,14 @@
 
 export * from './generated'
 export {
+  MAX_ATTACHMENTS,
+  MAX_ATTACHMENT_IMAGES,
+  MAX_ATTACHMENT_CHARS,
+  MAX_CLIPBOARD_BYTES,
+  type AttachmentResult,
+  type WorkspaceAttachment
+} from './attachments'
+export {
   HOOK_EVENTS,
   HOOK_EVENT_LABELS,
   MCP_TRANSPORTS,

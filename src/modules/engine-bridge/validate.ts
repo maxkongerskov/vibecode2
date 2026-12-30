@@ -91,11 +91,23 @@ function compatibility(value: unknown): ModelSpec['compatibility'] | null {
     }
     out.reasoningField = value.reasoningField
   }
+  if (value.cacheFormat !== undefined) {
+    if (typeof value.cacheFormat !== 'string' || !['anthropic', 'alibaba'].includes(value.cacheFormat)) return null
+    out.cacheFormat = value.cacheFormat
+  }
+  if (value.mediaInput !== undefined) {
+    if (typeof value.mediaInput !== 'string' || !['assets', 'state', 'root'].includes(value.mediaInput)) return null
+    out.mediaInput = value.mediaInput
+  }
   for (const flag of [
     'streamUsage',
     'requireReasoning',
     'requireAssistantAfterTool',
-    'requireFinishReason'
+    'requireFinishReason',
+    'supportsPromptCacheKey',
+    'requireSignature',
+    'supportsEffortUpdates',
+    'supportsSystemUpdates'
   ] as const) {
     if (value[flag] !== undefined) {
       if (typeof value[flag] !== 'boolean') return null

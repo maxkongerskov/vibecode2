@@ -2400,6 +2400,27 @@ rl.on('line', (line) => {
     }
   })
 
+  it('limits tiny-window compact models to core tool schemas', async () => {
+    const scenario = await startScenario(
+      [{ chunks: [{ content: 'Done.' }, { finish: 'stop' }] }],
+      'yolo',
+      undefined,
+      { model: { id: 'tiny-core', parameterCountB: 3, contextLength: 16_000 } }
+    )
+    try {
+      const { client, mock } = scenario
+      await runTurn(client, 3, 'Say done')
+      const tools = offeredTools(mock, 0)
+      expect(tools).toContain('read_file')
+      expect(tools).toContain('tool_search')
+      expect(tools).not.toContain('web_search')
+      expect(tools).not.toContain('screenshot')
+      await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
   it('repairs common tool-name aliases and malformed JSON arguments before dispatch', async () => {
     const scenario = await startScenario(
       [

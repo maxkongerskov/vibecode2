@@ -9,7 +9,7 @@ export type ApprovalDecision = 'once' | 'always' | 'never' | 'deny'
 export type PatchDecision = 'acceptAll' | 'rejectAll'
 export type TurnOutcome = 'completed' | 'cancelled' | 'max_turn_requests' | 'max_tokens' | 'error'
 export type RuleKind = 'deny' | 'ask' | 'allow'
-export type BackendKind = 'ollama' | 'unslothStudio' | 'lmStudio' | 'exo' | 'omlx' | 'custom' | 'openrouter' | 'openai' | 'groq' | 'deepseek' | 'xai' | 'mistral' | 'together' | 'fireworks' | 'google'
+export type BackendKind = 'ollama' | 'unslothStudio' | 'lmStudio' | 'exo' | 'omlx' | 'custom' | 'openrouter' | 'openai' | 'anthropic' | 'groq' | 'deepseek' | 'xai' | 'mistral' | 'together' | 'fireworks' | 'google'
 export type ErrorCode = 'bad_json' | 'unknown_type' | 'wrong_version' | 'bad_request' | 'session_required' | 'session_active' | 'session_mismatch' | 'turn_active' | 'no_turn' | 'unsupported_backend' | 'invalid_state' | 'internal'
 export type HookEventName = 'sessionStart' | 'userPromptSubmit' | 'preToolUse' | 'postToolUse' | 'stop'
 export type SkillScope = 'project' | 'user' | 'bundled'
@@ -29,6 +29,12 @@ export interface ProviderCompatibility {
   requireReasoning?: boolean
   requireAssistantAfterTool?: boolean
   requireFinishReason?: boolean
+  supportsPromptCacheKey?: boolean
+  requireSignature?: boolean
+  supportsEffortUpdates?: boolean
+  supportsSystemUpdates?: boolean
+  cacheFormat?: string
+  mediaInput?: string
 }
 
 export interface ModelSpec {
@@ -740,6 +746,7 @@ export const PROTOCOL_SCHEMA = {
       "custom",
       "openrouter",
       "openai",
+      "anthropic",
       "groq",
       "deepseek",
       "xai",
@@ -796,7 +803,13 @@ export const PROTOCOL_SCHEMA = {
       "reasoningField?": "string",
       "requireReasoning?": "bool",
       "requireAssistantAfterTool?": "bool",
-      "requireFinishReason?": "bool"
+      "requireFinishReason?": "bool",
+      "supportsPromptCacheKey?": "bool",
+      "requireSignature?": "bool",
+      "supportsEffortUpdates?": "bool",
+      "supportsSystemUpdates?": "bool",
+      "cacheFormat?": "string",
+      "mediaInput?": "string"
     },
     "ModelSpec": {
       "id": "string",

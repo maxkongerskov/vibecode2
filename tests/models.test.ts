@@ -6,6 +6,16 @@ import {
   advertisedContextLength,
   knownContextLength,
   lookupModelCatalog,
+  MODEL_CATALOG,
+  MODEL_CATALOG_FIXTURES,
+  MODEL_CATALOG_SCHEMA_VERSION,
+  MODEL_CATALOG_VERSION,
+  normalizeCatalogModelId,
+  probeModelsCached,
+  reasoningProfileProblem,
+  resetModelInventoryCache,
+  resolveModelProfile,
+  isEmbeddingModelId,
   modelsEndpoint,
   normalizeBaseURL,
   parseModelsResponse,
@@ -46,6 +56,7 @@ describe('normalizeBaseURL', () => {
     expect(normalizeBaseURL('127.0.0.1:1234')).toBe('http://127.0.0.1:1234/v1')
     expect(normalizeBaseURL('https://openrouter.ai/api/v1', 'openrouter')).toBe('https://openrouter.ai/api/v1')
     expect(normalizeBaseURL('https://api.openai.com', 'openai')).toBe('https://api.openai.com/v1')
+    expect(normalizeBaseURL('https://api.anthropic.com', 'anthropic')).toBe('https://api.anthropic.com/v1')
     expect(normalizeBaseURL('https://generativelanguage.googleapis.com', 'google')).toBe(
       'https://generativelanguage.googleapis.com/v1beta/openai'
     )
@@ -225,6 +236,13 @@ describe('probeModels (connection test)', () => {
 })
 
 
+const withoutProfile = (models: Array<{ profile?: unknown }>): Array<Record<string, unknown>> =>
+  models.map((model) => {
+    const copy = { ...(model as Record<string, unknown>) }
+    delete copy.profile
+    return copy
+  })
+
 describe('runtime-aware native discovery (OpenCode parity slice)', () => {
   it('parses human parameter labels into billions', () => {
     expect(parseParameterCountB('8.0B')).toBe(8)
@@ -276,7 +294,7 @@ describe('runtime-aware native discovery (OpenCode parity slice)', () => {
       fetchImpl
     })
     expect(probe.ok).toBe(true)
-    expect(probe.models).toEqual([
+    expect(withoutProfile(probe.models)).toEqual([
       {
         id: 'google/gemma-4-26b-a4b',
         displayName: 'Gemma 4 26B A4B',
@@ -296,6 +314,7 @@ describe('runtime-aware native discovery (OpenCode parity slice)', () => {
         family: 'qwen'
       }
     ])
+    expect(probe.models[0].profile).toMatchObject({ maxOutputTokens: 16_384, promptStrategy: 'short-explicit-verify' })
     expect(calls).toContain('http://127.0.0.1:1234/api/v1/models Bearer lm-key')
   })
 
@@ -326,7 +345,7 @@ describe('runtime-aware native discovery (OpenCode parity slice)', () => {
       return new Response('{}', { status: 404 })
     }) as typeof fetch
     const probe = await probeModels('http://127.0.0.1:1234/v1', { kind: 'lmStudio', fetchImpl })
-    expect(probe.models).toEqual([
+    expect(withoutProfile(probe.models)).toEqual([
       {
         id: 'qwen2-vl-7b-instruct',
         contextLength: 32_768,
@@ -387,7 +406,7 @@ describe('runtime-aware native discovery (OpenCode parity slice)', () => {
     }) as typeof fetch
     const probe = await probeModels('http://127.0.0.1:11434/v1', { kind: 'ollama', fetchImpl })
     expect(probe.ok).toBe(true)
-    expect(probe.models).toEqual([
+    expect(withoutProfile(probe.models)).toEqual([
       {
         id: 'llama3.2:3b',
         contextLength: 131_072,
@@ -470,5 +489,177 @@ describe('local model compatibility catalog', () => {
       supportsVision: true,
       family: 'qwen'
     })
+  })
+})
+
+
+describe('vLLM runtime discovery', () => {
+  it('recognizes vLLM model cards and reads max_model_len context metadata', () => {
+    const models = parseModelsResponse({
+      object: 'list',
+      data: [
+        {
+          id: 'Qwen/Qwen3-Coder-30B-A3B-Instruct',
+          object: 'model',
+          owned_by: 'vllm',
+          max_model_len: 262_144
+        }
+      ]
+    })
+    expect(models[0]).toMatchObject({
+      id: 'Qwen/Qwen3-Coder-30B-A3B-Instruct',
+      contextLength: 262_144,
+      runtime: 'vllm',
+      family: 'qwen'
+    })
+    expect(MODEL_CATALOG_VERSION).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+  })
+})
+
+
+describe('phase 3 catalog schema v2 and resolution precedence', () => {
+  it('ships 30+ validated model fixtures with detailed limits, reasoning controls and sources', () => {
+    expect(MODEL_CATALOG_SCHEMA_VERSION).toBe(2)
+    expect(MODEL_CATALOG_FIXTURES.length).toBeGreaterThanOrEqual(30)
+    expect(MODEL_CATALOG.length).toBe(MODEL_CATALOG_FIXTURES.length)
+    for (const id of MODEL_CATALOG_FIXTURES) {
+      const profile = lookupModelCatalog(id)
+      expect(profile, id).not.toBeNull()
+      expect(profile?.contextLength, id).toBeGreaterThan(0)
+      expect(profile?.source, id).toBeTruthy()
+      expect(reasoningProfileProblem(profile?.reasoning), id).toBeNull()
+    }
+    expect(lookupModelCatalog('gpt-5')).toMatchObject({
+      family: 'gpt',
+      contextLength: 400_000,
+      maxInputTokens: 400_000,
+      maxOutputTokens: 128_000,
+      supportsVision: true,
+      supportsThinking: true,
+      promptStrategy: 'batch-independent-reads-carry-edits-verify'
+    })
+    expect(lookupModelCatalog('claude-sonnet-4-5')?.reasoning).toMatchObject({
+      toggle: true,
+      levels: ['off', 'low', 'medium', 'high', 'max'],
+      defaultLevel: 'high'
+    })
+    expect(lookupModelCatalog('deepseek-v3.2')?.compatibility).toMatchObject({
+      maxTokensField: 'max_tokens',
+      reasoningField: 'reasoning_content',
+      requireReasoning: true
+    })
+    expect(lookupModelCatalog('claude-sonnet-4-5-20250929')).toMatchObject({ family: 'claude', contextLength: 200_000 })
+    expect(normalizeCatalogModelId('unsloth/Qwen3-8B-GGUF')).toBe('qwen3-8b')
+    expect(normalizeCatalogModelId('Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf')).toBe('qwen3-coder-30b-a3b')
+  })
+
+  it('resolves runtime > user override > catalog > heuristic and never invents context', () => {
+    const runtimeWins = resolveModelProfile({
+      id: 'qwen3-8b',
+      runtime: { contextLength: 8192, supportsVision: false },
+      userOverride: { contextLength: 32_000, maxOutputTokens: 1234 }
+    })
+    expect(runtimeWins.profile.contextLength).toBe(8192)
+    expect(runtimeWins.contextSource).toBe('runtime')
+    expect(runtimeWins.profile.supportsVision).toBe(false)
+    expect(runtimeWins.profile.maxOutputTokens).toBe(1234) // user fills catalog gap
+    expect(runtimeWins.profile.maxInputTokens).toBe(40_960) // catalog fills remaining gap
+
+    const userWins = resolveModelProfile({
+      id: 'qwen3-8b',
+      userOverride: { contextLength: 32_000 }
+    })
+    expect(userWins.profile.contextLength).toBe(32_000)
+    expect(userWins.contextSource).toBe('user')
+
+    const catalogWins = resolveModelProfile({ id: 'qwen3-8b' })
+    expect(catalogWins.profile.contextLength).toBe(40_960)
+    expect(catalogWins.contextSource).toBe('catalog')
+    expect(catalogWins.reasoningSource).toBe('catalog')
+
+    const unknown = resolveModelProfile({ id: 'qwen-custom-7b' })
+    expect(unknown.profile.contextLength).toBeUndefined()
+    expect(unknown.contextSource).toBe('none')
+    expect(unknown.profile.family).toBe('qwen')
+    expect(unknown.profile.parameterCountB).toBe(7)
+  })
+})
+
+describe('phase 3 discovery cache, embedding exclusion and vLLM runtime', () => {
+  it('excludes embedding models consistently from /v1/models', () => {
+    expect(isEmbeddingModelId('text-embedding-3-small')).toBe(true)
+    expect(isEmbeddingModelId('nomic-embed-text')).toBe(true)
+    expect(isEmbeddingModelId('qwen3-8b')).toBe(false)
+    const models = parseModelsResponse({
+      data: [
+        { id: 'text-embedding-3-small' },
+        { id: 'Qwen/Qwen3-Embedding-8B' },
+        { id: 'qwen3-8b' }
+      ]
+    })
+    expect(models.map((model) => model.id)).toEqual(['qwen3-8b'])
+  })
+
+  it('discovers vLLM through /health + /version and reads max_model_len', async () => {
+    const calls: string[] = []
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input)
+      calls.push(url)
+      if (url.endsWith('/v1/models')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: 'Qwen/Qwen3-Coder-30B-A3B-Instruct', owned_by: 'vllm', max_model_len: 262_144 },
+              { id: 'BAAI/bge-embedding-large' }
+            ]
+          }),
+          { status: 200 }
+        )
+      }
+      if (url.endsWith('/health')) return new Response('', { status: 200 })
+      if (url.endsWith('/version')) return new Response(JSON.stringify({ version: '0.9.1' }), { status: 200 })
+      return new Response('nope', { status: 404 })
+    }) as typeof fetch
+    const probe = await probeModels('http://127.0.0.1:8000/v1', { kind: 'custom', fetchImpl })
+    expect(probe.ok).toBe(true)
+    expect(probe.models.map((model) => model.id)).toEqual(['Qwen/Qwen3-Coder-30B-A3B-Instruct'])
+    expect(probe.models[0]).toMatchObject({
+      contextLength: 262_144,
+      runtime: 'vllm',
+      family: 'qwen',
+      profile: { maxOutputTokens: 32_768, runtime: 'vllm' }
+    })
+    expect(calls).toContain('http://127.0.0.1:8000/health')
+    expect(calls).toContain('http://127.0.0.1:8000/version')
+  })
+
+  it('serves fresh cache and falls back to last-good inventory during outages', async () => {
+    resetModelInventoryCache()
+    let calls = 0
+    let modelCalls = 0
+    let online = true
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      calls += 1
+      if (String(input).endsWith('/models')) modelCalls += 1
+      if (!online) throw new Error('connection refused')
+      return new Response(JSON.stringify({ data: [{ id: 'qwen3-8b' }] }), { status: 200 })
+    }) as typeof fetch
+    const url = 'http://127.0.0.1:17321/v1'
+    const first = await probeModelsCached(url, { fetchImpl, kind: 'custom' }, { now: 1_000 })
+    expect(first.ok).toBe(true)
+    expect(first.models[0]).toMatchObject({ id: 'qwen3-8b', contextLength: 40_960 })
+    const fresh = await probeModelsCached(url, { fetchImpl, kind: 'custom' }, { now: 5_000 })
+    expect(fresh.ok).toBe(true)
+    expect(modelCalls).toBe(1)
+    expect(calls).toBe(3)
+    online = false
+    const stale = await probeModelsCached(
+      url,
+      { fetchImpl, kind: 'custom' },
+      { refresh: true, now: 60_000 }
+    )
+    expect(stale).toMatchObject({ ok: false, stale: true, cachedAt: 1_000 })
+    expect(stale.models.map((model) => model.id)).toEqual(['qwen3-8b'])
+    expect(stale.error).toContain('connection refused')
   })
 })
