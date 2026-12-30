@@ -62,3 +62,5 @@ export {
 } from './automations'
 
 export type { QueuedMessage } from './queue'
+
+export type { ExperienceMode } from './experience'

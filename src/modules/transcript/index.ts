@@ -38,7 +38,7 @@ export {
   type ViewOptions
 } from './blocks'
 export { CodeBlock, DiffBlock, type CodeBlockProps, type DiffBlockProps } from './CodeBlock'
-export { formatClock, formatDuration, formatSeconds, formatTokens, prettyArguments, summarizeToolArgs, tidyEngineText } from './format'
+export { formatClock, formatDuration, formatSeconds, formatTokens, friendlyApprovalPrompt, friendlyToolLabel, prettyArguments, summarizeToolArgs, tidyEngineText } from './format'
 export { diffStats, highlight, parseUnifiedDiff, type DiffLine, type DiffLineKind, type Token, type TokenKind } from './highlight'
 export { Markdown, parseInline, parseMarkdown, type Inline, type MarkdownProps, type MdBlock } from './markdown'
 export { Gallery, type GalleryFixture, type GalleryProps } from './gallery'

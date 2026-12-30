@@ -1256,6 +1256,16 @@
   box-shadow: var(--vc-focus-ring);
 }
 
+.vc-settings__advanced {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: var(--vc-hairline-width) solid var(--vc-hairline);
+}
+
+.vc-settings__advanced .vc-switch-row__hint {
+  font-size: 10.5px;
+}
+
 .vc-settings__panel {
   min-width: 0;
 }
@@ -2114,7 +2124,7 @@
   display: none;
 }
 
-.vc-shell--thread .vc-desk__terminal-toggle {
+.vc-shell--thread .vc-desk__action-toggle {
   width: 30px;
   height: 30px;
   border-radius: 8px;

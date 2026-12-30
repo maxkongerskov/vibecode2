@@ -62,7 +62,7 @@ export function JobsButton({ jobs, onKill }: JobsButtonProps) {
         title={label}
         onClick={() => setOpen((value) => !value)}
       >
-        <Icon name="terminal" size={13} />
+        <Icon name="bolt" size={13} />
         <span>Jobs</span>
         {running > 0 ? <span className="vc-jobs__count">{running}</span> : null}
       </button>

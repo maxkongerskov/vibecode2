@@ -323,7 +323,7 @@ describe('transcript renderer (SSR)', () => {
   it('Verbose opens the tool body and shows usage rows and durations', () => {
     const html = render(state, { verbose: 'verbose', focus: false })
     expect(html).toContain('vc-tool__body')
-    expect(html).toContain('Arguments')
+    expect(html).toContain('Technical details')
     expect(html).toContain('hello.txt')
     expect(html).toContain('data-tone="usage"')
     expect(html).toContain('Done')

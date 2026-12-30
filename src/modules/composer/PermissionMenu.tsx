@@ -135,37 +135,37 @@ export function PermissionMenu({
           >
             <h2 className="vc-permission-confirm__title" id={titleId}>
               <Icon name="warning" size={20} />
-              <span>Turn on Full access?</span>
+              <span>Give VibeCode2 full access?</span>
             </h2>
             <p className="vc-permission-confirm__lead">
-              Tools will run without asking and outside the sandbox, including:
+              VibeCode2 will be able to work without asking first, including:
             </p>
             <ul className="vc-permission-confirm__list">
               <li>
                 <Icon name="file" size={17} />
                 <span>
                   <strong>Files</strong>
-                  <em>Read, change or delete any file you can access</em>
+                  <em>Read, change or delete any file on this Mac</em>
                 </span>
               </li>
               <li>
-                <Icon name="terminal" size={17} />
+                <Icon name="bolt" size={17} />
                 <span>
                   <strong>Commands</strong>
-                  <em>Run terminal and Python code, install packages</em>
+                  <em>Run commands and code, and install tools it needs</em>
                 </span>
               </li>
               <li>
                 <Icon name="external" size={17} />
                 <span>
                   <strong>Internet</strong>
-                  <em>Browse, send data and use MCP tools</em>
+                  <em>Use the internet and connected tools</em>
                 </span>
               </li>
             </ul>
             <p className="vc-permission-confirm__note">
-              Risks include data loss or exposure and prompt injection. You can turn this off anytime by
-              choosing another permission level or re-enabling the sandbox.
+              Only continue if you trust this task and the model. You can turn this off anytime by
+              choosing another permission level or turning the sandbox back on.
             </p>
             <div className="vc-permission-confirm__actions">
               <button

@@ -50,4 +50,3 @@ export {
 export { PermissionsMenu, basicGroupState, setBasicGroup, type PermissionsMenuProps } from './PermissionsMenu'
 export { PermissionMenu, type PermissionMenuProps } from './PermissionMenu'
 export { JobsButton, type BackgroundJobView, type JobsButtonProps } from './JobsButton'
-export { TerminalPanel, type TerminalPanelProps } from './TerminalPanel'

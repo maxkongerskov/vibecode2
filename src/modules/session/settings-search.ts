@@ -75,3 +75,51 @@ export function searchSettings(query: string, limit = 12): SettingSearchEntry[] 
     return tokens.every((token) => haystack.includes(token))
   }).slice(0, Math.max(0, limit))
 }
+
+
+/** Groups that expose engine internals; hidden in the default assistant surface. */
+export const SETTINGS_ADVANCED_GROUPS: ReadonlySet<SettingsSearchGroup> = new Set([
+  'tools',
+  'hooks',
+  'skills',
+  'mcp',
+  'agents',
+  'remote',
+  'plugins',
+  'memory',
+  'browser',
+  'permissions'
+])
+
+export function isAdvancedSettingsGroup(group: SettingsSearchGroup): boolean {
+  return SETTINGS_ADVANCED_GROUPS.has(group)
+}
+
+/** Assistant-friendly labels for the visible groups. */
+export const SETTINGS_ASSISTANT_LABELS: Partial<Record<SettingsSearchGroup, string>> = {
+  connection: 'AI provider',
+  automations: 'Scheduled tasks',
+  computer: 'Computer use'
+}
+
+export function visibleSettingsGroups(experience: 'assistant' | 'developer' | undefined): SettingsSearchGroup[] {
+  const all: SettingsSearchGroup[] = [
+    'connection',
+    'models',
+    'tools',
+    'hooks',
+    'skills',
+    'mcp',
+    'agents',
+    'automations',
+    'remote',
+    'plugins',
+    'memory',
+    'browser',
+    'computer',
+    'permissions',
+    'appearance',
+    'shortcuts'
+  ]
+  return experience === 'developer' ? all : all.filter((group) => !isAdvancedSettingsGroup(group))
+}

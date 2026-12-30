@@ -53,8 +53,12 @@ export {
 } from './bridge'
 export {
   SETTING_SEARCH_INDEX,
+  SETTINGS_ASSISTANT_LABELS,
+  SETTINGS_ADVANCED_GROUPS,
   SETTINGS_GROUP_LABELS,
+  isAdvancedSettingsGroup,
   searchSettings,
+  visibleSettingsGroups,
   type SettingSearchEntry,
   type SettingsSearchGroup
 } from './settings-search'

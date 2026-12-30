@@ -829,6 +829,30 @@
   color: var(--vc-muted);
 }
 
+.vc-approval__ask {
+  margin: 8px 0 0;
+  color: var(--vc-ink-soft);
+  font-family: var(--vc-font-ui);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.vc-approval__technical {
+  margin-top: 8px;
+}
+
+.vc-approval__technical summary {
+  color: var(--vc-muted);
+  font-family: var(--vc-font-ui);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.vc-approval__technical .vc-approval__command,
+.vc-approval__technical .vc-approval__detail {
+  margin-top: 6px;
+}
+
 .vc-approval__command {
   display: flex;
   align-items: baseline;

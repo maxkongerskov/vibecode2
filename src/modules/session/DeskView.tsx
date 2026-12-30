@@ -9,7 +9,7 @@ import type { BackendConfig, BackendKind, EngineReport, EngineSettings, Permissi
   EventMessage, QueuedMessage
 } from '@modules/protocol'
 import { Badge, Icon } from '@modules/design-system'
-import { Composer, TerminalPanel, expandContextRefs, type BackgroundJobView, type ComposerModel, type ComposerModelProvider, type SlashCommand } from '@modules/composer'
+import { Composer, expandContextRefs, type BackgroundJobView, type ComposerModel, type ComposerModelProvider, type SlashCommand } from '@modules/composer'
 import { HudPill, StateLine, contextView, isInstrumentActive } from '@modules/instrument'
 import {
   THINK_EFFORTS,
@@ -102,6 +102,8 @@ export interface DeskViewProps {
   onCreateAutomation?(prompt: string): void
   /** Search hit jump target for the transcript. */
   scrollTarget?: { turnId: string; nonce: number }
+  /** Assistant surface (default) hides developer-only diagnostics; developer shows everything. */
+  experience?: 'assistant' | 'developer'
 }
 
 function useLiveClock(active: boolean): number {
@@ -146,7 +148,8 @@ export function DeskView({
   onFirstMessage,
   onForkTurn,
   onCreateAutomation,
-  scrollTarget
+  scrollTarget,
+  experience = 'assistant'
 }: DeskViewProps) {
   const blockedRef = useRef(onBlocked)
   blockedRef.current = onBlocked
@@ -169,7 +172,6 @@ export function DeskView({
   const [activityOpen, setActivityOpen] = useState(false)
   const activityRef = useRef<HTMLDivElement>(null)
   const activityButtonRef = useRef<HTMLButtonElement>(null)
-  const [terminalOpen, setTerminalOpen] = useState(false)
   const [problemsOpen, setProblemsOpen] = useState(false)
   const dockRef = useRef<HTMLDivElement>(null)
   const [dockHeight, setDockHeight] = useState(0)
@@ -769,41 +771,32 @@ export function DeskView({
         </button>
         <button
           type="button"
-          className={`vc-desk__terminal-toggle${checkpointsOpen ? ' is-active' : ''}`}
+          className={`vc-desk__action-toggle${checkpointsOpen ? ' is-active' : ''}`}
           data-testid="checkpoints-toggle"
           aria-pressed={checkpointsOpen}
-          title="File checkpoints"
+          title="Restore earlier versions of files"
           onClick={() => setCheckpointsOpen(true)}
         >
           <Icon name="clock" size={13} />
-          <span>Checkpoints</span>
+          <span>{experience === 'developer' ? 'Checkpoints' : 'History'}</span>
         </button>
-        <button
-          type="button"
-          className={`vc-desk__terminal-toggle${problemsOpen ? ' is-active' : ''}`}
-          data-testid="problems-toggle"
-          aria-pressed={problemsOpen}
-          title="TypeScript problems"
-          onClick={() => {
-            const next = !problemsOpen
-            setProblemsOpen(next)
-            if (next) refreshDiagnostics()
-          }}
-        >
-          <Icon name="shield" size={13} />
-          <span>Problems{diagnostics ? ` ${diagnostics.diagnostics.length}` : ''}</span>
-        </button>
-        <button
-          type="button"
-          className={`vc-desk__terminal-toggle${terminalOpen ? ' is-active' : ''}`}
-          data-testid="terminal-toggle"
-          aria-pressed={terminalOpen}
-          title={terminalOpen ? 'Hide terminal' : 'Show terminal'}
-          onClick={() => setTerminalOpen((open) => !open)}
-        >
-          <Icon name="terminal" size={13} />
-          <span>Terminal</span>
-        </button>
+        {experience === 'developer' ? (
+          <button
+            type="button"
+            className={`vc-desk__action-toggle${problemsOpen ? ' is-active' : ''}`}
+            data-testid="problems-toggle"
+            aria-pressed={problemsOpen}
+            title="TypeScript problems"
+            onClick={() => {
+              const next = !problemsOpen
+              setProblemsOpen(next)
+              if (next) refreshDiagnostics()
+            }}
+          >
+            <Icon name="shield" size={13} />
+            <span>Problems{diagnostics ? ` ${diagnostics.diagnostics.length}` : ''}</span>
+          </button>
+        ) : null}
         {ready ? <HudPill state={state.instrument} nowMs={nowMs} compact={state.modes.focus} /> : null}
         <button
           ref={activityButtonRef}
@@ -943,7 +936,7 @@ export function DeskView({
           onForkTurn={onForkTurn}
         />
         <div className="vc-desk__dock" ref={dockRef}>
-          {problemsOpen ? (
+          {problemsOpen && experience === 'developer' ? (
             <div className="vc-problems" data-testid="problems-panel">
               <div className="vc-problems__head">
                 <span className="vc-problems__title">Problems</span>
@@ -975,7 +968,6 @@ export function DeskView({
               ) : null}
             </div>
           ) : null}
-          {terminalOpen ? <TerminalPanel cwd={projectRoot} onClose={() => setTerminalOpen(false)} /> : null}
           {state.lastError ? (
             <div className="vc-desk__notice" data-testid="desk-notice" role="status">
               {state.lastError}

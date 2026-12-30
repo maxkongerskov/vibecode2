@@ -68,7 +68,7 @@ const mock = await startMockModel('qwen3-8k', script, { apiKey: SMOKE_KEY })
 // New chats start on the scripted backend (the same settings.json the Connection panel writes).
 writeFileSync(
   join(storeDir, 'settings.json'),
-  `${JSON.stringify({ version: 1, settings: { backend: { kind: 'custom', baseURL: mock.url }, theme: 'system' } }, null, 2)}\n`
+  `${JSON.stringify({ version: 1, settings: { backend: { kind: 'custom', baseURL: mock.url }, theme: 'system', experience: 'developer' } }, null, 2)}\n`
 )
 // The desk's own key file, written the way the store writes it: user-only, keyed by backend kind.
 // Main reads it to attach the header; the renderer only ever learns which kinds have one.

@@ -19,6 +19,8 @@ import {
   backendLabel,
   engineSettingsSummary,
   probeBackend,
+  SETTINGS_ASSISTANT_LABELS,
+  visibleSettingsGroups,
   saveApiKey,
   searchSettings,
   type DeskModelProfile,
@@ -79,6 +81,7 @@ export interface SettingsSheetProps {
   onFontScale(scale: WorkspaceFontScale): void
   onSandbox(enabled: boolean): void
   onAllowCloudProviders(enabled: boolean): void
+  onExperience?(experience: 'assistant' | 'developer'): void
   automations?: import('@modules/session').Automation[]
   onAutomationsChange?(tasks: import('@modules/session').Automation[]): void
   onRunAutomation?(task: import('@modules/session').Automation): void
@@ -189,6 +192,7 @@ export function SettingsSheet({
   onFontScale,
   onSandbox,
   onAllowCloudProviders,
+  onExperience,
   automations,
   onAutomationsChange,
   onRunAutomation,
@@ -210,6 +214,11 @@ export function SettingsSheet({
   const [keyDraft, setKeyDraft] = useState('')
   const [keyBusy, setKeyBusy] = useState(false)
   const [settingQuery, setSettingQuery] = useState('')
+  const developer = settings.experience === 'developer'
+  const visibleGroupIds = useMemo(() => new Set(visibleSettingsGroups(developer ? 'developer' : 'assistant')), [developer])
+  const visibleGroups = GROUPS.filter((entry) => visibleGroupIds.has(entry.id))
+  const groupLabel = (entry: GroupMeta): string =>
+    developer ? entry.label : (SETTINGS_ASSISTANT_LABELS[entry.id as keyof typeof SETTINGS_ASSISTANT_LABELS] ?? entry.label)
   const hasKey = keyKinds.includes(backend.kind)
   const panelProps = {
     settings: engine,
@@ -226,6 +235,10 @@ export function SettingsSheet({
   useEffect(() => {
     if (open && initialGroup) setGroup(initialGroup)
   }, [open, initialGroup])
+
+  useEffect(() => {
+    if (open && !visibleGroupIds.has(group)) setGroup('connection')
+  }, [open, group, visibleGroupIds])
 
   // The endpoint field follows the stored choice; a probe result belongs to the endpoint it ran on.
   useEffect(() => {
@@ -334,7 +347,10 @@ export function SettingsSheet({
     return [...seen.values()].sort((a, b) => (a.label < b.label ? -1 : 1))
   }, [probe, settings.modelContext])
 
-  const searchHits = useMemo(() => searchSettings(settingQuery), [settingQuery])
+  const searchHits = useMemo(
+    () => searchSettings(settingQuery).filter((hit) => visibleGroupIds.has(hit.group)),
+    [settingQuery, visibleGroupIds]
+  )
 
   const meta = GROUPS.find((entry) => entry.id === group)
   const scoped = meta?.needsProject === true && projectRoot !== ''
@@ -939,7 +955,10 @@ export function SettingsSheet({
                     >
                       <span className="vc-settings__searchresult-label">{hit.label}</span>
                       <span className="vc-settings__searchresult-group">
-                        {GROUPS.find((entry) => entry.id === hit.group)?.label ?? hit.group}
+                        {(() => {
+                          const match = GROUPS.find((entry) => entry.id === hit.group)
+                          return match ? groupLabel(match) : hit.group
+                        })()}
                       </span>
                     </button>
                   ))
@@ -947,7 +966,10 @@ export function SettingsSheet({
               </div>
             ) : null}
           </div>
-          {(settingQuery.trim() ? GROUPS.filter((entry) => searchHits.some((hit) => hit.group === entry.id)) : GROUPS).map((entry) => (
+          {(settingQuery.trim()
+            ? visibleGroups.filter((entry) => searchHits.some((hit) => hit.group === entry.id))
+            : visibleGroups
+          ).map((entry) => (
             <button
               key={entry.id}
               type="button"
@@ -957,9 +979,19 @@ export function SettingsSheet({
               data-group={entry.id}
               onClick={() => setGroup(entry.id)}
             >
-              {entry.label}
+              {groupLabel(entry)}
             </button>
           ))}
+          {onExperience ? (
+            <div className="vc-settings__advanced" data-testid="settings-developer-mode">
+              <Switch
+                label="Developer tools"
+                hint="Show advanced engine tools, hooks, MCP, plugins, rules and remote control."
+                checked={developer}
+                onChange={(checked) => onExperience(checked ? 'developer' : 'assistant')}
+              />
+            </div>
+          ) : null}
         </nav>
         <section className="vc-settings__panel">
           {scoped ? (

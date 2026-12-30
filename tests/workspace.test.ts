@@ -851,3 +851,18 @@ describe('workspace session move + durable queue', () => {
     expect(bridge.conversations.get(chat.id)?.blocks).toHaveLength(3)
   })
 })
+
+
+describe('assistant-first experience setting', () => {
+  it('switches between assistant and developer surfaces and persists the choice', async () => {
+    const bridge = new FakeWorkspace()
+    const controller = makeController(bridge)
+    expect(controller.getSnapshot().settings.experience).toBeUndefined()
+    await controller.setExperience('developer')
+    expect(controller.getSnapshot().settings.experience).toBe('developer')
+    expect(bridge.store.settings.experience).toBe('developer')
+    await controller.setExperience('assistant')
+    expect(controller.getSnapshot().settings.experience).toBeUndefined()
+    expect(bridge.store.settings.experience).toBeUndefined()
+  })
+})

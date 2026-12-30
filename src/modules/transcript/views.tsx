@@ -32,6 +32,8 @@ import {
   formatDuration,
   formatSeconds,
   formatTokens,
+  friendlyApprovalPrompt,
+  friendlyToolLabel,
   prettyArguments,
   summarizeToolArgs,
   tidyEngineText,
@@ -147,7 +149,7 @@ function StateGlyph({ state }: { state: ToolBlock['state'] }) {
 function toolIcon(name: string): IconName {
   switch (name) {
     case 'run_shell':
-      return 'terminal'
+      return 'bolt'
     case 'read_file':
       return 'file'
     case 'write_file':
@@ -306,15 +308,16 @@ const ToolCardView = memo(function ToolCardView({ block, verbosity }: { block: T
   const [open, setOpen] = useState(verbosity === 'verbose')
   const args = summarizeToolArgs(block.name, block.arguments)
   const duration = formatDuration(block.durationMs)
+  const friendly = friendlyToolLabel(block.name, block.isError === true)
+  const technicalLabel = block.label || block.name
   const bodyContent = block.isError ? tidyEngineText(block.resultContent ?? block.output) : (block.resultContent ?? block.output)
   const hasBody = Boolean(block.arguments || bodyContent || (block.mutatedPaths && block.mutatedPaths.length > 0))
 
   if (verbosity === 'quiet') {
     return (
-      <div className={`vc-tool-receipt vc-tool-receipt--${block.state}`} data-block="tool" data-state={block.state}>
+      <div className={`vc-tool-receipt vc-tool-receipt--${block.state}`} data-block="tool" data-state={block.state} title={technicalLabel}>
         <StateGlyph state={block.state} />
-        <span className="vc-tool-receipt__label">{block.label || block.name}</span>
-        {args ? <span className="vc-tool-receipt__args">{args}</span> : null}
+        <span className="vc-tool-receipt__label">{friendly}</span>
         {duration ? <span className="vc-tool-receipt__time">{duration}</span> : null}
       </div>
     )
@@ -327,6 +330,7 @@ const ToolCardView = memo(function ToolCardView({ block, verbosity }: { block: T
         className="vc-tool__head"
         aria-expanded={hasBody ? open : undefined}
         disabled={!hasBody}
+        title={technicalLabel}
         onClick={() => {
           if (hasBody) setOpen((value) => !value)
         }}
@@ -335,8 +339,8 @@ const ToolCardView = memo(function ToolCardView({ block, verbosity }: { block: T
         <span className="vc-tool__icon">
           <Icon name={toolIcon(block.name)} size={15} />
         </span>
-        <span className="vc-tool__label">{block.label || block.name}</span>
-        {args ? <span className="vc-tool__args">{args}</span> : null}
+        <span className="vc-tool__label">{friendly}</span>
+        {verbosity === 'verbose' && args ? <span className="vc-tool__args">{args}</span> : null}
         <span className="vc-tool__spacer" />
         {duration ? <span className="vc-tool__time">{duration}</span> : null}
         {hasBody ? <Icon name="chevron-down" size={13} className={`vc-tool__chev${open ? ' is-open' : ''}`} /> : null}
@@ -345,7 +349,7 @@ const ToolCardView = memo(function ToolCardView({ block, verbosity }: { block: T
         <div className="vc-tool__body">
           {block.arguments ? (
             <div className="vc-tool__section">
-              <div className="vc-tool__caption">Arguments</div>
+              <div className="vc-tool__caption">Technical details</div>
               <CodeBlock code={prettyArguments(block.arguments) ?? block.arguments} lang="json" />
             </div>
           ) : null}
@@ -506,15 +510,21 @@ const ApprovalView = memo(function ApprovalView({
         {pending && block.reason ? <span className="vc-approval__reason">{block.reason}</span> : null}
         {!pending ? <Badge tone={tone}>{allowed ? 'Allowed' : 'Denied'}</Badge> : null}
       </div>
-      {block.command ? (
-        <div className="vc-approval__command">
-          <span className="vc-approval__prompt" aria-hidden="true">
-            $
-          </span>
-          <code>{block.command}</code>
-        </div>
+      {pending ? <p className="vc-approval__ask">{friendlyApprovalPrompt(block.toolName)}</p> : null}
+      {block.command || (pending && block.detail && block.detail !== block.command) ? (
+        <details className="vc-approval__technical">
+          <summary>Technical details</summary>
+          {block.command ? (
+            <div className="vc-approval__command">
+              <span className="vc-approval__prompt" aria-hidden="true">
+                $
+              </span>
+              <code>{block.command}</code>
+            </div>
+          ) : null}
+          {pending && block.detail && block.detail !== block.command ? <div className="vc-approval__detail">{block.detail}</div> : null}
+        </details>
       ) : null}
-      {pending && block.detail && block.detail !== block.command ? <div className="vc-approval__detail">{block.detail}</div> : null}
       {pending ? (
         <div className="vc-approval__actions">
           <Button size="sm" onClick={() => onDecide?.(block.requestId, 'deny')}>

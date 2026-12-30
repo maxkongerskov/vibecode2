@@ -82,6 +82,8 @@ export interface WorkspaceSettings {
   sandbox: boolean
   /** Opt-in to remote/cloud model providers. */
   allowCloudProviders: boolean
+  /** Assistant (default, non-technical surface) or developer (advanced controls visible). */
+  experience?: 'assistant' | 'developer'
 }
 
 /**
@@ -402,12 +404,6 @@ export interface WorkspaceBridge {
   writeAgent?(root: string, name: string, content: string): Promise<{ ok: boolean; agent?: ProjectAgent; error?: string }>
   saveAttachment?(root: string, dataUrl: string, name?: string): Promise<{ ok: boolean; path?: string; name?: string; error?: string }>
   createSkill?(root: string, name: string, description?: string): Promise<{ ok: boolean; path?: string; name?: string; error?: string }>
-  terminalStart?(cwd: string): Promise<{ ok: boolean; id?: string; error?: string; history?: string }>
-  terminalInput?(id: string, data: string): Promise<boolean>
-  terminalResize?(id: string, cols: number, rows: number): Promise<boolean>
-  terminalStop?(id: string): Promise<boolean>
-  onTerminalData?(listener: (id: string, data: string) => void): () => void
-  onTerminalExit?(listener: (id: string, code: number | null) => void): () => void
   computerUseProbe?(): Promise<{ installed: boolean; path: string | null; version: string | null; permissions: string | null }>
   computerUseOpen?(): Promise<{ ok: boolean; error?: string }>
   runDiagnostics?(root: string): Promise<DiagnosticsReport>

@@ -3,7 +3,7 @@
 // operations only ever act on the session record's own checkout under the store's
 // worktrees directory — the renderer passes ids, never paths, for anything git touches.
 import { createHash, randomUUID } from 'node:crypto'
-import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { homedir } from 'node:os'
 import { promisify } from 'node:util'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -130,10 +130,6 @@ const CHANNELS = [
   'workspace:agent:write',
   'workspace:save-attachment',
   'workspace:skill:create',
-  'workspace:terminal:start',
-  'workspace:terminal:input',
-  'workspace:terminal:resize',
-  'workspace:terminal:stop',
   'workspace:computer-use:probe',
   'workspace:diagnostics',
   'workspace:mcp:probe',
@@ -156,8 +152,6 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
   } catch {
     // FTS unavailable or corrupt index: search handler falls back to the linear scan.
   }
-  type TerminalSession = { id: string; cwd: string; child: ChildProcess; output: string }
-  const terminals = new Map<string, TerminalSession>()
   const attempt = (write: () => void): boolean => {
     try {
       write()
@@ -671,176 +665,6 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     return { installed: true, path, version, permissions }
   })
 
-  const ptyHelper = String.raw`
-import os, pty, sys, select, fcntl, termios, struct, errno, signal
-master, slave = pty.openpty()
-pid = os.fork()
-if pid == 0:
-    os.close(master)
-    os.setsid()
-    try:
-        fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
-    except Exception:
-        pass
-    os.dup2(slave, 0)
-    os.dup2(slave, 1)
-    os.dup2(slave, 2)
-    if slave > 2:
-        os.close(slave)
-    os.execvpe('/bin/zsh', ['/bin/zsh', '-f'], os.environ)
-os.close(slave)
-def terminate(sig, frame):
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except Exception:
-        pass
-    os._exit(0)
-signal.signal(signal.SIGTERM, terminate)
-signal.signal(signal.SIGINT, signal.SIG_IGN)
-for fd in (0, 3):
-    try:
-        os.set_blocking(fd, False)
-    except Exception:
-        pass
-try:
-    os.set_blocking(master, False)
-except Exception:
-    pass
-def set_size(cols, rows):
-    try:
-        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
-    except Exception:
-        pass
-set_size(int(os.environ.get('COLUMNS', '100')), int(os.environ.get('LINES', '30')))
-ctrl = b''
-while True:
-    try:
-        readable, _, _ = select.select([0, 3, master], [], [], 0.25)
-    except Exception:
-        break
-    if master in readable:
-        try:
-            data = os.read(master, 65536)
-        except OSError as exc:
-            if exc.errno in (errno.EAGAIN, errno.EIO):
-                data = b''
-            else:
-                break
-        if not data:
-            break
-        try:
-            os.write(1, data)
-        except BrokenPipeError:
-            break
-    if 0 in readable:
-        data = os.read(0, 65536)
-        if not data:
-            break
-        try:
-            os.write(master, data)
-        except OSError:
-            pass
-    if 3 in readable:
-        chunk = os.read(3, 4096)
-        if chunk:
-            ctrl += chunk
-        while b'\n' in ctrl:
-            line, ctrl = ctrl.split(b'\n', 1)
-            parts = line.decode('utf-8', 'ignore').strip().split()
-            if len(parts) == 3 and parts[0] == 'R':
-                try:
-                    set_size(int(parts[1]), int(parts[2]))
-                except Exception:
-                    pass
-try:
-    os.kill(pid, signal.SIGTERM)
-except Exception:
-    pass
-try:
-    os.waitpid(pid, 0)
-except Exception:
-    pass
-`
-  const findTerminalByCwd = (cwd: string): TerminalSession | null => {
-    for (const session of terminals.values()) {
-      if (session.cwd === cwd && session.child.exitCode === null && !session.child.killed) return session
-    }
-    return null
-  }
-
-  ipcMain.handle('workspace:terminal:start', (event, rawCwd: unknown) => {
-    const cwd = commandRoot(rawCwd)
-    if (!cwd) return { ok: false, error: 'No project is bound.' }
-    const existing = findTerminalByCwd(cwd)
-    if (existing) return { ok: true, id: existing.id, history: existing.output }
-    try {
-      const useHelper = process.platform === 'darwin' && existsSync('/usr/bin/python3')
-      const child = useHelper
-        ? spawn('/usr/bin/python3', ['-u', '-c', ptyHelper], {
-            cwd,
-            env: { ...process.env, TERM: 'xterm-256color', COLUMNS: '120', LINES: '32' },
-            stdio: ['pipe', 'pipe', 'pipe', 'pipe']
-          })
-        : spawn('/bin/zsh', ['-f'], {
-            cwd,
-            env: { ...process.env, TERM: 'xterm-256color' },
-            stdio: ['pipe', 'pipe', 'pipe']
-          })
-      const id = randomUUID()
-      const session: TerminalSession = { id, cwd, child, output: '' }
-      terminals.set(id, session)
-      const send = (data: string): void => {
-        session.output = (session.output + data).slice(-262_144)
-        if (!event.sender.isDestroyed()) event.sender.send('workspace:terminal:data', { id, data })
-      }
-      child.stdout?.on('data', (chunk: Buffer) => send(chunk.toString('utf8')))
-      child.stderr?.on('data', (chunk: Buffer) => send(chunk.toString('utf8')))
-      child.on('exit', (code) => {
-        if (terminals.get(id) === session) terminals.delete(id)
-        if (!event.sender.isDestroyed()) event.sender.send('workspace:terminal:exit', { id, code })
-      })
-      child.on('error', (error) => send(`${error.message}\r\n`))
-      return { ok: true, id, history: '' }
-    } catch {
-      return { ok: false, error: 'Could not start a shell.' }
-    }
-  })
-
-  ipcMain.handle('workspace:terminal:input', (_event, rawId: unknown, rawData: unknown) => {
-    const id = typeof rawId === 'string' ? rawId : ''
-    const session = terminals.get(id)
-    if (!session?.child.stdin || !session.child.stdin.writable || typeof rawData !== 'string' || rawData.length > 20_000) {
-      return false
-    }
-    session.child.stdin.write(rawData)
-    return true
-  })
-
-  ipcMain.handle('workspace:terminal:resize', (_event, rawId: unknown, rawCols: unknown, rawRows: unknown) => {
-    const id = typeof rawId === 'string' ? rawId : ''
-    const session = terminals.get(id)
-    const cols = typeof rawCols === 'number' && Number.isFinite(rawCols) ? Math.max(2, Math.min(500, Math.floor(rawCols))) : 0
-    const rows = typeof rawRows === 'number' && Number.isFinite(rawRows) ? Math.max(1, Math.min(300, Math.floor(rawRows))) : 0
-    if (!session || cols === 0 || rows === 0) return false
-    const control = session.child.stdio[3] as NodeJS.WritableStream | null | undefined
-    if (!control || typeof (control as { write?: unknown }).write !== 'function') return false
-    try {
-      ;(control as NodeJS.WritableStream).write(`R ${cols} ${rows}\n`)
-      return true
-    } catch {
-      return false
-    }
-  })
-
-  ipcMain.handle('workspace:terminal:stop', (_event, rawId: unknown) => {
-    const id = typeof rawId === 'string' ? rawId : ''
-    const session = terminals.get(id)
-    if (!session) return false
-    terminals.delete(id)
-    session.child.kill('SIGTERM')
-    return true
-  })
-
   ipcMain.handle('workspace:skill:create', async (_event, rawRoot: unknown, rawName: unknown, rawDescription: unknown) => {
     const root = commandRoot(rawRoot)
     if (!root || typeof rawName !== 'string') return { ok: false, error: 'Invalid skill request.' }
@@ -1070,8 +894,6 @@ except Exception:
     dispose() {
       clearInterval(automationTimer)
       searchIndex.close()
-      for (const session of terminals.values()) session.child.kill('SIGTERM')
-      terminals.clear()
       for (const channel of CHANNELS) ipcMain.removeHandler(channel)
       for (const channel of SYNC_CHANNELS) ipcMain.removeAllListeners(channel)
     }

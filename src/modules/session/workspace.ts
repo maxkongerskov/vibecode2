@@ -539,6 +539,16 @@ export class WorkspaceController {
     await this.putSettings({ ...this.state.settings, modelContext })
   }
 
+  /** Switch the desktop between the default assistant surface and advanced developer controls. */
+  async setExperience(experience: 'assistant' | 'developer'): Promise<void> {
+    const current = this.state.settings
+    const next: WorkspaceSettings = { ...current }
+    if (experience === 'developer') next.experience = 'developer'
+    else delete next.experience
+    if (next.experience === current.experience) return
+    await this.putSettings(next)
+  }
+
   /** Compatibility override for one model id; null/empty removes it (auto defaults return). */
   async setModelCompatibility(
     modelId: string,

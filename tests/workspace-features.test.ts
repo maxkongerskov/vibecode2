@@ -184,33 +184,4 @@ describe('workspace feature fixes', () => {
       env.dispose()
     }
   })
-
-  it('runs a real PTY terminal with raw input, resize and persistent output history', async () => {
-    const env = await setup()
-    try {
-      const output: string[] = []
-      const sender = {
-        isDestroyed: () => false,
-        send: (channel: string, payload: { data?: string }) => {
-          if (channel === 'workspace:terminal:data' && typeof payload.data === 'string') output.push(payload.data)
-        }
-      }
-      const started = (await handlers.get('workspace:terminal:start')!({ sender }, env.projectRoot)) as {
-        ok: boolean
-        id?: string
-      }
-      expect(started.ok).toBe(true)
-      expect(started.id).toBeTruthy()
-      expect(await handlers.get('workspace:terminal:resize')!({}, started.id, 100, 30)).toBe(true)
-      expect(await handlers.get('workspace:terminal:input')!({}, started.id, 'echo TERM_READY\n')).toBe(true)
-      const deadline = Date.now() + 5000
-      while (!output.join('').includes('TERM_READY') && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 40))
-      }
-      expect(output.join('')).toContain('TERM_READY')
-      expect(await handlers.get('workspace:terminal:stop')!({}, started.id)).toBe(true)
-    } finally {
-      env.dispose()
-    }
-  })
 })

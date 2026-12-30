@@ -60,6 +60,7 @@ interface DeskHostProps {
   initialHistory?: string
   initialQueue?: import('@modules/protocol').QueuedMessage[]
   scrollTarget?: { turnId: string; nonce: number }
+  experience?: 'assistant' | 'developer'
   title: ReactNode
   /** Rendered inside the title bar so the sidebar toggle stays clickable above the drag region. */
   sidebarToggle?: ReactNode
@@ -95,6 +96,7 @@ function DeskHost({
   initialHistory,
   initialQueue,
   scrollTarget,
+  experience = 'assistant',
   title,
   sidebarToggle,
   onFirstMessage,
@@ -192,10 +194,11 @@ function DeskHost({
           sessionId: session.id
         })
       }
-      hint="Local servers or your own provider keys · this chat is saved on this Mac"
+      hint="Tell VibeCode2 what you want to make or fix · saved on this Mac"
       onForkTurn={onForkTurn}
       onCreateAutomation={onCreateAutomation}
       scrollTarget={scrollTarget}
+      experience={experience}
     />
   )
 }
@@ -1262,6 +1265,7 @@ export function WorkspaceShell() {
                 ? { turnId: scrollTarget.turnId, nonce: scrollTarget.nonce }
                 : undefined
             }
+            experience={ws.settings.experience === 'developer' ? 'developer' : 'assistant'}
             title={title}
             sidebarToggle={sidebarFolded ? reopenSidebar(true) : undefined}
             onFirstMessage={(text) => {
@@ -1308,7 +1312,7 @@ export function WorkspaceShell() {
                 <h1 className="vc-shell__hero-title">Start a chat on your own models</h1>
                 <p className="vc-shell__lede">
                   {ws.projects.length === 0
-                    ? 'No folder is required. Start a scratch chat now, or bind a project folder when you want file-aware work and worktrees.'
+                    ? 'No folder is required. Just say what you want to build or fix, or bind a folder when you want VibeCode2 to work in it.'
                     : 'Your chats, modes and transcripts are saved in VibeCode2’s own store. Local by default; cloud providers are explicit opt-in.'}
                 </p>
                 <div className="vc-shell__hero-actions">
@@ -1363,6 +1367,7 @@ export function WorkspaceShell() {
         onFontScale={(scale) => void controller.setFontScale(scale)}
         onSandbox={(enabled) => void controller.setSandbox(enabled)}
         onAllowCloudProviders={changeCloudProviders}
+        onExperience={(experience) => void controller.setExperience(experience)}
         automations={automations}
         onAutomationsChange={changeAutomations}
         onRunAutomation={runAutomationNow}

@@ -102,6 +102,8 @@ export interface AppSettings {
   sandbox: boolean
   /** Opt-in to remote/cloud model providers; local servers only by default. */
   allowCloudProviders: boolean
+  /** Assistant (default, non-technical surface) or developer (advanced controls visible). */
+  experience?: 'assistant' | 'developer'
 }
 
 export interface ConversationFile {

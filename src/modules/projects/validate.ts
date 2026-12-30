@@ -320,6 +320,7 @@ export function sanitizeSettings(raw: unknown): AppSettings | null {
   if (modelCompatibility === null) return null
   if (raw.sandbox !== undefined && typeof raw.sandbox !== 'boolean') return null
   if (raw.allowCloudProviders !== undefined && typeof raw.allowCloudProviders !== 'boolean') return null
+  if (raw.experience !== undefined && raw.experience !== 'assistant' && raw.experience !== 'developer') return null
   const settings: AppSettings = {
     backend,
     theme: raw.theme as AppSettings['theme'],
@@ -331,6 +332,7 @@ export function sanitizeSettings(raw: unknown): AppSettings | null {
   if (modelCompatibility && Object.keys(modelCompatibility).length > 0) {
     settings.modelCompatibility = modelCompatibility
   }
+  if (raw.experience === 'developer') settings.experience = 'developer'
   return settings
 }
 

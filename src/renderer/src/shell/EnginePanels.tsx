@@ -1843,7 +1843,7 @@ export function ComputerUsePanel({ settings, projectRoot, onChange, onRefresh, r
           <>
             <div className="vc-docs__state">Installed · {probe.version ?? 'cua-driver'}</div>
             <div className="vc-docs__state"><code>{probe.path}</code></div>
-            {probe.permissions ? <pre className="vc-terminal__output">{probe.permissions}</pre> : null}
+            {probe.permissions ? <pre className="vc-probe-pre">{probe.permissions}</pre> : null}
           </>
         ) : (
           <div className="vc-docs__state">

@@ -523,3 +523,20 @@ describe('git worktrees', () => {
     expect(git(repo, ['branch', '--list', branch]).trim()).not.toBe('')
   })
 })
+
+
+describe('experience setting', () => {
+  it('defaults to assistant and preserves explicit developer mode', () => {
+    const base = {
+      backend: { kind: 'ollama' as const },
+      theme: 'system' as const,
+      modelContext: {},
+      sandbox: true,
+      allowCloudProviders: false
+    }
+    expect(sanitizeSettings(base)).not.toHaveProperty('experience')
+    expect(sanitizeSettings({ ...base, experience: 'assistant' })).not.toHaveProperty('experience')
+    expect(sanitizeSettings({ ...base, experience: 'developer' })).toMatchObject({ experience: 'developer' })
+    expect(sanitizeSettings({ ...base, experience: 'hacker' })).toBeNull()
+  })
+})

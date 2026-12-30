@@ -15,6 +15,24 @@ Local ownership is the invariant; where model weights live is a user choice. Clo
 browsing, external tools, messaging integrations and local APIs are independently governed
 outbound/data boundaries, not implied by choosing a model.
 
+### Product surface contract (assistant-first)
+
+VibeCode2 is two products in one boundary:
+
+- **Human surface (`assistant` experience, default)** — conversation, outcomes,
+  approvals in plain language, green/red change review, scheduled tasks, history
+  and appearance. No user terminal, no code editor, no raw engine tool cards by
+  default. This is what a person who relies 100% on the model sees.
+- **Model capability (unchanged, full)** — `run_shell`, `execute_code`, file
+  mutations, LSP, checkpoints, MCP, browser, computer use, subagents, worktrees and
+  verification remain available to the model through the sidecar/AgentCore. The
+  `developer` experience only reveals operator settings and diagnostics; it never
+  changes what the model can do or bypasses permissions.
+
+The renderer therefore owns presentation only: it never launches a user shell or
+code editor (`workspace:terminal*` is intentionally absent) and hides engine
+internals behind `WorkspaceSettings.experience === 'developer'`.
+
 ## 2. System topology
 
 ```text
@@ -158,6 +176,7 @@ ownership require a dated decision entry here before implementation is considere
 | 2026-12-28 | Modular monolith Electron + TypeScript + pinned Swift sidecar | Renderer/main/sidecar boundaries; no service sprawl |
 | 2026-12-30 | Reaffirm local-first, provider-independent architecture | Cloud providers explicit opt-in; local-only absolute copy removed |
 | 2026-12-30 | Cloud inference opt-out enforced at main engine IPC | Probes/starts/model switches/commands fail closed |
+| 2026-12-30 | Assistant-first human surface; full model capability; no user terminal/editor | Default settings hide engine internals; plain-language transcript/approvals; developer toggle reveals advanced controls |
 | 2026-12-30 | AgentCore safe-point resume + checkpoint persistence outcomes | Interrupted turns can resume from boundary snapshots; failed pre-write snapshots refuse mutation |
 | 2026-12-30 | Calm-UI copy and outbound-boundary policy are architectural | UI states what data can leave and only when enabled |
 

@@ -27,6 +27,28 @@ What we are not:
   motion and type — and build our own identity around a capability Claude Desktop does not
   centre: **live instrumentation**.
 
+### Product stance — assistant for the human, power for the model
+
+The human user is not assumed to write, read or edit code. VibeCode2 is the calm,
+beautiful surface they talk to; the model and `AgentCore` do the full software
+engineering work internally.
+
+- **No end-user terminal or code editor.** The agent keeps `run_shell`, file edits,
+  tests, LSP, MCP, browser and computer use internally; the renderer never exposes a
+  terminal, file tree editor or line-by-line source editor.
+- **Changes are visible at a glance.** The human sees outcomes and green/red diffs
+  (Changes / patch disclosure), not raw tool arguments or command output by default.
+- **Plain language first.** Tool activity is summarised as "Working on your project",
+  "Updating your files", "Checking everything still works"; approvals explain what
+  will happen and tuck raw commands under collapsed technical details.
+- **Progressive disclosure by experience.** The default `assistant` experience shows
+  AI provider, Models, Scheduled tasks, Computer use, Appearance and Shortcuts.
+  Engine controls (Tools, Hooks, Skills, MCP, Agents, Remote, Plugins, Memory,
+  Browser, permission rules, diagnostics) live behind Settings → Developer tools.
+- **Capability never shrinks.** Hiding a surface only hides chrome; the engine keeps
+  its full coding toolset, permissions, sandbox and verification loop regardless of
+  the UI experience.
+
 ## 2. Meaning of the name
 
 - **Vibe** — building by intent: you say what you want, the model in the latent space does
