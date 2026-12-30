@@ -3,9 +3,12 @@
 // model/project/mode choices never live in the title bar.
 import { useEffect, useRef, useState } from 'react'
 import { Icon, type IconName } from '@modules/design-system'
+import { titleMenuBindLabel } from '@modules/session'
 
 export interface TitleMenuProps {
   title: string
+  /** True when this chat is already bound to a folder. */
+  hasFolder?: boolean
   /** The chat already runs in a worktree → offer Review changes. */
   hasWorktree: boolean
   /** The chat's project is a git repo and the chat is not isolated yet → offer Isolate. */
@@ -13,10 +16,12 @@ export interface TitleMenuProps {
   onRename(title: string): void
   onDuplicate(): void
   onExport(): void
+  onBindFolder(): void
   onIsolate(): void
   onReviewWorktree(): void
   onDelete(): void
 }
+
 
 interface MenuEntry {
   id: string
@@ -28,11 +33,13 @@ interface MenuEntry {
 
 export function TitleMenu({
   title,
+  hasFolder = false,
   hasWorktree,
   canIsolate,
   onRename,
   onDuplicate,
   onExport,
+  onBindFolder,
   onIsolate,
   onReviewWorktree,
   onDelete
@@ -114,6 +121,7 @@ export function TitleMenu({
   const entries: MenuEntry[] = [
     { id: 'rename', label: 'Rename', icon: 'pencil', run: beginRename },
     { id: 'duplicate', label: 'Duplicate', icon: 'copy', run: onDuplicate },
+    { id: 'bind', label: titleMenuBindLabel(hasFolder), icon: 'folder-open', run: onBindFolder },
     { id: 'export', label: 'Export as Markdown…', icon: 'download', run: onExport }
   ]
   if (hasWorktree) {

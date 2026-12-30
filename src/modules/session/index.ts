@@ -70,6 +70,7 @@ export {
   type LocalProviderModel
 } from './local-providers'
 export { DeskView, type DeskRestore, type DeskViewProps, type DeskWorktreeView } from './DeskView'
+export { titleMenuBindLabel } from './title-menu'
 export { approvalDecisionFromRemote, patchDecisionFromRemote } from './remote-decision'
 export { acpStopReasonForOutcome } from './remote-outcome'
 export {

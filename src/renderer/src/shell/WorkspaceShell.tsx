@@ -1157,10 +1157,12 @@ export function WorkspaceShell() {
   const title = activeSession ? (
     <TitleMenu
       title={activeSession.title}
+      hasFolder={activeSession.projectId !== 'unbound'}
       hasWorktree={activeSession.worktree !== null}
       canIsolate={Boolean(activeProject?.gitRoot) && activeSession.worktree === null}
       onRename={(next) => void renameActive(next)}
       onDuplicate={() => void duplicateActive()}
+      onBindFolder={() => void bindProject()}
       onExport={() => void exportActive()}
       onIsolate={() => void isolateActive()}
       onReviewWorktree={() => setReviewSessionId(activeSession.id)}
