@@ -45,19 +45,19 @@ Started: 2026-12-30. Last full gate pass: 2026-12-30.
 ## Input-card permissions parity (Unsloth Studio)
 
 - Permission menu now mirrors Unsloth Studio: **Ask for approval**, **Approve for me**,
-  **Run automatically**, **Full access** (plus retained **Plan only**), with a **Permissions**
+  **Run automatically**, **Bypass permissions** (plus retained **Plan only**), with a **Permissions**
   header and direct **Sandbox Enabled/Disabled** toggle.
-- **Full access** uses an explicit confirmation dialog, disables the sandbox, removes approval
-  prompts and lifts workspace write confinement; leaving Full access restores the previous
+- **Bypass permissions** uses an explicit confirmation dialog, disables the sandbox, removes approval
+  prompts and lifts workspace write confinement; leaving Bypass permissions restores the previous
   sandbox/permission. **Run automatically** never asks while the sandbox is on; **Approve for me**
   asks only for risky actions; **Ask for approval** asks before every tool.
 - Toggling the sandbox from the input card persists the workspace setting and transparently
   reconnects the active chat's sidecar (unsandboxed launch with `VIBECODE2_SANDBOX_DISABLED=1` and
   `execute_code` seatbelt off).
 - Evidence: `docs/PERMISSIONS.md`; `tests/modes.test.ts`, `tests/composer.test.ts`,
-  `tests/session.test.ts`, `tests/engine-bridge.test.ts` (Full access + sandbox disabled writes
+  `tests/session.test.ts`, `tests/engine-bridge.test.ts` (Bypass permissions + sandbox disabled writes
   outside workspace), `tests/sidecar-roundtrip.test.ts` (`Unsloth-style permission modes`),
-  `npm run smoke:permissions` (menu rows, direct sandbox toggle, Full access confirmation and
+  `npm run smoke:permissions` (menu rows, direct sandbox toggle, Bypass permissions confirmation and
   restore), `docs/evidence/phase-7-permission-menu-light.png`.
 
 

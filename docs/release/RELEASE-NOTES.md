@@ -39,8 +39,8 @@
   sandbox can be disabled for new chats, detailed model capability display and
   per-model context/compatibility overrides.
 - **Input-card permissions (Unsloth Studio parity)**: Ask for approval, Approve for me,
-  Run automatically and Full access (plus Plan only), a Permissions header with direct
-  Sandbox Enabled/Disabled toggle, explicit Full access confirmation that turns the
+  Run automatically and Bypass permissions (plus Plan only), a Permissions header with direct
+  Sandbox Enabled/Disabled toggle, explicit Bypass permissions confirmation that turns the
   sandbox off, and transparent sidecar reconnect when the sandbox changes.
 
 ## Verification

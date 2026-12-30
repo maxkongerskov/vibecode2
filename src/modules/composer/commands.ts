@@ -31,10 +31,9 @@ export const BUILTIN_COMMANDS: readonly SlashCommand[] = [
   { name: 'ask', description: 'Switch to Ask for approval', source: 'builtin' },
   { name: 'approve', description: 'Switch to Approve for me', source: 'builtin' },
   { name: 'auto', description: 'Switch to Run automatically', source: 'builtin' },
-  { name: 'full', description: 'Switch to Full access — sandbox off', source: 'builtin' },
+  { name: 'full', description: 'Switch to Bypass permissions — sandbox off', source: 'builtin' },
   { name: 'build', description: 'Switch to Ask for approval', source: 'builtin' },
   { name: 'edit', description: 'Switch to Approve for me', source: 'builtin' },
-  { name: 'yolo', description: 'Switch to Full access — sandbox off', source: 'builtin' },
   {
     name: 'think',
     description: 'Set thinking effort',

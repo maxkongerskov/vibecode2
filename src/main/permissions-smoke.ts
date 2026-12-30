@@ -208,7 +208,7 @@ export async function runPermissionsSmoke(win: BrowserWindow): Promise<void> {
     const permissionMenuText = await run<string>(
       `(document.querySelector('[data-testid="permission-menu"]')?.textContent ?? '').replace(/\\s+/g, ' ').trim()`
     )
-    const permissionMenuRows = ['Ask for approval', 'Approve for me', 'Run automatically', 'Full access', 'Plan only'].every((label) => permissionMenuText.includes(label))
+    const permissionMenuRows = ['Ask for approval', 'Approve for me', 'Run automatically', 'Bypass permissions', 'Plan only'].every((label) => permissionMenuText.includes(label))
     const permissionMenuSandboxShown = await waitFor(`document.querySelector('[data-testid="permission-sandbox"]')?.getAttribute('data-enabled') === 'true'`)
     await capture('phase-7-permission-menu-light.png')
     await click('[data-testid="permission-sandbox"]')
@@ -218,16 +218,16 @@ export async function runPermissionsSmoke(win: BrowserWindow): Promise<void> {
     const sandboxOnFromMenu = await waitUntil(() => store.readSettings().sandbox === true, 10_000, 'sandbox on from permission menu')
     const sandboxOnReady = await waitFor(`document.querySelector('[data-testid="desk"]')?.getAttribute('data-status') === 'ready'`, 20_000)
     await click('[data-testid="permission-option-full"]')
-    const fullConfirmShown = await waitFor(`document.querySelector('[data-testid="permission-full-confirm"]') !== null`)
+    const fullConfirmShown = await waitFor(`document.querySelector('[data-testid="permission-full-confirm"]')?.textContent?.includes('Turn on Bypass permissions?') === true`)
     await click('[data-testid="permission-full-confirm-button"]')
-    const fullSelected = await waitFor(`document.querySelector('.vc-chip[aria-label="Permission"] .vc-chip__value')?.textContent?.trim() === 'Full access'`)
-    const fullSandboxOff = await waitUntil(() => store.readSettings().sandbox === false, 10_000, 'sandbox off for Full access')
+    const fullSelected = await waitFor(`document.querySelector('.vc-chip[aria-label="Permission"] .vc-chip__value')?.textContent?.trim() === 'Bypass permissions'`)
+    const fullSandboxOff = await waitUntil(() => store.readSettings().sandbox === false, 10_000, 'sandbox off for Bypass permissions')
     const fullReady = await waitFor(`document.querySelector('[data-testid="desk"]')?.getAttribute('data-status') === 'ready'`, 20_000)
     await click('.vc-chip[aria-label="Permission"]')
     await waitFor(`document.querySelector('[data-testid="permission-menu"]') !== null`)
     await click('[data-testid="permission-option-ask"]')
     const askRestored = await waitFor(`document.querySelector('.vc-chip[aria-label="Permission"] .vc-chip__value')?.textContent?.trim() === 'Ask for approval'`)
-    const sandboxRestored = await waitUntil(() => store.readSettings().sandbox === true, 10_000, 'sandbox restored after leaving Full access')
+    const sandboxRestored = await waitUntil(() => store.readSettings().sandbox === true, 10_000, 'sandbox restored after leaving Bypass permissions')
     const askReady = await waitFor(`document.querySelector('[data-testid="desk"]')?.getAttribute('data-status') === 'ready'`, 20_000)
 
     // ── Turn 1: an ask-for-approval shell call blocks the turn on the approval row ──
@@ -332,11 +332,11 @@ export async function runPermissionsSmoke(win: BrowserWindow): Promise<void> {
       ['permission menu shows sandbox enabled', permissionMenuSandboxShown],
       ['sandbox can be disabled directly from permission menu', sandboxOffFromMenu && sandboxOffReady],
       ['sandbox can be re-enabled from permission menu', sandboxOnFromMenu && sandboxOnReady],
-      ['Full access asks for confirmation', fullConfirmShown],
-      ['Full access selected', fullSelected],
-      ['Full access turns sandbox off', fullSandboxOff && fullReady],
-      ['leaving Full access restores Ask for approval', askRestored],
-      ['leaving Full access restores sandbox', sandboxRestored && askReady],
+      ['Bypass permissions asks for confirmation', fullConfirmShown],
+      ['Bypass permissions selected', fullSelected],
+      ['Bypass permissions turns sandbox off', fullSandboxOff && fullReady],
+      ['leaving Bypass permissions restores Ask for approval', askRestored],
+      ['leaving Bypass permissions restores sandbox', sandboxRestored && askReady],
       ['not read-only at start', fresh.readOnly === 'false'],
       ['sentAsk', sentAsk],
       ['pendingRow', pendingRow],

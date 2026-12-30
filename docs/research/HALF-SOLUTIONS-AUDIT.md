@@ -404,7 +404,7 @@ prompt, dropped connection retry, reload, and cancel during pending.
   fallback extractive/LLM path, visible transcript separator (`Sidecar.swift` compaction
   path, `blocks.ts:527-540`) are complete implementations; pre-compaction model access
   is covered under finding 8.
-- **Permissions/sandbox** — modern Ask/Approve/Auto/Full modes, rule editor, Full access
+- **Permissions/sandbox** — modern Ask/Approve/Auto/Bypass-permissions modes, rule editor, Bypass permissions
   confirmation/restore, Seatbelt write-fence, private scratch folders are deliberate and
   implemented end to end (`DeskTools.swift`, `PolicyGuard.swift`, `EnginePreferences.swift`).
 - **MCP lifecycle** — probe, OAuth/PKCE, tasks, approval routing and project-config

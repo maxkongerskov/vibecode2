@@ -132,12 +132,12 @@ describe('modes state', () => {
       'Ask for approval',
       'Approve for me',
       'Run automatically',
-      'Full access',
+      'Bypass permissions',
       'Plan only'
     ])
     expect(PERMISSION_OPTIONS.map((o) => o.engine)).toEqual(['ask', 'approve', 'auto', 'full', 'plan'])
     expect(permissionLabel('ask')).toBe('Ask for approval')
-    expect(permissionLabel('full')).toBe('Full access')
+    expect(permissionLabel('full')).toBe('Bypass permissions')
     expect(permissionDescription('plan')).toContain('Read-only')
     expect(verboseLabel('verbose')).toBe('Verbose')
   })
@@ -234,7 +234,7 @@ describe('per-project memory', () => {
       think: 'medium',
       verbose: 'verbose',
       focus: false,
-      permission: 'full' // legacy yolo migrates to Full access
+      permission: 'full' // legacy yolo migrates to Bypass permissions
     })
     expect(parseModes('{"permission":"build"}').permission).toBe('ask')
     expect(parseModes('{"permission":"edit"}').permission).toBe('approve')

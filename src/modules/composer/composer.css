@@ -817,7 +817,19 @@
 }
 
 .vc-composer__meta .vc-chip--warn .vc-chip__label,
-.vc-composer__meta .vc-chip--warn .vc-chip__value {
+.vc-composer__meta .vc-chip--warn .vc-chip__value,
+.vc-composer__meta .vc-chip--warn .vc-chip__chevron {
+  color: var(--vc-warn);
+}
+
+.vc-composer__meta .vc-chip--warn:hover:not(:disabled),
+.vc-composer__meta .vc-chip--warn[aria-expanded='true'] {
+  background: var(--vc-warn-soft);
+  color: var(--vc-warn);
+}
+
+.vc-composer__meta .vc-chip--warn:hover .vc-chip__value,
+.vc-composer__meta .vc-chip--warn[aria-expanded='true'] .vc-chip__value {
   color: var(--vc-warn);
 }
 
@@ -1338,6 +1350,11 @@
 
 .vc-permission-row--full .vc-permission-row__desc {
   color: color-mix(in srgb, var(--vc-warn) 82%, var(--vc-muted));
+}
+
+.vc-permission-row--full:hover,
+.vc-permission-row--full.is-selected {
+  background: var(--vc-warn-soft);
 }
 
 .vc-permission-popover__divider {

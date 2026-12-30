@@ -229,13 +229,15 @@ single pill; sticky goal (pinned brief) stays at the top. Focus overrides Verbos
 
 | Chip | Engine `ExecutionMode` | Meaning |
 |---|---|---|
+| **Ask for approval** | `ask` | ask before every tool or internet action |
+| **Approve for me** | `approve` | ask only for risky actions |
+| **Run automatically** | `auto` | never ask; sandbox still applies |
+| **Bypass permissions** | `full` | skip approvals and turn the sandbox off — explicit confirmation, amber chip |
 | **Plan only** | `plan` | read-only, enforced at dispatch |
-| **Ask first** | `build` | mutations wait for approval |
-| **Auto-edit** | `edit` | file edits auto-accepted, shell still asks |
-| **Yolo** | `yolo` | no gates — deliberate, labelled |
 
-Defaults on a fresh session: **Think Standard, Verbose Standard, Focus off, Permission Ask
-first**. Every choice is remembered per-project.
+Defaults on a fresh session: **Think Standard, Verbose Standard, Focus off, Permission
+Approve for me**. Every choice is remembered per-project. Legacy stored `yolo` values migrate
+to **Bypass permissions**; YOLO is not a user-facing label.
 
 ## 7. Layout anatomy
 

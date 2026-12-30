@@ -11,7 +11,7 @@ export type Verbosity = 'quiet' | 'standard' | 'verbose'
  *   ask     — Ask for approval (ask before using tools or the internet)
  *   approve — Approve for me (only ask for risky actions)
  *   auto    — Run automatically (never ask; sandbox setting applies)
- *   full    — Full access (never ask; sandbox off; full computer access)
+ *   full    — Bypass permissions (never ask; sandbox off; full computer access)
  * `plan` stays as an extra read-only mode. Legacy stored values migrate on load.
  */
 export type PermissionMode = 'plan' | 'ask' | 'approve' | 'auto' | 'full'
@@ -73,8 +73,8 @@ export const PERMISSION_OPTIONS: PermissionOption[] = [
   },
   {
     value: 'full',
-    label: 'Full access',
-    description: 'Full access to your computer',
+    label: 'Bypass permissions',
+    description: 'Skip approvals and turn the sandbox off',
     engine: 'full'
   },
   {

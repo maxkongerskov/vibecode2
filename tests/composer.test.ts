@@ -98,10 +98,25 @@ describe('Composer chips', () => {
     expect(markup).toContain('>High<')
   })
 
-  it('labels the safety control and flags Full access', () => {
+  it('labels the safety control and flags Bypass permissions', () => {
     const marked = html({ modes: { ...DEFAULT_MODES, permission: 'full' } })
-    expect(marked).toContain('>Full access<')
+    expect(marked).toContain('>Bypass permissions<')
     expect(marked).toContain('vc-chip--warn')
+  })
+
+  it('shows only the current permission state and chevron on the chip', () => {
+    const markup = renderToStaticMarkup(
+      createElement(PermissionMenu, {
+        modes: DEFAULT_MODES,
+        onModesChange: () => undefined,
+        sandbox: true,
+        onSandboxChange: () => undefined
+      })
+    )
+    expect(markup).toContain('Approve for me')
+    expect(markup).toContain('vc-chip__chevron')
+    expect(markup).not.toContain('vc-chip__label')
+    expect(markup).not.toContain('>Permission<')
   })
 
   it('does not render the Model chip when the stage hides it', () => {
@@ -165,13 +180,13 @@ describe('Unsloth-style permission menu', () => {
     expect(markup).toContain('Only ask for actions that look risky')
     expect(markup).toContain('Run automatically')
     expect(markup).toContain('Never ask. MCP runs outside the sandbox')
-    expect(markup).toContain('Full access')
-    expect(markup).toContain('Full access to your computer')
+    expect(markup).toContain('Bypass permissions')
+    expect(markup).toContain('Skip approvals and turn the sandbox off')
     expect(markup).toContain('Plan only')
     expect(markup).toContain('vc-permission-row--full')
   })
 
-  it('shows Sandbox Disabled under Full access even when the stored sandbox prop is true', () => {
+  it('shows Sandbox Disabled under Bypass permissions even when the stored sandbox prop is true', () => {
     const markup = renderToStaticMarkup(
       createElement(PermissionMenu, {
         modes: { ...DEFAULT_MODES, permission: 'full' },
@@ -183,7 +198,7 @@ describe('Unsloth-style permission menu', () => {
     )
     expect(markup).toContain('data-enabled="false"')
     expect(markup).toContain('Disabled')
-    expect(markup).toContain('Full access is on')
+    expect(markup).toContain('Bypass permissions is on')
     // Sandbox toggle is disabled only when the shell did not supply a handler.
     const noHandler = renderToStaticMarkup(
       createElement(PermissionMenu, {

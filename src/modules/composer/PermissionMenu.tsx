@@ -1,8 +1,8 @@
 // Input-card permission menu, matching Unsloth Studio's permission menu:
 //   header: Permissions + Sandbox Enabled/Disabled toggle
-//   rows: Ask for approval · Approve for me · Run automatically · Full access
+//   rows: Ask for approval · Approve for me · Run automatically · Bypass permissions
 //   extra: Plan only (read-only)
-// Full access is explicit and confirmed, and means the host turns the sandbox off.
+// Bypass permissions is explicit and confirmed, and means the host turns the sandbox off.
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon, type IconName } from '@modules/design-system'
@@ -48,7 +48,6 @@ export function PermissionMenu({
   const titleId = useId()
   const current = PERMISSION_OPTIONS.find((option) => option.value === modes.permission) ?? PERMISSION_OPTIONS[0]!
   const effectiveSandbox = modes.permission === 'full' ? false : sandbox
-  const selectedIcon = OPTION_ICONS[current.value]
 
   useEffect(() => {
     if (!open) return
@@ -135,7 +134,7 @@ export function PermissionMenu({
           >
             <h2 className="vc-permission-confirm__title" id={titleId}>
               <Icon name="warning" size={20} />
-              <span>Give VibeCode2 full access?</span>
+              <span>Turn on Bypass permissions?</span>
             </h2>
             <p className="vc-permission-confirm__lead">
               VibeCode2 will be able to work without asking first, including:
@@ -185,7 +184,7 @@ export function PermissionMenu({
                   onModesChange(setPermission(modes, 'full'))
                 }}
               >
-                Confirm
+                Turn on Bypass permissions
               </button>
             </div>
           </div>
@@ -206,8 +205,6 @@ export function PermissionMenu({
         aria-controls={open ? popoverId : undefined}
         onClick={() => setOpen((value) => !value)}
       >
-        <Icon name={selectedIcon} size={15} />
-        <span className="vc-chip__label">Permission</span>
         <span className="vc-chip__value">{current.label}</span>
         <Icon name="chevron-down" size={13} className="vc-chip__chevron" />
       </button>
@@ -230,7 +227,7 @@ export function PermissionMenu({
               aria-label={`Sandbox ${effectiveSandbox ? 'enabled' : 'disabled'} — click to ${effectiveSandbox ? 'disable' : 'enable'}`}
               title={
                 modes.permission === 'full'
-                  ? 'Full access turns the sandbox off. Enabling it leaves Full access.'
+                  ? 'Bypass permissions turns the sandbox off. Enabling it leaves Bypass permissions.'
                   : effectiveSandbox
                     ? 'Turn the sandbox off for this chat'
                     : 'Turn the sandbox on for this chat'
@@ -254,7 +251,7 @@ export function PermissionMenu({
           </div>
           {modes.permission === 'full' ? (
             <p className="vc-permission-popover__note">
-              Full access is on: the sandbox is disabled and tools run without asking.
+              Bypass permissions is on: the sandbox is disabled and tools run without asking.
             </p>
           ) : null}
         </div>

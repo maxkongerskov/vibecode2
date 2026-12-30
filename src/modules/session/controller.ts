@@ -588,8 +588,8 @@ export class DeskController {
     const continuing = input.preserveTranscript && this.state.modesKey === modesKey
     const history = input.history ?? (continuing ? this.state.engineHistory ?? undefined : undefined)
     const loadedModes = input.modes ?? (continuing ? this.state.modes : input.resetModes ? { ...DEFAULT_MODES } : loadModes(this.storage, modesKey))
-    // Full access requires the sandbox to be off. If a stale/global sandbox setting was
-    // re-enabled while the stored mode was Full access, fall back to Approve for me.
+    // Bypass permissions requires the sandbox to be off. If a stale/global sandbox setting was
+    // re-enabled while the stored mode was Bypass permissions, fall back to Approve for me.
     const stored = input.sandbox === true && loadedModes.permission === 'full'
       ? { ...loadedModes, permission: 'approve' as const }
       : loadedModes
