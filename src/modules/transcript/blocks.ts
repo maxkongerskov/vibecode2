@@ -885,7 +885,8 @@ export function isBlockHidden(block: TranscriptBlock, view: ViewOptions): boolea
       // about when earlier context was summarized.
       return false
     case 'build-guard':
-      return block.status === 'skipped' && verbosity === 'quiet'
+      // A skipped build check is developer detail, not conversation chrome.
+      return block.status === 'skipped' && verbosity !== 'verbose'
     case 'approval':
       // A settled receipt leaves the prose column in Focus; a pending one blocks the turn and stays.
       return view.focus && block.decision !== undefined

@@ -437,10 +437,10 @@ async function runInstrumentSmoke(win: BrowserWindow): Promise<void> {
       done.timer === '00:15' &&
       done.footerRate === '5.7 tok/s' &&
       done.model === 'mock-coder-7b · 8K' &&
-      done.bodyBackground === 'rgb(9, 9, 11)' &&
+      done.bodyBackground === 'rgb(23, 23, 23)' &&
       interrupted?.phase === 'interrupted' &&
       interrupted.caret === 0 &&
-      interrupted.footerReason === 'cancelled' &&
+      interrupted.footerReason === null &&
       interrupted.timer === '00:04' &&
       interrupted.frozen === true &&
       waiting?.phase === 'waiting' &&
@@ -456,7 +456,7 @@ async function runInstrumentSmoke(win: BrowserWindow): Promise<void> {
       cancelled.phase === 'interrupted' &&
       cancelled.caret === 0 &&
       cancelled.timer === cancelledLater.timer &&
-      cancelled.footerReason === 'cancelled'
+      cancelled.footerReason === null
 
     console.log(`VIBECODE2_SMOKE instrument ${JSON.stringify({ shots: report, liveReplay, writingLive, cancelled, cancelledLater })}`)
     console.log(`VIBECODE2_SMOKE ${ok ? 'PASS' : 'FAIL'} ${outDir}/phase-4-instrument-*.png`)

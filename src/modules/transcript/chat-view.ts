@@ -146,10 +146,33 @@ export function buildChatView(state: TranscriptState, view: ViewOptions): ChatVi
       (block): block is AssistantBlock =>
         block.kind === 'assistant' && block.turnId === turnId && typeof block.timestamp === 'string'
     )
+    // One work summary per turn: fold all standard tool runs (even when a quiet
+    // notice/thinking block sat between them) into the first run, like Claude Desktop.
+    const body: ChatItem[] = []
+    let toolRunIndex = -1
+    for (const entry of group) {
+      if (entry.footer) continue
+      const item = entry.item
+      if (item.kind !== 'tool-run') {
+        body.push(item)
+        continue
+      }
+      if (toolRunIndex < 0) {
+        toolRunIndex = body.length
+        body.push(item)
+        continue
+      }
+      const existing = body[toolRunIndex] as Extract<ChatItem, { kind: 'tool-run' }>
+      body[toolRunIndex] = {
+        ...existing,
+        tools: [...existing.tools, ...item.tools],
+        members: [...existing.members, ...item.members]
+      }
+    }
     turns.push({
       id: turnId,
       key: `turn-${turnId}-${start}`,
-      items: group.filter((entry) => !entry.footer).map((entry) => entry.item),
+      items: body,
       fileChanges: fileChangesByTurn.get(turnId) ?? [],
       footers: group.filter((entry) => entry.footer).map((entry) => entry.item.kind === 'block' ? entry.item.block : null).filter((block): block is TranscriptBlock => block !== null),
       copyText: turnCopyText(state.blocks, turnId) || undefined,

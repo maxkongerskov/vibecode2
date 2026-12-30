@@ -51,6 +51,34 @@ describe('chat render model', () => {
     expect(turn.answerTimestamp).toBe('2026-12-30T10:00:02Z')
   })
 
+  it('folds separate tool runs in one turn into one work summary even across a build notice', () => {
+    let state = emptyTranscript()
+    state = applyEvent(state, { type: 'turn.started', turnId: 't1' }, 0)
+    state = toolStarted(state, 'w1', 'write_file', 'Write notes.txt')
+    state = applyEvent(state, {
+      type: 'tool.result',
+      invocation: { id: 'w1', name: 'write_file', arguments: JSON.stringify({ path: 'notes.txt', content: 'a\n' }) },
+      result: { content: 'ok', isError: false, mutatedPaths: ['notes.txt'] }
+    }, 1)
+    state = applyEvent(state, { type: 'build.skipped', reason: 'No build manifest' }, 2)
+    state = toolStarted(state, 'r1', 'read_file', 'Read notes.txt')
+    state = applyEvent(state, {
+      type: 'tool.result',
+      invocation: { id: 'r1', name: 'read_file', arguments: JSON.stringify({ path: 'notes.txt' }) },
+      result: { content: 'a', isError: false, mutatedPaths: [] }
+    }, 3)
+    const view = buildChatView(state, { verbose: 'standard', focus: false })
+    const runs = view.turns[0]!.items.filter((item) => item.kind === 'tool-run')
+    expect(runs).toHaveLength(1)
+    if (runs[0]?.kind === 'tool-run') {
+      expect(summarizeToolRun([runs[0].tools[0]!, runs[0].tools[1]!]).text).toBe('Created notes.txt, read notes.txt')
+    }
+    // Skipped build guards are developer detail; hidden in Standard/Quiet, visible in Verbose.
+    expect(view.turns[0]!.items.some((item) => item.kind === 'block' && item.block.kind === 'build-guard')).toBe(false)
+    const verbose = buildChatView(state, { verbose: 'verbose', focus: false })
+    expect(verbose.turns[0]!.items.some((item) => item.kind === 'block' && item.block.kind === 'build-guard')).toBe(true)
+  })
+
   it('quiet mode keeps tool receipts as blocks and hides file cards/footers cancelled', () => {
     let state = emptyTranscript()
     state = applyEvent(state, { type: 'turn.started', turnId: 't1' }, 0)
