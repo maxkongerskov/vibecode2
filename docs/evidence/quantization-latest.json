@@ -1,0 +1,140 @@
+{
+  "version": 1,
+  "kind": "quantization-report",
+  "source": "offline-schema-fixture (not live model evidence)",
+  "generatedAt": "2026-12-30T02:18:56.635Z",
+  "groups": [
+    {
+      "model": "qwen3-8b",
+      "quantization": "MLX-4bit",
+      "digest": "sha256:mlxfixture",
+      "agent": "vibecode2",
+      "attempts": 6,
+      "passed": 4,
+      "failed": 2,
+      "successRate": 0.6667,
+      "avgWallMs": 1150,
+      "avgSteps": 3,
+      "toolCalls": 9,
+      "toolErrors": 2,
+      "tokensInput": 3750,
+      "tokensOutput": 555,
+      "categories": {
+        "read_fix_verify": {
+          "attempts": 2,
+          "passed": 1
+        },
+        "multi_file": {
+          "attempts": 2,
+          "passed": 2
+        },
+        "context": {
+          "attempts": 2,
+          "passed": 1
+        }
+      }
+    },
+    {
+      "model": "qwen3-8b",
+      "quantization": "Q4_K_M",
+      "digest": "sha256:q4fixture",
+      "agent": "vibecode2",
+      "attempts": 6,
+      "passed": 3,
+      "failed": 3,
+      "successRate": 0.5,
+      "avgWallMs": 1150,
+      "avgSteps": 3,
+      "toolCalls": 9,
+      "toolErrors": 2,
+      "tokensInput": 3750,
+      "tokensOutput": 555,
+      "categories": {
+        "read_fix_verify": {
+          "attempts": 2,
+          "passed": 1
+        },
+        "multi_file": {
+          "attempts": 2,
+          "passed": 1
+        },
+        "context": {
+          "attempts": 2,
+          "passed": 1
+        }
+      }
+    },
+    {
+      "model": "qwen3-8b",
+      "quantization": "Q5_K_M",
+      "digest": "sha256:q5fixture",
+      "agent": "vibecode2",
+      "attempts": 6,
+      "passed": 4,
+      "failed": 2,
+      "successRate": 0.6667,
+      "avgWallMs": 1150,
+      "avgSteps": 3,
+      "toolCalls": 9,
+      "toolErrors": 2,
+      "tokensInput": 3750,
+      "tokensOutput": 555,
+      "categories": {
+        "read_fix_verify": {
+          "attempts": 2,
+          "passed": 1
+        },
+        "multi_file": {
+          "attempts": 2,
+          "passed": 1
+        },
+        "context": {
+          "attempts": 2,
+          "passed": 2
+        }
+      }
+    },
+    {
+      "model": "qwen3-8b",
+      "quantization": "Q8_0",
+      "digest": "sha256:q8fixture",
+      "agent": "vibecode2",
+      "attempts": 6,
+      "passed": 4,
+      "failed": 2,
+      "successRate": 0.6667,
+      "avgWallMs": 1150,
+      "avgSteps": 3,
+      "toolCalls": 9,
+      "toolErrors": 2,
+      "tokensInput": 3750,
+      "tokensOutput": 555,
+      "categories": {
+        "read_fix_verify": {
+          "attempts": 2,
+          "passed": 1
+        },
+        "multi_file": {
+          "attempts": 2,
+          "passed": 2
+        },
+        "context": {
+          "attempts": 2,
+          "passed": 1
+        }
+      }
+    }
+  ],
+  "summary": {
+    "groups": 4,
+    "models": 1,
+    "quantizations": [
+      "MLX-4bit",
+      "Q4_K_M",
+      "Q5_K_M",
+      "Q8_0"
+    ],
+    "attempts": 24,
+    "passed": 15
+  }
+}

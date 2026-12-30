@@ -307,6 +307,32 @@ export function createBenchmarkTasks() {
   })
 
   add({
+    id: 'malformed-arguments-repair',
+    category: 'failure_recovery',
+    prompt: 'Recover malformed tool arguments and create repaired.txt.',
+    script: [
+      {
+        chunks: [
+          {
+            toolCall: {
+              id: 'w1',
+              name: 'write_file',
+              arguments: '```json\n{"path":"repaired.txt","content":"fixed\\n",}\n```'
+            }
+          },
+          { finish: 'tool_calls' }
+        ]
+      },
+      textReply('Repaired the arguments and created repaired.txt.')
+    ],
+    verify: (ctx) => {
+      const result = toolResult(ctx, 'w1')
+      assert(result?.isError !== true, 'malformed arguments were not repaired')
+      assert(read(ctx, 'repaired.txt') === 'fixed\n', 'repaired arguments wrote unexpected content')
+    }
+  })
+
+  add({
     id: 'shell-fail-then-success',
     category: 'failure_recovery',
     prompt: 'Run a failing shell command, then a corrected one.',

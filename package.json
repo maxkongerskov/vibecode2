@@ -40,7 +40,10 @@
     "bench": "node scripts/benchmark/run.mjs",
     "bench:cross-agent": "node scripts/benchmark/cross-agent.mjs",
     "catalog:gen": "node scripts/model-catalog.mjs",
-    "catalog:check": "node scripts/model-catalog.mjs --check"
+    "catalog:check": "node scripts/model-catalog.mjs --check",
+    "bench:compaction": "node scripts/benchmark/compaction.mjs",
+    "bench:quantization": "node scripts/benchmark/quantization.mjs",
+    "bench:prompt-ab": "node scripts/benchmark/prompt-ab.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

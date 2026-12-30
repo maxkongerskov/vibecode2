@@ -240,7 +240,8 @@ describe('sidecar protocol conformance', () => {
     )
     const scenario = await startScenario([], 'build', undefined, {
       history,
-      model: { id: 'mock-model', contextLength: 3000 }
+      model: { id: 'mock-model', contextLength: 3000 },
+      extraEnv: { VIBECODE2_NATIVE_COMPACTION: '1' }
     })
     try {
       const { client, mock } = scenario
@@ -292,7 +293,8 @@ describe('sidecar protocol conformance', () => {
     try {
       const { client, mock } = scenario
       await runTurn(client, 3, 'Continue')
-      expect(mock.summaryRequests.length).toBeGreaterThanOrEqual(1)
+      // The prepared summary is swapped in without re-summarizing.
+      expect(mock.summaryRequests).toHaveLength(1)
       expect(JSON.stringify(mock.summaryRequests[0]?.body ?? '')).toContain('[vibecode2-compaction-summary]')
       const compacted = client.transcript.filter((m) => m.type === 'context.compacted')
       expect(compacted.length).toBeGreaterThanOrEqual(1)
@@ -303,6 +305,83 @@ describe('sidecar protocol conformance', () => {
       await closeSession(client, 4)
     } finally {
       await scenario.finish()
+    }
+  })
+
+  it('discards a held background summary after a model switch and summarizes fresh', async () => {
+    const history = JSON.stringify(
+      Array.from({ length: 12 }, (_, index) => ({
+        role: index % 2 === 0 ? 'user' : 'assistant',
+        content:
+          (index === 0 ? 'STALE_MARKER ' : index === 11 ? 'RECENT_MARKER ' : `msg-${index} `) +
+          'context '.repeat(625)
+      }))
+    )
+    const scenario = await startScenario(
+      [{ chunks: [{ content: 'Fresh model continued.' }, { finish: 'stop' }] }],
+      'yolo',
+      undefined,
+      { history, model: { id: 'mock-model', contextLength: 16_000 } }
+    )
+    try {
+      const { client, mock } = scenario
+      const deadline = Date.now() + 5_000
+      while (Date.now() < deadline && mock.summaryRequests.length === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      expect(mock.summaryRequests).toHaveLength(1)
+      const switched = await client.request(
+        {
+          type: 'model.set',
+          id: 20,
+          sessionId: SESSION,
+          model: { id: 'mock-model', contextLength: 16_000, supportsThinking: true }
+        },
+        (m) => m.type === 'ack' && m.replyTo === 20
+      )
+      expect(switched).toMatchObject({ type: 'ack' })
+      await runTurn(client, 21, 'Continue')
+      expect(mock.summaryRequests.length).toBeGreaterThanOrEqual(2)
+      expect(requestBodyText(mock, 0)).toContain('Mock summary of earlier conversation')
+      expect(requestBodyText(mock, 0)).toContain('RECENT_MARKER')
+      await closeSession(client, 22)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('can disable family prompt guidance via opt-in A/B switch without loosening the harness prompt', async () => {
+    const withGuidance = await startScenario(
+      [{ chunks: [{ content: 'Done.' }, { finish: 'stop' }] }],
+      'yolo',
+      undefined,
+      { model: { id: 'qwen3-8b', contextLength: 32_768 } }
+    )
+    try {
+      await runTurn(withGuidance.client, 3, 'Say done')
+      const withText = JSON.stringify(withGuidance.mock.requests[0]?.body ?? {})
+      expect(withText).toContain('Family guidance: Qwen')
+      await closeSession(withGuidance.client, 4)
+    } finally {
+      await withGuidance.finish()
+    }
+    const withoutGuidance = await startScenario(
+      [{ chunks: [{ content: 'Done.' }, { finish: 'stop' }] }],
+      'yolo',
+      undefined,
+      {
+        model: { id: 'qwen3-8b', contextLength: 32_768 },
+        extraEnv: { VIBECODE2_DISABLE_FAMILY_GUIDANCE: '1' }
+      }
+    )
+    try {
+      await runTurn(withoutGuidance.client, 3, 'Say done')
+      const withoutText = JSON.stringify(withoutGuidance.mock.requests[0]?.body ?? {})
+      expect(withoutText).not.toContain('Family guidance: Qwen')
+      expect(withoutText).toContain('Capability profile: family=qwen')
+      await closeSession(withoutGuidance.client, 4)
+    } finally {
+      await withoutGuidance.finish()
     }
   })
 

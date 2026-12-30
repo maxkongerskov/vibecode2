@@ -6,7 +6,8 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-export const KNOWN_AGENTS = ['vibecode2', 'opencode']
+export const DEFAULT_AGENTS = ['vibecode2', 'opencode']
+export const KNOWN_AGENTS = ['vibecode2', 'opencode', 'codex', 'claude']
 export const OPENCODE_PROVIDER_ID = 'vibecode2bench'
 
 /** Parse `--agents a,b` / VIBECODE2_CROSS_AGENTS; default is all known agents. */
@@ -15,7 +16,7 @@ export function parseAgentList(raw) {
     .split(',')
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean)
-  const agents = tokens.length > 0 ? [...new Set(tokens)] : [...KNOWN_AGENTS]
+  const agents = tokens.length > 0 ? [...new Set(tokens)] : [...DEFAULT_AGENTS]
   const unknown = agents.filter((agent) => !KNOWN_AGENTS.includes(agent))
   if (unknown.length > 0) {
     throw new Error(`unknown agent(s): ${unknown.join(', ')}; expected one of ${KNOWN_AGENTS.join(', ')}`)
@@ -136,6 +137,179 @@ export function findOpencodeBinary(env = process.env) {
     // Not installed — caller reports a clear error or skips the integration test.
   }
   return null
+}
+
+/** Optional Codex CLI adapter (requires VIBECODE2_CODEX_BIN or codex on PATH). */
+export function findCodexBinary(env = process.env) {
+  const explicit = env.VIBECODE2_CODEX_BIN
+  if (explicit) return existsSync(explicit) ? explicit : null
+  return findCliBinary('codex', env, [join(env.HOME || homedir(), '.local', 'bin', 'codex'), '/opt/homebrew/bin/codex', '/usr/local/bin/codex'])
+}
+
+/** Optional Claude Code CLI adapter (requires VIBECODE2_CLAUDE_BIN or claude on PATH). */
+export function findClaudeBinary(env = process.env) {
+  const explicit = env.VIBECODE2_CLAUDE_BIN
+  if (explicit) return existsSync(explicit) ? explicit : null
+  return findCliBinary('claude', env, [
+    join(env.HOME || homedir(), '.local', 'bin', 'claude'),
+    join(env.HOME || homedir(), '.claude', 'local', 'claude'),
+    '/opt/homebrew/bin/claude',
+    '/usr/local/bin/claude'
+  ])
+}
+
+function findCliBinary(name, env, candidates) {
+  for (const candidate of candidates) {
+    if (candidate && existsSync(candidate)) return candidate
+  }
+  try {
+    const found = execFileSync('which', [name], { encoding: 'utf8', env }).trim()
+    if (found && existsSync(found)) return found
+  } catch {
+    // Not installed.
+  }
+  return null
+}
+
+export function codexArgs({ config, task }) {
+  const sandbox = task.permission === 'plan' ? 'read-only' : task.approvalPolicy === 'deny' ? 'read-only' : 'workspace-write'
+  return [
+    'exec',
+    '--skip-git-repo-check',
+    '--json',
+    '--sandbox',
+    sandbox,
+    '--model',
+    config.model,
+    task.prompt
+  ]
+}
+
+export function claudeArgs({ config, task }) {
+  const mode = task.permission === 'plan' ? 'plan' : task.permission === 'build' || task.approvalPolicy === 'deny' ? 'default' : 'acceptEdits'
+  return [
+    '-p',
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--permission-mode',
+    mode,
+    '--model',
+    config.model,
+    task.prompt
+  ]
+}
+
+/** Parse Codex `exec --json` NDJSON into the shared agent-metrics shape. */
+export function parseCodexJson(stdout) {
+  let assistantText = ''
+  let steps = 0
+  let toolCalls = 0
+  let toolErrors = 0
+  const toolResults = []
+  const errors = []
+  let finishReason = ''
+  let tokensInput = 0
+  let tokensOutput = 0
+  for (const line of String(stdout ?? '').split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('{')) continue
+    let event
+    try {
+      event = JSON.parse(trimmed)
+    } catch {
+      continue
+    }
+    const item = event.item ?? event.msg ?? {}
+    if (event.type === 'item.started') steps += 1
+    if (event.type === 'item.completed') {
+      const itemType = item.type ?? item.item_type ?? ''
+      if (itemType === 'agent_message' || itemType === 'assistant_message') {
+        const text = item.text ?? item.content ?? ''
+        if (typeof text === 'string' && text) assistantText += (assistantText ? '\n' : '') + text
+      } else if (itemType === 'command_execution' || itemType === 'mcp_tool_call' || itemType === 'file_change') {
+        toolCalls += 1
+        const output = item.aggregated_output ?? item.output ?? item.result ?? ''
+        if (typeof output === 'string' && output) toolResults.push(output)
+        const failed = item.status === 'failed' || item.is_error === true || (typeof item.exit_code === 'number' && item.exit_code !== 0)
+        if (failed) toolErrors += 1
+      }
+    }
+    if (event.type === 'turn.completed') {
+      const usage = event.usage ?? event.turn?.usage ?? {}
+      tokensInput += Number(usage.input_tokens ?? usage.prompt_tokens) || 0
+      tokensOutput += Number(usage.output_tokens ?? usage.completion_tokens) || 0
+      finishReason = event.turn?.status ?? event.status ?? 'stop'
+    }
+    if (event.type === 'turn.failed' || event.type === 'error') {
+      errors.push(event.error?.message ?? event.message ?? event.error ?? 'codex error')
+      finishReason = 'error'
+    }
+  }
+  return { assistantText: assistantText.trim(), steps, toolCalls, toolErrors, toolResults, finishReason, tokensInput, tokensOutput, errors }
+}
+
+/** Parse Claude Code `--output-format stream-json` NDJSON into the shared metrics shape. */
+export function parseClaudeJson(stdout) {
+  let assistantText = ''
+  let steps = 0
+  let toolCalls = 0
+  let toolErrors = 0
+  const toolResults = []
+  const errors = []
+  let finishReason = ''
+  let tokensInput = 0
+  let tokensOutput = 0
+  for (const line of String(stdout ?? '').split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('{')) continue
+    let event
+    try {
+      event = JSON.parse(trimmed)
+    } catch {
+      continue
+    }
+    if (event.type === 'assistant') {
+      steps += 1
+      const content = event.message?.content ?? []
+      if (Array.isArray(content)) {
+        for (const block of content) {
+          if (block?.type === 'text' && typeof block.text === 'string') {
+            assistantText += (assistantText ? '\n' : '') + block.text
+          } else if (block?.type === 'tool_use') {
+            toolCalls += 1
+          }
+        }
+      }
+      const usage = event.message?.usage ?? {}
+      tokensInput += Number(usage.input_tokens) || 0
+      tokensOutput += Number(usage.output_tokens) || 0
+    } else if (event.type === 'user') {
+      const content = event.message?.content ?? []
+      if (Array.isArray(content)) {
+        for (const block of content) {
+          if (block?.type === 'tool_result') {
+            const value = typeof block.content === 'string' ? block.content : JSON.stringify(block.content ?? '')
+            if (value) toolResults.push(value)
+            if (block.is_error === true) toolErrors += 1
+          }
+        }
+      }
+    } else if (event.type === 'result') {
+      if (typeof event.result === 'string' && event.result && !assistantText.includes(event.result)) {
+        assistantText += (assistantText ? '\n' : '') + event.result
+      }
+      finishReason = event.is_error ? 'error' : (event.subtype ?? 'stop')
+      if (event.is_error) errors.push(typeof event.result === 'string' ? event.result : 'claude error')
+      const usage = event.usage ?? {}
+      tokensInput += Number(usage.input_tokens) || 0
+      tokensOutput += Number(usage.output_tokens) || 0
+    } else if (event.type === 'error') {
+      errors.push(event.error?.message ?? event.message ?? 'claude error')
+      finishReason = 'error'
+    }
+  }
+  return { assistantText: assistantText.trim(), steps, toolCalls, toolErrors, toolResults, finishReason, tokensInput, tokensOutput, errors }
 }
 
 export function summarizeAgentResults(results) {

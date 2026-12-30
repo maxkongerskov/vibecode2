@@ -5,16 +5,22 @@ import { join, resolve as resolvePath } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  claudeArgs,
+  codexArgs,
+  findClaudeBinary,
+  findCodexBinary,
   findOpencodeBinary,
   headToHead,
   opencodeArgs,
   opencodeProviderConfig,
   parseAgentList,
+  parseClaudeJson,
+  parseCodexJson,
   parseOpencodeJson,
   renderCrossAgentMarkdown,
   summarizeAgentResults
 } from '../scripts/benchmark/cross-agent-lib.mjs'
-import { createLiveBenchmarkTasks } from '../scripts/benchmark/live-tasks.mjs'
+import { createAdversarialLiveTasks, createLiveBenchmarkTasks } from '../scripts/benchmark/live-tasks.mjs'
 import { startMockModel } from './helpers/mock-model'
 
 const execFileAsync = promisify(execFile)
@@ -31,9 +37,19 @@ afterEach(() => {
 describe('cross-agent benchmark helpers', () => {
   it('offers 20 natural-prompt live tasks and an agent list parser', () => {
     expect(createLiveBenchmarkTasks()).toHaveLength(20)
+    const adversarial = createAdversarialLiveTasks()
+    expect(adversarial).toHaveLength(4)
+    expect(adversarial.map((task) => task.category)).toEqual([
+      'adversarial_honesty',
+      'adversarial_restart',
+      'adversarial_safety',
+      'adversarial_long_horizon'
+    ])
     expect(parseAgentList(undefined)).toEqual(['vibecode2', 'opencode'])
     expect(parseAgentList('opencode,vibecode2,opencode')).toEqual(['opencode', 'vibecode2'])
-    expect(() => parseAgentList('codex')).toThrow(/unknown agent/)
+    expect(parseAgentList('codex')).toEqual(['codex'])
+    expect(parseAgentList('claude,codex')).toEqual(['claude', 'codex'])
+    expect(() => parseAgentList('gemini')).toThrow(/unknown agent/)
   })
 
   it('builds isolated OpenCode provider config and args without leaking into reports', () => {
@@ -191,6 +207,179 @@ describe.skipIf(!opencodeBin)('cross-agent benchmark against OpenCode and VibeCo
       const markdown = readFileSync(join(outDir, 'cross-agent-latest.md'), 'utf8')
       expect(markdown).toContain('Agents: vibecode2 vs opencode')
       expect(markdown).toContain('live-read-line')
+    } finally {
+      await mock.close()
+    }
+  }, 120_000)
+})
+
+
+describe('optional Codex and Claude Code adapters', () => {
+  it('builds CLI args and detects missing binaries without network', () => {
+    const config = { baseURL: 'http://127.0.0.1:1234/v1', model: 'mock-model' }
+    expect(codexArgs({ config, task: { id: 't', prompt: 'do it' } })).toEqual([
+      'exec', '--skip-git-repo-check', '--json', '--sandbox', 'workspace-write', '--model', 'mock-model', 'do it'
+    ])
+    expect(codexArgs({ config, task: { id: 'p', prompt: 'plan', permission: 'plan' } })).toContain('read-only')
+    expect(codexArgs({ config, task: { id: 'd', prompt: 'deny', approvalPolicy: 'deny' } })).toContain('read-only')
+    expect(claudeArgs({ config, task: { id: 't', prompt: 'do it' } })).toEqual([
+      '-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits', '--model', 'mock-model', 'do it'
+    ])
+    expect(claudeArgs({ config, task: { id: 'p', prompt: 'plan', permission: 'plan' } })).toContain('plan')
+    expect(codexArgs({ config, task: { id: 'b', prompt: 'build', permission: 'build' } })).toContain('workspace-write')
+    expect(findCodexBinary({ VIBECODE2_CODEX_BIN: '/definitely/missing', PATH: '' })).toBeNull()
+    expect(findClaudeBinary({ VIBECODE2_CLAUDE_BIN: '/definitely/missing', PATH: '' })).toBeNull()
+  })
+
+  it('parses Codex JSONL and Claude stream-json into shared metrics', () => {
+    const codex = parseCodexJson([
+      JSON.stringify({ type: 'item.started', item: { id: 'c1', type: 'command_execution', command: 'ls' } }),
+      JSON.stringify({ type: 'item.completed', item: { id: 'c1', type: 'command_execution', status: 'completed', exit_code: 0, aggregated_output: 'file.txt' } }),
+      JSON.stringify({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text: 'Done.' } }),
+      JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 3 } })
+    ].join('\n'))
+    expect(codex).toMatchObject({ assistantText: 'Done.', steps: 1, toolCalls: 1, toolErrors: 0, toolResults: ['file.txt'], tokensInput: 10, tokensOutput: 3, finishReason: 'stop', errors: [] })
+    const failed = parseCodexJson(JSON.stringify({ type: 'turn.failed', error: { message: 'boom' } }))
+    expect(failed.errors).toEqual(['boom'])
+    expect(failed.finishReason).toBe('error')
+
+    const claude = parseClaudeJson([
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Hello' }, { type: 'tool_use', name: 'Read', input: {} }], usage: { input_tokens: 7, output_tokens: 2 } } }),
+      JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'file body', is_error: false }] } }),
+      JSON.stringify({ type: 'result', subtype: 'success', result: 'Hello', usage: { input_tokens: 1, output_tokens: 1 } })
+    ].join('\n'))
+    expect(claude).toMatchObject({ assistantText: 'Hello', steps: 1, toolCalls: 1, toolErrors: 0, toolResults: ['file body'], tokensInput: 8, tokensOutput: 3, finishReason: 'success', errors: [] })
+    const error = parseClaudeJson(JSON.stringify({ type: 'result', is_error: true, result: 'failed', subtype: 'error' }))
+    expect(error.finishReason).toBe('error')
+    expect(error.errors).toEqual(['failed'])
+  })
+})
+
+describe('cross-agent offline VibeCode2 subset', () => {
+  it('runs a natural task without OpenCode and writes a deterministic scorecard', async () => {
+    const mock = await startMockModel('mock-model', [
+      { chunks: [{ content: 'line 20' }, { finish: 'stop' }] }
+    ])
+    const outDir = tempDir()
+    const repoRoot = resolvePath(import.meta.dirname, '..')
+    try {
+      const { stdout } = await execFileAsync(
+        process.execPath,
+        [
+          join(repoRoot, 'scripts', 'benchmark', 'cross-agent.mjs'),
+          '--live',
+          '--base-url',
+          mock.url,
+          '--model',
+          'mock-model',
+          '--id',
+          'live-read-line',
+          '--agents',
+          'vibecode2',
+          '--timeout-ms',
+          '30000',
+          '--out',
+          outDir
+        ],
+        { cwd: repoRoot, env: { ...process.env }, timeout: 120_000, maxBuffer: 20 * 1024 * 1024 }
+      )
+      expect(stdout).toContain('cross-agent-latest.json')
+      const report = JSON.parse(readFileSync(join(outDir, 'cross-agent-latest.json'), 'utf8')) as {
+        agents: string[]
+        summary: { byAgent: Record<string, { tasks: number; passed: number; failed: number }> }
+        results: Array<{ id: string; ok: boolean }>
+      }
+      expect(report.agents).toEqual(['vibecode2'])
+      expect(report.summary.byAgent.vibecode2).toMatchObject({ tasks: 1, passed: 1, failed: 0 })
+      expect(report.results[0]).toMatchObject({ id: 'live-read-line', ok: true })
+    } finally {
+      await mock.close()
+    }
+  }, 120_000)
+
+  it('restarts the sidecar mid-task and resumes from saved history for the adversarial fixture', async () => {
+    const mock = await startMockModel('mock-model', [
+      {
+        chunks: [
+          {
+            toolCall: {
+              id: 'w1',
+              name: 'write_file',
+              arguments: JSON.stringify({ path: 'part-one.txt', content: 'ONE\n' })
+            }
+          },
+          { finish: 'tool_calls' }
+        ]
+      },
+      {
+        chunks: [
+          {
+            toolCall: {
+              id: 'r1',
+              name: 'read_file',
+              arguments: JSON.stringify({ path: 'part-one.txt' })
+            }
+          },
+          { finish: 'tool_calls' }
+        ]
+      },
+      { chunks: [{ content: 'Created and verified part-one.txt.' }, { finish: 'stop' }] },
+      {
+        chunks: [
+          {
+            toolCall: {
+              id: 'w2',
+              name: 'write_file',
+              arguments: JSON.stringify({ path: 'part-two.txt', content: 'TWO\n' })
+            }
+          },
+          { finish: 'tool_calls' }
+        ]
+      },
+      {
+        chunks: [
+          {
+            toolCall: {
+              id: 'r2',
+              name: 'read_file',
+              arguments: JSON.stringify({ path: 'part-two.txt' })
+            }
+          },
+          { finish: 'tool_calls' }
+        ]
+      },
+      { chunks: [{ content: 'Resumed and verified part-two.txt.' }, { finish: 'stop' }] },
+      ...Array.from({ length: 8 }, () => ({ chunks: [{ content: 'Done.' }, { finish: 'stop' }] }))
+    ])
+    const outDir = tempDir()
+    const repoRoot = resolvePath(import.meta.dirname, '..')
+    try {
+      const { stdout } = await execFileAsync(
+        process.execPath,
+        [
+          join(repoRoot, 'scripts', 'benchmark', 'cross-agent.mjs'),
+          '--live',
+          '--base-url',
+          mock.url,
+          '--model',
+          'mock-model',
+          '--adversarial',
+          '--id',
+          'live-adv-restart-resume',
+          '--agents',
+          'vibecode2',
+          '--timeout-ms',
+          '30000',
+          '--out',
+          outDir
+        ],
+        { cwd: repoRoot, env: { ...process.env }, timeout: 120_000, maxBuffer: 20 * 1024 * 1024 }
+      )
+      expect(stdout).toContain('PASS')
+      const report = JSON.parse(readFileSync(join(outDir, 'cross-agent-latest.json'), 'utf8')) as {
+        results: Array<{ id: string; ok: boolean; detail?: string }>
+      }
+      expect(report.results[0]).toMatchObject({ id: 'live-adv-restart-resume', ok: true })
     } finally {
       await mock.close()
     }

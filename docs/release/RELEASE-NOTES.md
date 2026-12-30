@@ -1,0 +1,44 @@
+# VibeCode2 0.0.1 blueprint hardening release notes
+
+## Highlights
+
+- **Reliability spine**: evidence-based verification ledger, unsupported-success
+  claim gating, durable pending verification, revision invalidation, bounded
+  verification nudges and 30-case interruption recovery matrix (AgentCore pinned
+  revision `a02182d`).
+- **Provider compatibility & protocols**: full compatibility schema with Settings
+  overrides; native Anthropic Messages, Google Gemini and OpenAI Responses adapters
+  with offline mock protocol tests; prompt-cache routing/keys.
+- **Model catalog v2**: 48 curated entries with limits/reasoning/sampling/
+  compatibility metadata, TS + generated Swift loaders, validation/drift checks,
+  vLLM/health/version discovery, embedding filtering, fresh cache + last-good
+  inventory on outages.
+- **Tool recovery**: expanded malformed tool-call corpus, safe truncated JSON
+  repair, compact-model core tool schemas, scripted recovery benchmark.
+- **Compaction**: held background summary reuse, stale-summary invalidation after
+  model switch, token-bounded retention, opt-in native Responses compaction with
+  fallback, comparative offline benchmark.
+- **Local specialization**: hardware-aware opt-in runtime recommendations
+  (context/parallel/batch/offload), quantization aggregation report tooling,
+  family-guidance A/B switch and comparison tooling.
+- **Benchmark/qualification**: 20 natural + 4 adversarial tasks, restart/resume
+  runner, optional Codex/Claude adapters, offline CI subset and runbook.
+- **Settings**: global settings search (jumps to matching groups/controls),
+  sandbox can be disabled for new chats, detailed model capability display and
+  per-model context/compatibility overrides.
+
+## Verification
+
+See `docs/EXECUTION-STATE.md` for the final gate evidence (checks, AgentCore tests,
+benches, smokes, package verify). No claim is made beyond recorded evidence; live
+300-attempt qualification remains an explicit opt-in runbook pending model compute.
+
+## Rollback
+
+- Application: reinstall/relaunch the previous packaged artifact; local store data
+  remains backward compatible because new settings fields (`modelCompatibility`) are
+  optional and sanitized. Remove per-model overrides in Settings → Models if a
+  compatibility override causes a provider problem.
+- Sidecar/AgentCore: `sidecar/Package.swift` pins an exact AgentCore revision;
+  revert the pin and `Package.resolved` together, then rebuild. AgentCore changes
+  are additive (new optional request/config fields and new backend files).

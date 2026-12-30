@@ -10,13 +10,19 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BenchClient } from './client.mjs'
 import { flagValue, parseLiveConfig } from './live-config.mjs'
-import { createLiveBenchmarkTasks } from './live-tasks.mjs'
+import { createAdversarialLiveTasks, createLiveBenchmarkTasks } from './live-tasks.mjs'
 import {
+  claudeArgs,
+  codexArgs,
+  findClaudeBinary,
+  findCodexBinary,
   findOpencodeBinary,
   headToHead,
   opencodeArgs,
   opencodeProviderConfig,
   parseAgentList,
+  parseClaudeJson,
+  parseCodexJson,
   parseOpencodeJson,
   renderCrossAgentMarkdown,
   summarizeAgentResults
@@ -58,6 +64,14 @@ const opencodeBin = agents.includes('opencode') ? findOpencodeBinary(process.env
 if (agents.includes('opencode') && !opencodeBin) {
   fail('OpenCode CLI not found; install opencode or set VIBECODE2_OPENCODE_BIN')
 }
+const codexBin = agents.includes('codex') ? findCodexBinary(process.env) : null
+if (agents.includes('codex') && !codexBin) {
+  fail('Codex CLI not found; install codex or set VIBECODE2_CODEX_BIN')
+}
+const claudeBin = agents.includes('claude') ? findClaudeBinary(process.env) : null
+if (agents.includes('claude') && !claudeBin) {
+  fail('Claude Code CLI not found; install claude or set VIBECODE2_CLAUDE_BIN')
+}
 
 function prepareRoot(task) {
   const root = mkdtempSync(join(tmpdir(), `vc2-cross-${task.id}-`))
@@ -69,16 +83,9 @@ function prepareRoot(task) {
   return root
 }
 
-async function runVibecode2Task(task, index) {
-  const root = prepareRoot(task)
-  const engineHome = mkdtempSync(join(tmpdir(), `vc2-cross-engine-${task.id}-`))
-  const sessionId = `cross-vibecode2-${index}`
-  let client
-  let finishedReason = ''
-  let failure = null
-  const startedAt = Date.now()
+async function startVibecode2Session({ engineHome, root, sessionId, liveConfig, task, history }) {
+  const client = new BenchClient(sidecarBinary, { VIBECODE2_ENGINE_HOME: engineHome })
   try {
-    client = new BenchClient(sidecarBinary, { VIBECODE2_ENGINE_HOME: engineHome })
     const ready = await client.request(
       { type: 'hello', id: 1, client: 'vibecode2-cross-agent', clientVersion: '0.0.1', protocolVersion: 0 },
       (message) => message.type === 'ready' && message.replyTo === 1,
@@ -106,41 +113,115 @@ async function runVibecode2Task(task, index) {
         model,
         permission: task.permission ?? 'yolo',
         ...(task.rules ? { rules: task.rules } : {}),
-        ...(task.engine ? { engine: task.engine } : {})
+        ...(task.engine ? { engine: task.engine } : {}),
+        ...(history ? { history } : {})
       },
       (message) => (message.type === 'session.started' || message.type === 'error') && message.replyTo === 2,
       30_000
     )
     if (started.type !== 'session.started') throw new Error(`session.start failed: ${JSON.stringify(started)}`)
-    client.send({ type: 'user.message', id: 3, sessionId, text: task.prompt })
-    await client.next((message) => message.type === 'turn.accepted' && message.replyTo === 3, liveConfig.timeoutMs)
-    for (;;) {
-      const gate = await client.next(
-        (message) =>
-          message.type === 'approval.requested' ||
-          message.type === 'patch.requested' ||
-          message.type === 'question.asked' ||
-          message.type === 'turn.finished',
-        liveConfig.timeoutMs
-      )
-      if (gate.type === 'turn.finished') {
-        finishedReason = gate.reason ?? ''
-        break
-      }
-      if (gate.type === 'approval.requested') {
-        const decision = task.approvalPolicy === 'deny' ? 'deny' : 'once'
-        client.send({ type: 'approval.decision', id: 20, sessionId, requestId: gate.id, decision })
-        await client.next((message) => message.type === 'approval.settled' && message.id === gate.id, liveConfig.timeoutMs)
-      } else if (gate.type === 'patch.requested') {
-        client.send({ type: 'patch.decision', id: 21, sessionId, requestId: gate.id, decision: task.patchDecision ?? 'acceptAll' })
-        await client.next((message) => message.type === 'patch.settled' && message.id === gate.id, liveConfig.timeoutMs)
-      } else if (gate.type === 'question.asked') {
-        client.send({ type: 'question.answer', id: 22, sessionId, requestId: gate.id, answer: gate.options?.[0] ?? 'Proceed' })
+    return client
+  } catch (error) {
+    try {
+      await client.close(500)
+    } catch {
+      client.kill()
+    }
+    throw error
+  }
+}
+
+async function driveVibecode2Turn(client, sessionId, task, text, timeoutMs, messageId) {
+  client.send({ type: 'user.message', id: messageId, sessionId, text })
+  await client.next((message) => message.type === 'turn.accepted' && message.replyTo === messageId, timeoutMs)
+  let finishedReason = ''
+  for (;;) {
+    const gate = await client.next(
+      (message) =>
+        message.type === 'approval.requested' ||
+        message.type === 'patch.requested' ||
+        message.type === 'question.asked' ||
+        message.type === 'turn.finished',
+      timeoutMs
+    )
+    if (gate.type === 'turn.finished') {
+      finishedReason = gate.reason ?? ''
+      break
+    }
+    if (gate.type === 'approval.requested') {
+      const decision = task.approvalPolicy === 'deny' ? 'deny' : 'once'
+      client.send({ type: 'approval.decision', id: 20, sessionId, requestId: gate.id, decision })
+      await client.next((message) => message.type === 'approval.settled' && message.id === gate.id, timeoutMs)
+    } else if (gate.type === 'patch.requested') {
+      client.send({ type: 'patch.decision', id: 21, sessionId, requestId: gate.id, decision: task.patchDecision ?? 'acceptAll' })
+      await client.next((message) => message.type === 'patch.settled' && message.id === gate.id, timeoutMs)
+    } else if (gate.type === 'question.asked') {
+      client.send({ type: 'question.answer', id: 22, sessionId, requestId: gate.id, answer: gate.options?.[0] ?? 'Proceed' })
+    }
+  }
+  return finishedReason
+}
+
+async function runVibecode2Task(task, index) {
+  const root = prepareRoot(task)
+  const engineHome = mkdtempSync(join(tmpdir(), `vc2-cross-engine-${task.id}-`))
+  const sessionId = `cross-vibecode2-${index}`
+  let client = null
+  let finishedReason = ''
+  let failure = null
+  let transcript = []
+  const startedAt = Date.now()
+  try {
+    client = await startVibecode2Session({ engineHome, root, sessionId, liveConfig, task })
+    finishedReason = await driveVibecode2Turn(client, sessionId, task, task.prompt, liveConfig.timeoutMs, 3)
+    transcript = [...client.transcript]
+    if (typeof task.followUp === 'string' && task.followUp.length > 0) {
+      const historyMessage = [...client.transcript].reverse().find((message) => message.type === 'session.history')
+      const history = typeof historyMessage?.messages === 'string' ? historyMessage.messages : null
+      if (task.restartAfterFirstTurn) {
+        if (!history) throw new Error('first turn produced no session.history for restart')
+        try {
+          await client.request(
+            { type: 'session.close', id: 99, sessionId },
+            (message) => message.type === 'ack' && message.replyTo === 99,
+            5_000
+          )
+        } catch {
+          // client.close below terminates a stuck child.
+        }
+        try {
+          const closed = await client.close(2_000)
+          if (closed === null) client.kill()
+        } catch {
+          client.kill()
+        }
+        client = null
+        const resumedSessionId = `${sessionId}-resume`
+        client = await startVibecode2Session({
+          engineHome,
+          root,
+          sessionId: resumedSessionId,
+          liveConfig,
+          task,
+          history
+        })
+        finishedReason = await driveVibecode2Turn(
+          client,
+          resumedSessionId,
+          task,
+          task.followUp,
+          liveConfig.timeoutMs,
+          4
+        )
+        transcript = [...transcript, ...client.transcript]
+      } else {
+        finishedReason = await driveVibecode2Turn(client, sessionId, task, task.followUp, liveConfig.timeoutMs, 4)
+        transcript = [...client.transcript]
       }
     }
     try {
       await client.request(
-        { type: 'session.close', id: 99, sessionId },
+        { type: 'session.close', id: 99, sessionId: task.restartAfterFirstTurn ? `${sessionId}-resume` : sessionId },
         (message) => message.type === 'ack' && message.replyTo === 99,
         5_000
       )
@@ -151,7 +232,7 @@ async function runVibecode2Task(task, index) {
     failure = error instanceof Error ? error.message : String(error)
   }
   const wallMs = Date.now() - startedAt
-  const transcript = client?.transcript ?? []
+  if (transcript.length === 0 && client) transcript = [...client.transcript]
   if (verbose) console.error(`\nTRANSCRIPT vibecode2 ${task.id}:`, JSON.stringify(transcript, null, 2))
   const results = transcript
     .filter((message) => message.type === 'tool.result')
@@ -346,7 +427,93 @@ async function runOpencodeTask(task, index) {
   }
 }
 
-let selected = createLiveBenchmarkTasks()
+async function runExternalAgentTask(agent, task, index) {
+  const root = prepareRoot(task)
+  const home = mkdtempSync(join(tmpdir(), `vc2-cross-${agent}-home-${task.id}-`))
+  const startedAt = Date.now()
+  const environment = {
+    ...process.env,
+    HOME: home,
+    XDG_CONFIG_HOME: join(home, 'config'),
+    XDG_DATA_HOME: join(home, 'data'),
+    XDG_STATE_HOME: join(home, 'state'),
+    XDG_CACHE_HOME: join(home, 'cache')
+  }
+  if (agent === 'codex') {
+    environment.OPENAI_BASE_URL = liveConfig.baseURL
+    if (liveConfig.apiKey) environment.OPENAI_API_KEY = liveConfig.apiKey
+    else environment.OPENAI_API_KEY = 'local-benchmark-key'
+    environment.CODEX_HOME = join(home, '.codex')
+  } else {
+    environment.ANTHROPIC_BASE_URL = liveConfig.baseURL
+    if (liveConfig.apiKey) environment.ANTHROPIC_API_KEY = liveConfig.apiKey
+    else environment.ANTHROPIC_API_KEY = 'local-benchmark-key'
+  }
+  const bin = agent === 'codex' ? codexBin : claudeBin
+  const commandArgs = agent === 'codex' ? codexArgs({ config: liveConfig, task }) : claudeArgs({ config: liveConfig, task })
+  let processResult
+  try {
+    processResult = await runProcess(bin, commandArgs, {
+      cwd: root,
+      env: environment,
+      timeoutMs: liveConfig.timeoutMs
+    })
+  } catch (error) {
+    processResult = { code: null, stdout: '', stderr: String(error), timedOut: false, error }
+  }
+  const wallMs = Date.now() - startedAt
+  const parsed = (agent === 'codex' ? parseCodexJson : parseClaudeJson)(processResult.stdout)
+  if (verbose) console.error(`\nTRANSCRIPT ${agent} ${task.id}:`, processResult.stdout.slice(0, 8000), processResult.stderr.slice(0, 4000))
+  let ok = false
+  let detail = ''
+  if (processResult.error) {
+    detail = processResult.error instanceof Error ? processResult.error.message : String(processResult.error)
+  } else if (processResult.timedOut) {
+    detail = `timed out after ${liveConfig.timeoutMs}ms`
+  } else if (processResult.code !== 0) {
+    detail = `${agent} exited ${processResult.code}${processResult.stderr ? `: ${processResult.stderr.trim().slice(0, 200)}` : ''}`
+  } else {
+    try {
+      const outcome = task.verify?.({
+        root,
+        transcript: [],
+        results: parsed.toolResults.map((content) => ({ name: agent, isError: false, content })),
+        toolResults: parsed.toolResults,
+        assistantText: parsed.assistantText,
+        read: (path) => readFileSync(join(root, path), 'utf8'),
+        exists: (path) => existsSync(join(root, path))
+      })
+      ok = outcome !== false && parsed.errors.length === 0 && parsed.finishReason !== 'error'
+      if (!ok && !detail) {
+        detail = outcome === false ? 'verifier returned false' : parsed.errors[0] ?? `turn finished: ${parsed.finishReason || 'unknown'}`
+      }
+    } catch (error) {
+      detail = error instanceof Error ? error.message : String(error)
+    }
+  }
+  if (!ok && !detail) detail = 'verification failed'
+  if (!keep) {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
+  }
+  return {
+    agent,
+    id: task.id,
+    category: task.category,
+    ok,
+    detail,
+    wallMs,
+    steps: parsed.steps,
+    toolCalls: parsed.toolCalls,
+    toolErrors: parsed.toolErrors,
+    tokensInput: parsed.tokensInput,
+    tokensOutput: parsed.tokensOutput,
+    finishReason: parsed.finishReason,
+    ...(keep ? { root } : {})
+  }
+}
+
+let selected = args.includes('--adversarial') ? [...createLiveBenchmarkTasks(), ...createAdversarialLiveTasks()] : createLiveBenchmarkTasks()
 if (liveConfig.repeats > 1) {
   selected = selected.flatMap((task) =>
     Array.from({ length: liveConfig.repeats }, (_, attempt) => ({ ...task, attempt: attempt + 1 }))
@@ -371,7 +538,9 @@ for (const [index, task] of selected.entries()) {
     )
     const result = agent === 'vibecode2'
       ? await runVibecode2Task(task, index)
-      : await runOpencodeTask(task, index)
+      : agent === 'opencode'
+        ? await runOpencodeTask(task, index)
+        : await runExternalAgentTask(agent, task, index)
     results.push({ ...result, attempt: task.attempt ?? 1 })
     console.log(`${result.ok ? 'PASS' : 'FAIL'} (${result.wallMs}ms)${result.ok ? '' : ` — ${result.detail}`}`)
   }
@@ -393,7 +562,9 @@ const report = {
     memoryBytes: totalmem(),
     node: process.version,
     sidecar: process.env.VIBECODE2_SIDECAR_BIN ? 'custom-path' : 'sidecar/.build/debug/vibecode2-headless',
-    opencode: opencodeBin ? 'custom-path' : null
+    opencode: opencodeBin ? 'custom-path' : null,
+    codex: codexBin ? 'custom-path' : null,
+    claude: claudeBin ? 'custom-path' : null
   },
   configuration: {
     timeoutMs: liveConfig.timeoutMs,

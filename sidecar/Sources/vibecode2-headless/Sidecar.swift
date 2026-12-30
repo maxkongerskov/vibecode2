@@ -8,7 +8,7 @@ import VibeCode2Protocol
 actor Sidecar {
     static let version = "0.0.1"
     /// The AgentCore revision this sidecar was pinned to when built.
-    static let engineRevision = "754c5750cfa097c07f77b72cd4878e9e62d70445"
+    static let engineRevision = "a02182d7446a223575af0b75aa5e129dc36f9e5c"
 
     private struct LiveSession: Sendable {
         let id: String
@@ -709,10 +709,15 @@ actor Sidecar {
             modelID: live.model.id,
             compatibility: compatibility)
         let model = Self.modelDescriptor(live.model, backend: live.backend)
+        // Native provider compaction is strictly opt-in and only for the cloud OpenAI
+        // Responses provider; local/custom backends always stay on the local summary path.
+        let nativeEnabled = live.backend.kind == .openai
+            && ProcessInfo.processInfo.environment["VIBECODE2_NATIVE_COMPACTION"] == "1"
         return LLMHistorySummarizer(
             backend: backend,
             model: model,
-            promptCacheKey: "vc2-compact-\(live.id)")
+            promptCacheKey: "vc2-compact-\(live.id)",
+            nativeResponsesBackend: nativeEnabled ? (backend as? OpenAIResponsesBackend) : nil)
     }
 
     /// Start generating a summary ahead of time once the active conversation reaches 60% of
@@ -1166,10 +1171,15 @@ actor Sidecar {
         if let existing = config.hostSystemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !existing.isEmpty {
             hostBlocks.append(existing)
         }
+        // Family guidance A/B validation: opt-in env switch lets benchmarks compare the
+        // tuned guidance against the neutral harness prompt; production always enables it.
+        let guidance = ProcessInfo.processInfo.environment["VIBECODE2_DISABLE_FAMILY_GUIDANCE"] == "1"
+            ? capabilities.guidance.filter { !$0.hasPrefix("- Family guidance:") }
+            : capabilities.guidance
         hostBlocks.append(HarnessPrompt.text(
             hasCuaDriver: hasCua,
             profile: capabilities.promptProfile,
-            guidance: capabilities.guidance))
+            guidance: guidance))
         if let extraSkills = EngineSkills.extraIndex(
             projectRoot: snapshot.projectRoot,
             worktreeRoot: snapshot.conversation.worktreeRootURL,

@@ -1,3 +1,4 @@
+export const DEFAULT_AGENTS: string[]
 export const KNOWN_AGENTS: string[]
 export const OPENCODE_PROVIDER_ID: string
 export interface OpencodeConfig {
@@ -81,3 +82,10 @@ export function findOpencodeBinary(env?: Record<string, string | undefined>): st
 export function summarizeAgentResults(results: CrossAgentResult[]): CrossAgentSummary
 export function headToHead(results: CrossAgentResult[], agents: string[]): Record<string, unknown>
 export function renderCrossAgentMarkdown(report: CrossAgentReport): string
+
+export function findCodexBinary(env?: Record<string, string | undefined>): string | null
+export function findClaudeBinary(env?: Record<string, string | undefined>): string | null
+export function codexArgs(input: { config: OpencodeConfig; task: { id?: string; prompt: string; permission?: string; approvalPolicy?: string } }): string[]
+export function claudeArgs(input: { config: OpencodeConfig; task: { id?: string; prompt: string; permission?: string; approvalPolicy?: string } }): string[]
+export function parseCodexJson(stdout: string): ReturnType<typeof parseOpencodeJson>
+export function parseClaudeJson(stdout: string): ReturnType<typeof parseOpencodeJson>

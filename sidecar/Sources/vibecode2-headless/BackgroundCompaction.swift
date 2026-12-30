@@ -47,6 +47,9 @@ struct LLMHistorySummarizer: HistorySummarizing {
     let backend: any InferenceBackend
     let model: ModelDescriptor
     var promptCacheKey: String? = nil
+    /// Opt-in OpenAI Responses native compaction; attempted first, with the local LLM
+    /// summary below as the fail-open fallback.
+    var nativeResponsesBackend: OpenAIResponsesBackend? = nil
 
     static let marker = "[vibecode2-compaction-summary]"
 
@@ -63,6 +66,18 @@ struct LLMHistorySummarizer: HistorySummarizing {
         """
         let user = "Summarize the following earlier conversation:\n\n\(transcript)"
         let maxTokens = max(512, min(2048, context / 8))
+        if let native = nativeResponsesBackend {
+            let nativeRequest = ChatRequest(
+                model: model,
+                messages: messages,
+                tools: [],
+                sampling: SamplingParams(temperature: 0.2, topP: 0.9, maxTokens: maxTokens),
+                promptCacheKey: promptCacheKey)
+            if let nativeSummary = try? await native.compact(request: nativeRequest) {
+                let formatted = FullReplaceCompactor.formatCompactSummary(nativeSummary)
+                if !formatted.isEmpty { return formatted }
+            }
+        }
         let request = ChatRequest(
             model: model,
             messages: [

@@ -16,3 +16,5 @@ export interface LiveBenchmarkTask {
 }
 
 export function createLiveBenchmarkTasks(): LiveBenchmarkTask[]
+
+export function createAdversarialLiveTasks(): LiveBenchmarkTask[]
