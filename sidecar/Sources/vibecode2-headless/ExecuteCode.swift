@@ -338,18 +338,23 @@ enum ExecuteCodeRunner {
         worker.name = "vibecode2-execute-code-rpc"
         worker.start()
 
+        let snapshotRoot = DeskWorkspaceSnapshot.root(for: context)
+        let snapshotBefore = await DeskWorkspaceSnapshot.captureBefore(root: snapshotRoot, context: context)
         let result = ShellRunner.run(
             executable: launchExecutable,
             arguments: launchArguments,
             workingDirectory: cwd,
             timeout: timeout,
-            shouldCancel: { Task.isCancelled })
+            shouldCancel: { Task.isCancelled },
+            cancellationNote: { AgentCancellation.shellNote(for: context.conversationID) })
+        let snapshotAfter = DeskWorkspaceSnapshot.listFiles(root: snapshotRoot)
+        await DeskWorkspaceSnapshot.recordCreated(after: snapshotAfter, before: snapshotBefore, context: context)
         stop.stop()
 
         var combined = result.stdout
         if !result.stderr.isEmpty { combined += "\n--- stderr ---\n" + result.stderr }
         combined = OutputBudget.trim(combined, maxBytes: maxBytes)
-        let cancelled = result.exitCode == 130 || combined.contains("[cancelled by user")
+        let cancelled = result.exitCode == 130 || AgentCancellation.shellNoteContainsCancelled(combined)
         let header = "execute_code \(language) [seatbelt: \(sandboxDisabled ? "off" : "on")] [exit \(result.exitCode)]\n"
         return ToolResult(
             content: header + combined,

@@ -7,6 +7,7 @@ import type {
   ApprovalDecision,
   BackendConfig,
   CheckpointInfo,
+  QueuedMessage,
   BrowserSettings,
   ComputerUseSettings,
   EngineReport,
@@ -120,10 +121,14 @@ export interface DeskState {
    * session is ready, then re-answered by every `settings.update` and by Refresh in the panels.
    */
   capabilities: EngineReport | null
-  /** A follow-up typed while a turn is running. */
+  /** First queued follow-up text (compatibility mirror of queue[0]). */
   queued: string | null
-  /** A mid-turn steer accepted by the engine, waiting to be drained at the next checkpoint. */
+  /** Durable follow-up queue, newest last. Multiple items survive reload via the session record. */
+  queue: QueuedMessage[]
+  /** First mid-turn steer accepted by the engine (compatibility mirror). */
   pendingSteer: string | null
+  /** All mid-turn steers waiting to be drained at the next checkpoint. */
+  pendingSteers: QueuedMessage[]
   /** True while a queued follow-up is stopping the current turn before sending. */
   interrupting: boolean
   /** True while a manual `context.compact` request is in flight. */
@@ -136,6 +141,8 @@ export interface DeskState {
 
 export interface DeskConnectInput {
   projectRoot: string
+  /** Durable follow-up queue restored from the session record. */
+  restoreQueue?: QueuedMessage[]
   backend: BackendConfig
   modelId?: string
   /** Per-project mode memory key (the bound folder); defaults to projectRoot. */
@@ -176,6 +183,8 @@ export interface DeskControllerOptions {
   chatKey?: string
   /** One `browser.visit` happened (Phase 9 per-project browse log). */
   onBrowseVisit?: (event: Extract<EventMessage, { type: 'browser.visit' }>) => void
+  /** Id generator for durable queue items (tests inject deterministic ids). */
+  messageId?: () => string
 }
 
 export interface DeskSendResult {
@@ -204,7 +213,9 @@ export function initialDeskState(): DeskState {
     engine: defaultDeskEngineState(),
     capabilities: null,
     queued: null,
+    queue: [],
     pendingSteer: null,
+    pendingSteers: [],
     interrupting: false,
     contextCompacting: false,
     lastError: null,
@@ -379,6 +390,7 @@ export class DeskController {
     modelContext?: Record<string, number>
     modelCompatibility?: Record<string, ProviderCompatibility>
   } = {}
+  private readonly makeMessageId: () => string
   private readonly listeners = new Set<() => void>()
   private readonly bridge: DeskBridge | null
   private readonly storage: ModeStorage | null
@@ -405,6 +417,9 @@ export class DeskController {
     this.storage = options.storage ?? null
     this.now = options.now ?? (() => Date.now())
     this.makeSessionId = options.sessionId ?? newSessionId
+    this.makeMessageId =
+      options.messageId ??
+      (() => `q-${globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`}`)
     this.blockedSink = options.onBlocked ?? null
     this.browseSink = options.onBrowseVisit ?? null
     this.chatKey = options.chatKey ?? newChatKey()
@@ -484,7 +499,15 @@ export class DeskController {
     this.dispose()
     this.connectKey = null
     this.connectPromise = null
-    this.set({ status: 'idle', sessionId: null, queued: null, pendingSteer: null, interrupting: false })
+    this.set({
+      status: 'idle',
+      sessionId: null,
+      queued: null,
+      queue: [],
+      pendingSteer: null,
+      pendingSteers: [],
+      interrupting: false
+    })
   }
 
   private async command(command: DeskCommand): Promise<DeskCommandResult> {
@@ -596,8 +619,17 @@ export class DeskController {
       capabilities: null,
       transcript: restored,
       instrument: createInstrument(),
-      queued: continuing ? this.state.queued : null,
+      queue: input.restoreQueue
+        ? input.restoreQueue.map((item) => ({ ...item, images: item.images ? [...item.images] : undefined }))
+        : continuing
+          ? this.state.queue
+          : [],
+      queued: (() => {
+        const restoredQueue = input.restoreQueue ?? (continuing ? this.state.queue : [])
+        return restoredQueue[0]?.text ?? null
+      })(),
       pendingSteer: null,
+      pendingSteers: [],
       interrupting: false,
       contextCompacting: false,
       lastError: null,
@@ -776,8 +808,15 @@ export class DeskController {
     if (!trimmed) return { ok: false, error: 'Nothing to send' }
     if (!this.bridge || this.state.status !== 'ready') return { ok: false, error: 'No session is open' }
     if (isInstrumentActive(this.state.instrument)) {
-      if (this.state.queued !== null) return { ok: false, error: 'A follow-up is already queued' }
-      this.set({ queued: trimmed })
+      const item: QueuedMessage = {
+        id: this.makeMessageId(),
+        text: trimmed,
+        createdAt: this.now(),
+        ...(options.displayText ? { displayText: options.displayText } : {}),
+        ...(options.images && options.images.length > 0 ? { images: [...options.images] } : {})
+      }
+      const queue = [...this.state.queue, item]
+      this.set({ queue, queued: queue[0]?.text ?? null })
       return { ok: true, queued: true }
     }
     const stamp = this.now()
@@ -810,13 +849,23 @@ export class DeskController {
     if (!trimmed) return { ok: false, error: 'Nothing to send' }
     if (!this.bridge || this.state.status !== 'ready') return { ok: false, error: 'No session is open' }
     if (!isInstrumentActive(this.state.instrument)) return this.send(text, options)
+    const item: QueuedMessage = {
+      id: this.makeMessageId(),
+      text: trimmed,
+      createdAt: this.now(),
+      ...(options.displayText ? { displayText: options.displayText } : {}),
+      ...(options.images && options.images.length > 0 ? { images: [...options.images] } : {})
+    }
+    const previousSteers = this.state.pendingSteers
+    const pendingSteers = [...previousSteers, item]
+    this.set({ pendingSteers, pendingSteer: pendingSteers[0]?.text ?? null })
     const result = await this.command({ type: 'user.steer', text: trimmed })
     if (!result.ok) {
       const message = result.message ?? result.code ?? 'Could not steer the running turn'
-      this.set({ lastError: message })
+      this.set({ pendingSteers: previousSteers, pendingSteer: previousSteers[0]?.text ?? null, lastError: message })
       return { ok: false, error: message }
     }
-    this.set({ pendingSteer: trimmed, lastError: null })
+    this.set({ lastError: null })
     return { ok: true }
   }
 
@@ -825,24 +874,39 @@ export class DeskController {
    * (drainQueue fires it as soon as turn.finished arrives). If the turn already ended,
    * send it immediately.
    */
-  async steerQueued(): Promise<DeskSendResult> {
-    const text = this.state.queued
-    if (text === null) return { ok: false, error: 'Nothing is queued' }
+  async steerQueued(id?: string): Promise<DeskSendResult> {
+    const queue = this.state.queue
+    const index = id ? queue.findIndex((item) => item.id === id) : 0
+    if (index < 0) return { ok: false, error: 'Nothing is queued' }
+    const item = queue[index]!
     if (!this.bridge || this.state.status !== 'ready') return { ok: false, error: 'No session is open' }
     if (!isInstrumentActive(this.state.instrument)) {
-      this.set({ queued: null })
-      return this.send(text)
+      const rest = queue.filter((_, position) => position !== index)
+      this.set({ queue: rest, queued: rest[0]?.text ?? null })
+      return this.send(item.text, {
+        ...(item.displayText ? { displayText: item.displayText } : {}),
+        ...(item.images && item.images.length > 0 ? { images: item.images } : {})
+      })
     }
     if (this.state.interrupting) return { ok: true }
+    const previousQueue = queue
+    const reordered = index === 0 ? queue : [item, ...queue.filter((_, position) => position !== index)]
     const before = this.state.instrument
     const cancelled = requestCancel(before, this.now())
-    this.set({ interrupting: true, lastError: null, instrument: cancelled })
+    this.set({
+      queue: reordered,
+      queued: reordered[0]?.text ?? null,
+      interrupting: true,
+      lastError: null,
+      instrument: cancelled
+    })
     const result = await this.command({ type: 'cancel' })
     if (!result.ok) {
       const message = result.message ?? result.code ?? 'Could not stop the turn'
-      // A turn.finished event may have settled the cancel while the command was in flight.
       if (!this.state.interrupting) return { ok: true }
       this.set({
+        queue: previousQueue,
+        queued: previousQueue[0]?.text ?? null,
         interrupting: false,
         lastError: message,
         ...(this.state.instrument === cancelled ? { instrument: before } : {})
@@ -852,8 +916,20 @@ export class DeskController {
     return { ok: true }
   }
 
+  /** Remove one durable queued follow-up by id (default: the first). */
+  removeQueued(id?: string): void {
+    const queue = this.state.queue
+    if (queue.length === 0) return
+    const index = id ? queue.findIndex((item) => item.id === id) : 0
+    if (index < 0) return
+    const next = queue.filter((_, position) => position !== index)
+    this.set({ queue: next, queued: next[0]?.text ?? null })
+  }
+
   clearQueue(): void {
-    if (this.state.queued !== null) this.set({ queued: null })
+    if (this.state.queue.length !== 0 || this.state.queued !== null) {
+      this.set({ queue: [], queued: null })
+    }
   }
 
   async stop(): Promise<void> {
@@ -967,7 +1043,7 @@ export class DeskController {
   }
 
   /** Running in-app background jobs for the Activity surface. */
-  async listJobs(): Promise<Array<{ id: string; kind: string; status: string; command: string; outputPreview: string; exitCode?: number; startedAt: string; finishedAt?: string }>> {
+  async listJobs(): Promise<Array<{ id: string; kind: string; status: string; command: string; outputPreview: string; exitCode?: number; startedAt: string; finishedAt?: string; output?: string }>> {
     if (!this.bridge || this.state.status !== 'ready') return []
     const result = await this.command({ type: 'jobs.list' })
     return result.ok && result.jobs ? result.jobs : []
@@ -988,11 +1064,15 @@ export class DeskController {
     return result.checkpoints ?? []
   }
 
-  /** Restore files from the latest or a specific per-turn checkpoint (code-aware undo/rewind). */
-  async restoreCheckpoint(turnId?: string): Promise<boolean> {
+  /** Restore files from a checkpoint. `rewind` also rolls the latest turn's conversation back. */
+  async restoreCheckpoint(turnId?: string, rewind = false): Promise<boolean> {
     if (!this.bridge || this.state.status !== 'ready') return false
     if (isInstrumentActive(this.state.instrument)) return false
-    const result = await this.command(turnId ? { type: 'checkpoint.restore', turnId } : { type: 'checkpoint.restore' })
+    const result = await this.command({
+      type: 'checkpoint.restore',
+      ...(turnId ? { turnId } : {}),
+      ...(rewind ? { rewind: true } : {})
+    })
     if (!result.ok) {
       this.set({ lastError: result.message ?? result.code ?? 'Could not restore the checkpoint' })
       return false
@@ -1099,10 +1179,21 @@ export class DeskController {
   }
 
   private drainQueue(): void {
-    const next = this.state.queued
-    if (next === null || this.state.status !== 'ready' || isInstrumentActive(this.state.instrument)) return
-    this.set({ queued: null })
-    void this.send(next)
+    const [next, ...rest] = this.state.queue
+    if (!next || this.state.status !== 'ready' || isInstrumentActive(this.state.instrument)) return
+    this.set({ queue: rest, queued: rest[0]?.text ?? null })
+    void this.send(next.text, {
+      ...(next.displayText ? { displayText: next.displayText } : {}),
+      ...(next.images && next.images.length > 0 ? { images: next.images } : {})
+    }).then((result) => {
+      if (!result.ok) {
+        this.set({
+          queue: [next, ...this.state.queue],
+          queued: next.text,
+          lastError: result.error ?? 'Could not send the queued follow-up'
+        })
+      }
+    })
   }
 
   /* ── Engine callbacks ──────────────────────────────────────────────────────── */
@@ -1115,23 +1206,34 @@ export class DeskController {
       this.set({ engineHistory: event.messages })
       return
     }
+    if (event.type === 'session.rewound') {
+      const blocks = this.state.transcript.blocks.filter((block) => block.turnId !== event.turnId)
+      this.set({
+        engineHistory: event.messages,
+        transcript: { ...this.state.transcript, blocks, running: false },
+        instrument: createInstrument()
+      })
+      return
+    }
     if (event.type === 'browser.visit') this.browseSink?.(event)
     if (event.type === 'approval.settled') this.resolveDecision('approval', event.id, event.decision)
     if (event.type === 'patch.settled') this.resolveDecision('patch', event.id, event.decision)
-    const pendingSteer = this.nextPendingSteer(event)
+    const steerUpdate = this.nextPendingSteer(event)
     const transcript = applyEvent(this.state.transcript, event, stamp)
     const instrument = applyInstrumentEvent(this.state.instrument, event, stamp)
     if (
       transcript === this.state.transcript &&
       instrument === this.state.instrument &&
-      pendingSteer === this.state.pendingSteer
+      steerUpdate.pendingSteers === this.state.pendingSteers &&
+      steerUpdate.pendingSteer === this.state.pendingSteer
     ) {
       return
     }
     this.set({
       transcript,
       instrument,
-      ...(pendingSteer !== this.state.pendingSteer ? { pendingSteer } : {})
+      ...(steerUpdate.pendingSteers !== this.state.pendingSteers ? { pendingSteers: steerUpdate.pendingSteers } : {}),
+      ...(steerUpdate.pendingSteer !== this.state.pendingSteer ? { pendingSteer: steerUpdate.pendingSteer } : {})
     })
     if (event.type === 'tool.result' && event.result.isError) {
       const draft = blockedFromToolResult(event.invocation.name, event.invocation.arguments, event.result.content)
@@ -1143,13 +1245,26 @@ export class DeskController {
     if (event.type === 'turn.finished' && !this.resumeSwitch()) this.drainQueue()
   }
 
-  /** The pending steer clears once its user message arrives or the turn ends. */
-  private nextPendingSteer(event: EventMessage): string | null {
-    const pending = this.state.pendingSteer
-    if (pending === null) return null
-    if (event.type === 'turn.finished' || event.type === 'turn.error') return null
-    if (event.type === 'message.user' && event.content.trim() === pending.trim()) return null
-    return pending
+  /** A pending steer clears once its user message arrives (matched by text) or the turn ends. */
+  private nextPendingSteer(event: EventMessage): { pendingSteers: QueuedMessage[]; pendingSteer: string | null } {
+    if (this.state.pendingSteers.length === 0) return { pendingSteers: this.state.pendingSteers, pendingSteer: null }
+    if (event.type === 'turn.finished' || event.type === 'turn.error') {
+      return { pendingSteers: [], pendingSteer: null }
+    }
+    if (event.type === 'message.user') {
+      const content = event.content.trim()
+      const index = this.state.pendingSteers.findIndex(
+        (item) => item.text.trim() === content || item.displayText?.trim() === content
+      )
+      if (index >= 0) {
+        const pendingSteers = this.state.pendingSteers.filter((_, position) => position !== index)
+        return { pendingSteers, pendingSteer: pendingSteers[0]?.text ?? null }
+      }
+    }
+    return {
+      pendingSteers: this.state.pendingSteers,
+      pendingSteer: this.state.pendingSteers[0]?.text ?? null
+    }
   }
 
   private handleExit(info: DeskExitInfo): void {
@@ -1157,6 +1272,12 @@ export class DeskController {
     this.deferredSwitch = undefined
     if (this.state.status !== 'ready') return
     const detail = info.reason ?? `code ${info.code ?? 'null'}${info.signal ? `, signal ${info.signal}` : ''}`
-    this.set({ status: 'error', error: `The engine stopped unexpectedly (${detail})`, pendingSteer: null, interrupting: false })
+    this.set({
+      status: 'error',
+      error: `The engine stopped unexpectedly (${detail})`,
+      pendingSteers: [],
+      pendingSteer: null,
+      interrupting: false
+    })
   }
 }

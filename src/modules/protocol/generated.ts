@@ -181,6 +181,7 @@ export interface BackgroundJobInfo {
   exitCode?: number
   startedAt: string
   finishedAt?: string
+  output?: string
 }
 
 export interface CheckpointFileInfo {
@@ -338,6 +339,7 @@ export interface CheckpointRestoreRequest {
   id?: number
   sessionId: string
   turnId?: string
+  rewind?: boolean
 }
 
 export interface ContextCompactRequest {
@@ -627,6 +629,12 @@ export interface SessionHistoryEvent {
   messages: string
 }
 
+export interface SessionRewoundEvent {
+  type: 'session.rewound'
+  turnId: string
+  messages: string
+}
+
 export type ClientMessage =
   | HelloRequest
   | SessionStartRequest
@@ -692,6 +700,7 @@ export type EventMessage =
   | BackgroundJobCompletedEvent
   | ToolAllowlistStrippedEvent
   | SessionHistoryEvent
+  | SessionRewoundEvent
 
 export type ServerMessage =
   | ReplyMessage
@@ -940,7 +949,8 @@ export const PROTOCOL_SCHEMA = {
       "outputPreview": "string",
       "exitCode?": "int",
       "startedAt": "string",
-      "finishedAt?": "string"
+      "finishedAt?": "string",
+      "output?": "string"
     },
     "CheckpointFileInfo": {
       "path": "string",
@@ -1073,10 +1083,11 @@ export const PROTOCOL_SCHEMA = {
       }
     },
     "checkpoint.restore": {
-      "note": "Restore files from a specific turn checkpoint, or the latest unrestored per-turn checkpoint when turnId is omitted. Emits an info event with restored/removed paths, then acks.",
+      "note": "Restore files from a specific turn checkpoint, or the latest unrestored per-turn checkpoint when turnId is omitted. With rewind=true the latest completed turn also rolls the engine conversation back to its pre-turn snapshot and emits session.rewound. Emits an info event with restored/removed paths, then acks.",
       "fields": {
         "sessionId": "string",
-        "turnId?": "string"
+        "turnId?": "string",
+        "rewind?": "bool"
       }
     },
     "context.compact": {
@@ -1368,6 +1379,13 @@ export const PROTOCOL_SCHEMA = {
     "session.history": {
       "note": "Exact engine message history after a turn. messages is the JSON-encoded AgentCore ChatMessage array, including tool calls and tool results; the desk stores it beside the rendered transcript and sends it back as session.start.history on relaunch.",
       "fields": {
+        "messages": "string"
+      }
+    },
+    "session.rewound": {
+      "note": "The latest turn was rewound: its transcript blocks should be removed and the exact engine history restored to the pre-turn snapshot.",
+      "fields": {
+        "turnId": "string",
         "messages": "string"
       }
     }

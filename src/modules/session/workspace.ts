@@ -3,7 +3,7 @@
 // persisted through the workspace bridge into main's WorkspaceStore. It owns app-level
 // state the shell renders (Sidebar, palette, recents); the live desk keeps its own
 // DeskController and hands checkpoints here after every turn boundary.
-import { isCloudBackendKind, type BackendConfig, type BackendKind, type PermissionRule } from '@modules/protocol'
+import { isCloudBackendKind, type BackendConfig, type BackendKind, type PermissionRule, type QueuedMessage } from '@modules/protocol'
 import {
   modesProjectFromKey,
   modesStorageKey,
@@ -95,6 +95,8 @@ export interface SendToDeskNote {
   status: 'idle' | 'connecting' | 'ready' | 'error'
   /** Exact AgentCore ChatMessage JSON from the latest sidecar turn (resume). */
   engineHistory?: string | null
+  /** Durable follow-up queue for this chat. */
+  queue?: QueuedMessage[]
 }
 
 const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = {
@@ -761,6 +763,28 @@ export class WorkspaceController {
     return true
   }
 
+  /** Rebind an existing chat to another bound project or back to a private scratch folder. */
+  async moveSession(sessionId: string, projectId: string): Promise<{ ok: boolean; session?: WorkspaceSession; error?: string }> {
+    const bridge = this.bridge
+    const record = this.state.sessions.find((session) => session.id === sessionId)
+    if (!bridge?.moveSession) return { ok: false, error: 'Moving chats is only available in the desktop app.' }
+    if (!record) return { ok: false, error: 'No such chat.' }
+    if (record.projectId === projectId) return { ok: true, session: record }
+    await this.flush()
+    const result = await bridge.moveSession(sessionId, projectId)
+    if (!result.ok || !result.session) return { ok: false, error: result.error ?? 'Could not move the chat.' }
+    this.replaceSession(result.session)
+    const oldRoot = record.projectRoot
+    const newRoot = result.session.projectRoot
+    if (this.state.modes[oldRoot] !== undefined && this.state.modes[newRoot] === undefined && oldRoot !== newRoot) {
+      this.set({ modes: { ...this.state.modes, [newRoot]: this.state.modes[oldRoot]! } })
+    }
+    if (this.state.activeSessionId === sessionId) {
+      this.set({ activeProjectId: result.session.projectId })
+    }
+    return { ok: true, session: result.session }
+  }
+
   /** Fork a full chat (whole stored transcript) into a new untitled fork chat. */
   async forkSession(sessionId: string): Promise<NewSessionResult> {
     const bridge = this.bridge
@@ -782,7 +806,8 @@ export class WorkspaceController {
       workdir: unbound ? nextRoot : source.projectRoot,
       createdAt: now,
       updatedAt: now,
-      pinned: false
+      pinned: false,
+      queued: undefined
     }
     const saved = await bridge.putSession(copy)
     if (!saved) return { ok: false, error: 'Could not save the fork.' }
@@ -819,7 +844,8 @@ export class WorkspaceController {
       workdir: unbound ? nextRoot : source.projectRoot,
       createdAt: now,
       updatedAt: now,
-      pinned: false
+      pinned: false,
+      queued: undefined
     }
     const saved = await bridge.putSession(copy)
     if (!saved) return { ok: false, error: 'Could not save the copy.' }
@@ -884,7 +910,8 @@ export class WorkspaceController {
       workdir: unbound ? nextRoot : source.projectRoot,
       createdAt: now,
       updatedAt: now,
-      pinned: false
+      pinned: false,
+      queued: undefined
     }
     const saved = await bridge.putSession(copy, {
       version: 1,
@@ -1134,6 +1161,8 @@ export class WorkspaceController {
     const backend = note.backend ?? record.backend
     const modelId = note.activeModelId ?? record.modelId
     const history = this.engineHistory.get(sessionId)
+    const queue = note.queue ?? record.queued ?? []
+    const queueChanged = JSON.stringify(queue) !== JSON.stringify(record.queued ?? [])
     const changed =
       !sameModes(record.modes, note.modes) ||
       preview !== record.preview ||
@@ -1141,7 +1170,8 @@ export class WorkspaceController {
       modelId !== record.modelId ||
       !sameBackend(record.backend, backend) ||
       blocks !== this.lastBlocks.get(sessionId) ||
-      history !== this.lastHistory.get(sessionId)
+      history !== this.lastHistory.get(sessionId) ||
+      queueChanged
     if (!changed) return null
     const next: WorkspaceSession = {
       ...record,
@@ -1150,7 +1180,8 @@ export class WorkspaceController {
       modelId,
       preview,
       turns,
-      updatedAt: this.now()
+      updatedAt: this.now(),
+      ...(queue.length > 0 ? { queued: queue } : { queued: undefined })
     }
     this.lastBlocks.set(sessionId, blocks)
     this.lastHistory.set(sessionId, history)

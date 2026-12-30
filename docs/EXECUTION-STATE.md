@@ -59,3 +59,18 @@ Started: 2026-12-30. Last full gate pass: 2026-12-30.
   outside workspace), `tests/sidecar-roundtrip.test.ts` (`Unsloth-style permission modes`),
   `npm run smoke:permissions` (menu rows, direct sandbox toggle, Full access confirmation and
   restore), `docs/evidence/phase-7-permission-menu-light.png`.
+
+
+## Half-solutions remediation (2026-12-30)
+
+- Audit: `docs/research/HALF-SOLUTIONS-AUDIT.md` (9 findings; remediation status appended).
+- AgentCore pinned at `1ce1a941c71ca0887438e8557aec4677b7a5a897` (`agentcore-safe-points`):
+  explicit cancellation attribution + host-assigned checkpoint turn IDs; `swift test`
+  **1831/1831**.
+- Fixed: cancellation attribution, message-aware rewind + pre-restore backup + shell
+  snapshots, session move/rebind, durable project-scoped automations with run history,
+  durable background job history/output, persistent xterm PTY terminal, durable
+  multi-item queue, FTS5 search with turn jump + workspace-backed cross-chat tools, and
+  idempotent/durable ACP/API prompt admission.
+- Gates: `npm run check` **502/502 tests**; `npm run bench` **35/35**; smokes
+  `sessions`, `settings`, `permissions` PASS; package + `npm run verify` PASS.

@@ -140,6 +140,7 @@ class SeatbeltRuntime implements SandboxRuntime {
       // files (grants, checkpoints, hooks, skills) then live in its own store, never VibeCoder's.
       CFFIXED_USER_HOME: this.engineHome,
       VIBECODE2_ENGINE_HOME: this.engineHome,
+      VIBECODE2_STORE_DIR: this.options.storeDir,
       // The sandbox profile itself supplies the write fence; AgentCore's seatbelt must not nest.
       VIBECODER_SHELL_SEATBELT: '0',
       // Tell the sidecar it is already fenced so run_shell uses ShellRunner directly.
@@ -183,7 +184,7 @@ export class DirectSandboxRuntime implements SandboxRuntime {
     return {
       executable: '',
       args: [],
-      env: { ...process.env, VIBECODE2_ENGINE_HOME: input.engineHome, CFFIXED_USER_HOME: input.engineHome },
+      env: { ...process.env, VIBECODE2_ENGINE_HOME: input.engineHome, VIBECODE2_STORE_DIR: input.storeDir, CFFIXED_USER_HOME: input.engineHome },
       cleanup: () => undefined
     }
   }

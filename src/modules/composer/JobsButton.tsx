@@ -12,6 +12,8 @@ export interface BackgroundJobView {
   exitCode?: number
   startedAt: string
   finishedAt?: string
+  /** Fuller output returned by the sidecar (completed jobs keep this in history). */
+  output?: string
 }
 
 export interface JobsButtonProps {
@@ -91,7 +93,9 @@ export function JobsButton({ jobs, onKill }: JobsButtonProps) {
               <div className="vc-job__command" title={job.command}>
                 {job.command || job.id}
               </div>
-              {job.outputPreview ? <pre className="vc-job__output">{job.outputPreview}</pre> : null}
+              {job.output || job.outputPreview ? (
+                <pre className="vc-job__output">{job.output || job.outputPreview}</pre>
+              ) : null}
             </div>
           ))}
         </div>

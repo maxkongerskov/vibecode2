@@ -173,8 +173,13 @@ export {
   formatAutomationTime,
   loadAutomations,
   parseTimeOfDay,
+  sanitizeAutomation,
+  sanitizeAutomationRun,
+  sanitizeAutomations,
   saveAutomations,
   scheduleLabel,
   type Automation,
-  type AutomationFrequency
+  type AutomationFrequency,
+  type AutomationRun,
+  type AutomationRunStatus
 } from './automations'

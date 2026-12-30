@@ -131,6 +131,25 @@ class FakeWorkspace implements WorkspaceBridge {
     this.store.projects = this.store.projects.filter((entry) => entry.id !== id)
     return true
   }
+  async moveSession(sessionId: string, projectId: string): Promise<{ ok: boolean; session?: WorkspaceSession; error?: string }> {
+    this.calls.push(`moveSession ${sessionId} ${projectId}`)
+    const record = this.store.sessions.find((entry) => entry.id === sessionId)
+    if (!record) return { ok: false, error: 'No such chat.' }
+    const target = projectId === 'unbound'
+      ? { id: 'unbound', root: `/tmp/vc2-store/scratch/${sessionId}` }
+      : this.store.projects.find((entry) => entry.id === projectId)
+    if (!target) return { ok: false, error: 'No such project.' }
+    const next: WorkspaceSession = {
+      ...record,
+      projectId,
+      projectRoot: target.root,
+      workdir: target.root,
+      worktree: null,
+      updatedAt: Date.now()
+    }
+    this.putRecord(next)
+    return { ok: true, session: next }
+  }
   async putSession(record: WorkspaceSession, conversation?: WorkspaceConversation): Promise<boolean> {
     this.calls.push(`putSession ${record.id}`)
     if (this.failWrites) return false
@@ -796,5 +815,39 @@ describe('hydrateTranscript + DeskController restore', () => {
     expect(moved).toBe(true)
     expect(controller.getSnapshot().transcript.blocks).toHaveLength(3)
     expect(controller.getSnapshot().modes.think).toBe('high')
+  })
+})
+
+
+describe('workspace session move + durable queue', () => {
+  it('moves a chat to another bound project and keeps its transcript/queue', async () => {
+    const bridge = new FakeWorkspace()
+    const controller = makeController(bridge)
+    const rootProject = (await controller.addProject(ROOT)).project!
+    await controller.addProject(GIT_ROOT)
+    controller.setActiveProject(rootProject.id)
+    const chat = (await controller.createSession({ title: 'Move me' })).session!
+    controller.noteDeskState(chat.id, {
+      transcript: { ...emptyTranscript(), blocks: textBlocks('hello', 'world') },
+      modes: DEFAULT_MODES,
+      backend: { kind: 'ollama' },
+      activeModelId: null,
+      status: 'ready',
+      queue: [{ id: 'q-1', text: 'queued later', createdAt: 42 }]
+    })
+    await controller.flush()
+    expect(bridge.store.sessions.find((entry) => entry.id === chat.id)?.queued).toEqual([
+      { id: 'q-1', text: 'queued later', createdAt: 42 }
+    ])
+    const gitProject = bridge.store.projects.find((project) => project.root === GIT_ROOT)!
+    const moved = await controller.moveSession(chat.id, gitProject.id)
+    expect(moved.ok).toBe(true)
+    expect(moved.session).toMatchObject({ projectId: gitProject.id, projectRoot: GIT_ROOT, workdir: GIT_ROOT, worktree: null })
+    expect(controller.getSnapshot().sessions.find((entry) => entry.id === chat.id)).toMatchObject({
+      projectId: gitProject.id,
+      projectRoot: GIT_ROOT,
+      queued: [{ id: 'q-1', text: 'queued later', createdAt: 42 }]
+    })
+    expect(bridge.conversations.get(chat.id)?.blocks).toHaveLength(3)
   })
 })

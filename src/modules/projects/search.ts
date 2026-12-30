@@ -8,6 +8,7 @@ export interface SessionSearchResult {
   updatedAt: number
   snippet: string
   blockId?: string
+  turnId?: string
 }
 
 const MAX_QUERY_LENGTH = 200
@@ -63,13 +64,14 @@ export function searchConversations(
     for (const block of blocks) {
       const text = textFromValue(block)
       if (!text || !text.toLowerCase().includes(query)) continue
-      const record = block as { id?: unknown }
+      const record = block as { id?: unknown; turnId?: unknown }
       found = {
         sessionId: session.id,
         title: session.title,
         updatedAt: session.updatedAt,
         snippet: snippetAround(text, query),
-        ...(typeof record.id === 'string' ? { blockId: record.id } : {})
+        ...(typeof record.id === 'string' ? { blockId: record.id } : {}),
+        ...(typeof record.turnId === 'string' ? { turnId: record.turnId } : {})
       }
       break
     }

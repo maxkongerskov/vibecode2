@@ -1,7 +1,7 @@
 # VibeCode2 harness benchmark
 
-Generated: 2026-12-30T05:11:09.560Z
-Mode: scripted-local · tasks: 35 · duration: 7634ms
+Generated: 2026-12-30T15:18:44.689Z
+Mode: scripted-local · tasks: 35 · duration: 7821ms
 Environment: darwin 27.3.0 arm64 · Apple M3 Ultra · 512 GiB · Node v26.8.2
 
 ## Score
@@ -14,8 +14,8 @@ Environment: darwin 27.3.0 arm64 · Apple M3 Ultra · 512 GiB · Node v26.8.2
 | Wrong-tool rate | 1.7% (60 calls) |
 | Repeated failed calls | 2 |
 | Premature-stop rate | 0.0% |
-| Context tokens (avg / max, est.) | 4879 / 8088 |
-| Average steps / wall time | 3.91 / 199ms |
+| Context tokens (avg / max, est.) | 4880 / 8088 |
+| Average steps / wall time | 3.91 / 194ms |
 
 ## By category
 
@@ -46,7 +46,7 @@ Environment: darwin 27.3.0 arm64 · Apple M3 Ultra · 512 GiB · Node v26.8.2
 | config-and-doc | multi_file | PASS | 6 | 3 | 4856 |  |
 | missing-then-create | failure_recovery | PASS | 5 | 2 | 4761 |  |
 | bad-search-then-fix | failure_recovery | PASS | 6 | 3 | 4991 |  |
-| unknown-tool-then-recover | failure_recovery | PASS | 5 | 2 | 4955 |  |
+| unknown-tool-then-recover | failure_recovery | PASS | 5 | 2 | 4959 |  |
 | malformed-arguments-repair | failure_recovery | PASS | 4 | 1 | 4690 |  |
 | shell-fail-then-success | failure_recovery | PASS | 3 | 2 | 4479 |  |
 | overwrite-needs-read | failure_recovery | PASS | 6 | 3 | 4811 |  |

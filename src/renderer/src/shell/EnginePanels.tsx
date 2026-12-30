@@ -628,6 +628,7 @@ export function AutomationsPanel({
   const [prompt, setPrompt] = useState('')
   const [frequency, setFrequency] = useState<AutomationFrequency>('daily')
   const [time, setTime] = useState('09:00')
+  const [everyMinutes, setEveryMinutes] = useState('60')
   const list = automations
   const create = (): void => {
     if (!name.trim() || !prompt.trim()) return
@@ -639,8 +640,12 @@ export function AutomationsPanel({
       ...(frequency === 'daily' || frequency === 'weekdays'
         ? { timeOfDayMinutes: parseTimeOfDay(time) ?? 9 * 60 }
         : {}),
+      ...(frequency === 'every'
+        ? { everyMinutes: Math.max(1, Math.min(10_080, Math.floor(Number(everyMinutes) || 60))) }
+        : {}),
       enabled: true,
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      runs: []
     }
     onChange?.([...list, task])
     setName('')
@@ -649,8 +654,9 @@ export function AutomationsPanel({
   return (
     <>
       <p className="vc-engine__note">
-        Automations run prompts on a schedule while VibeCode2 is open, sending them to the active chat.
-        They are stored locally in this window&apos;s workspace storage.
+        Automations run prompts on a schedule in the chat they were created for, while VibeCode2 is open.
+        They are stored in the workspace store with run history; the scheduler lives in main and never
+        reroutes a task to whichever chat happens to be active.
       </p>
       <div className="vc-engine__form" data-testid="automation-form">
         <label className="vc-engine__field">
@@ -668,8 +674,22 @@ export function AutomationsPanel({
             <option value="hourly">Every hour</option>
             <option value="daily">Daily</option>
             <option value="weekdays">Weekdays</option>
+            <option value="every">Every N minutes</option>
           </select>
         </label>
+        {frequency === 'every' ? (
+          <label className="vc-engine__field">
+            <span>Minutes</span>
+            <input
+              data-testid="automation-every-minutes"
+              type="number"
+              min={1}
+              max={10080}
+              value={everyMinutes}
+              onChange={(event) => setEveryMinutes(event.target.value)}
+            />
+          </label>
+        ) : null}
         {frequency === 'daily' || frequency === 'weekdays' ? (
           <label className="vc-engine__field">
             <span>Time</span>
@@ -686,11 +706,16 @@ export function AutomationsPanel({
         <p className="vc-engine__empty" data-testid="automation-empty">No automations yet.</p>
       ) : (
         <div className="vc-engine__files">
-          {list.map((task) => (
+          {list.map((task) => {
+            const lastRun = task.runs && task.runs.length > 0 ? task.runs[task.runs.length - 1] : undefined
+            const runText = lastRun
+              ? ` · last run ${lastRun.status}${lastRun.error ? ` (${lastRun.error})` : ''}`
+              : ''
+            return (
             <div className="vc-engine__row" key={task.id} data-testid="automation-row" data-automation={task.id}>
               <Switch
                 label={task.name}
-                hint={`${scheduleLabel(task)} · ${task.prompt}`}
+                hint={`${scheduleLabel(task)} · ${task.sessionId ? 'bound chat' : 'no target chat'}: ${task.prompt}${runText}`}
                 checked={task.enabled}
                 onChange={(next) => onChange?.(list.map((entry) => (entry.id === task.id ? { ...entry, enabled: next } : entry)))}
               />
@@ -704,7 +729,8 @@ export function AutomationsPanel({
                 onClick={() => onChange?.(list.filter((entry) => entry.id !== task.id))}
               />
             </div>
-          ))}
+            )
+          })}
         </div>
       )}
     </>

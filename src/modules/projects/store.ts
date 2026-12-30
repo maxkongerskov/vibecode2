@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { BackendKind } from '@modules/protocol'
+import { sanitizeAutomations, type Automation, type BackendKind } from '@modules/protocol'
 import {
   DEFAULT_SETTINGS,
   isDefaultEngineSettings,
@@ -100,6 +100,19 @@ export class WorkspaceStore {
 
   get engineFile(): string {
     return join(this.dir, 'engine.json')
+  }
+
+  get automationsFile(): string {
+    return join(this.dir, 'automations.json')
+  }
+
+  readAutomations(): Automation[] {
+    const file = asRecord(readJson(this.automationsFile))
+    return sanitizeAutomations(file?.automations) ?? []
+  }
+
+  writeAutomations(automations: Automation[]): void {
+    writeJson(this.automationsFile, { version: STORE_VERSION, automations })
   }
 
   /**

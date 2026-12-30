@@ -17,7 +17,6 @@ import {
   patchDecisionFromRemote,
   engineSettingsFrom,
   pruneSkillSwitches,
-  automationDue,
   loadAutomations,
   saveAutomations,
   type Automation,
@@ -59,6 +58,8 @@ interface DeskHostProps {
   session: WorkspaceSession
   initialBlocks: unknown[]
   initialHistory?: string
+  initialQueue?: import('@modules/protocol').QueuedMessage[]
+  scrollTarget?: { turnId: string; nonce: number }
   title: ReactNode
   /** Rendered inside the title bar so the sidebar toggle stays clickable above the drag region. */
   sidebarToggle?: ReactNode
@@ -78,6 +79,7 @@ interface DeskHostProps {
   onOpenPermissions(): void
   onBlocked(entry: BlockedEntry): void
   onForkTurn(turnId: string): void
+  onCreateAutomation?(prompt: string): void
   /** Bumped when the user explicitly switches the open chat's provider. */
   providerEpoch: number
   /** Switch this chat to a model discovered on another local provider. */
@@ -91,6 +93,8 @@ function DeskHost({
   session,
   initialBlocks,
   initialHistory,
+  initialQueue,
+  scrollTarget,
   title,
   sidebarToggle,
   onFirstMessage,
@@ -107,6 +111,7 @@ function DeskHost({
   onOpenPermissions,
   onBlocked,
   onForkTurn,
+  onCreateAutomation,
   onSwitchProviderModel,
   providerEpoch
 }: DeskHostProps) {
@@ -139,7 +144,8 @@ function DeskHost({
         backend: state.backend,
         activeModelId: state.activeModelId,
         status: state.status,
-        engineHistory: state.engineHistory
+        engineHistory: state.engineHistory,
+        queue: state.queue
       })
     }
     const unsubscribe = desk.subscribe(sync)
@@ -155,7 +161,11 @@ function DeskHost({
       modesKey={session.projectRoot}
       backend={opened.backend}
       modelId={opened.modelId}
-      restore={{ blocks: initialBlocks, ...(initialHistory ? { history: initialHistory } : {}) }}
+      restore={{
+        blocks: initialBlocks,
+        ...(initialHistory ? { history: initialHistory } : {}),
+        ...(initialQueue && initialQueue.length > 0 ? { queue: initialQueue } : {})
+      }}
       title={title}
       leading={sidebarToggle}
       worktree={
@@ -184,6 +194,8 @@ function DeskHost({
       }
       hint="Local servers or your own provider keys · this chat is saved on this Mac"
       onForkTurn={onForkTurn}
+      onCreateAutomation={onCreateAutomation}
+      scrollTarget={scrollTarget}
     />
   )
 }
@@ -198,7 +210,10 @@ export function WorkspaceShell() {
   const [settingsInitialGroup, setSettingsInitialGroup] = useState<SettingsGroup | undefined>(undefined)
   const [query, setQuery] = useState('')
   const [searchResults, setSearchResults] = useState<WorkspaceSearchResult[]>([])
-  const [automations, setAutomations] = useState<Automation[]>(() => loadAutomations())
+  const [scrollTarget, setScrollTarget] = useState<{ sessionId: string; turnId: string; nonce: number } | null>(null)
+  const [automations, setAutomations] = useState<Automation[]>([])
+  const automationsLoadedRef = useRef(false)
+  const executeAutomationRef = useRef<(task: Automation, runId?: string) => Promise<void>>(async () => undefined)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [reviewSessionId, setReviewSessionId] = useState<string | null>(null)
@@ -237,7 +252,8 @@ export function WorkspaceShell() {
           backend: state.backend,
           activeModelId: state.activeModelId,
           status: state.status,
-          engineHistory: state.engineHistory
+          engineHistory: state.engineHistory,
+          queue: state.queue
         })
       })
       return desk
@@ -292,56 +308,195 @@ export function WorkspaceShell() {
     }
   }, [query, ws.sessions])
 
+  // Automations live in the workspace store and are ticked by main; main emits a due event
+  // with the owning chat so scheduled prompts never drift into whichever chat is active.
   useEffect(() => {
-    saveAutomations(automations)
+    let live = true
+    const workspace = windowWorkspace()
+    const load = async (): Promise<void> => {
+      if (workspace?.listAutomations) {
+        try {
+          const list = await workspace.listAutomations()
+          if (live) setAutomations(list)
+        } catch {
+          if (live) setAutomations(loadAutomations())
+        }
+      } else {
+        setAutomations(loadAutomations())
+      }
+      automationsLoadedRef.current = true
+    }
+    void load()
+    return () => {
+      live = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!automationsLoadedRef.current) return
+    const workspace = windowWorkspace()
+    if (workspace?.saveAutomations) void workspace.saveAutomations(automations).catch(() => false)
+    else saveAutomations(automations)
   }, [automations])
 
-  // Local automation scheduler while the shell is open.
-  useEffect(() => {
-    const runTask = (task: Automation): void => {
-      const session = ws.sessions.find((entry) => entry.id === ws.activeSessionId) ?? ws.sessions[0]
+  const refreshAutomations = useCallback((): void => {
+    const workspace = windowWorkspace()
+    if (!workspace?.listAutomations) return
+    void workspace.listAutomations().then(setAutomations).catch(() => undefined)
+  }, [])
+
+  const completeAutomationRun = useCallback((task: Automation, runId: string | undefined, ok: boolean, error?: string): void => {
+    const workspace = windowWorkspace()
+    if (workspace?.completeAutomation) {
+      void workspace
+        .completeAutomation({ id: task.id, ...(runId ? { runId } : {}), ok, ...(error ? { error } : {}) })
+        .then(() => refreshAutomations())
+        .catch(() => undefined)
+      return
+    }
+    // Local fallback (plain browser/tests): update the record in memory.
+    setAutomations((current) =>
+      current.map((entry) => {
+        if (entry.id !== task.id) return entry
+        const runs = [...(entry.runs ?? [])]
+        const index = runId ? runs.findIndex((run) => run.id === runId) : runs.length - 1
+        if (index >= 0) {
+          runs[index] = {
+            ...runs[index]!,
+            status: ok ? 'completed' : 'failed',
+            finishedAt: Date.now(),
+            ...(error ? { error } : {})
+          }
+        }
+        return { ...entry, runs }
+      })
+    )
+  }, [refreshAutomations])
+
+  const ensureDeskConnected = useCallback(
+    async (session: WorkspaceSession): Promise<DeskController> => {
+      const desk = deskFor(session.id)
+      if (desk.getSnapshot().status === 'ready') return desk
+      const [conversation, snapshot] = await Promise.all([controller.getConversation(session.id), Promise.resolve(controller.getSnapshot())])
+      const root = session.projectRoot
+      const rules = controller.permissionRulesFor(root)
+      const engine = snapshot.engineSettings[root] ?? defaultEngineSettings()
+      const ok = await desk.connect({
+        projectRoot: session.workdir,
+        modesKey: root,
+        backend: session.backend,
+        modelId: session.modelId ?? undefined,
+        modes: session.modes,
+        rules,
+        engine: engineSettingsFrom(engine),
+        modelContext: snapshot.settings.modelContext,
+        modelCompatibility: snapshot.settings.modelCompatibility,
+        sandbox: snapshot.settings.sandbox !== false,
+        ...(conversation?.engineMessages ? { history: conversation.engineMessages } : {}),
+        ...(Array.isArray(conversation?.blocks) ? { restoreBlocks: conversation.blocks } : {}),
+        ...(session.queued && session.queued.length > 0 ? { restoreQueue: session.queued } : {})
+      })
+      if (!ok) throw new Error(desk.getSnapshot().lastError ?? 'Could not connect that chat.')
+      return desk
+    },
+    [controller, deskFor]
+  )
+
+  const executeAutomation = useCallback(
+    async (task: Automation, runId?: string): Promise<void> => {
+      const session = ws.sessions.find((entry) => entry.id === task.sessionId)
       if (!session) {
-        toast.push(`Automation “${task.name}” skipped — no chat is open.`, 'warn')
+        completeAutomationRun(task, runId, false, 'The target chat no longer exists.')
+        toast.push(`Automation “${task.name}” skipped — its chat no longer exists.`, 'warn')
         return
       }
-      const desk = deskFor(session.id)
-      void desk.send(task.prompt).then((result) => {
+      try {
+        const desk = await ensureDeskConnected(session)
+        const result = await desk.send(task.prompt)
         if (!result.ok) {
+          completeAutomationRun(task, runId, false, result.error)
           toast.push(`Automation “${task.name}” failed: ${result.error ?? 'could not send'}`, 'err')
           return
         }
-        setAutomations((current) =>
-          current.map((entry) => (entry.id === task.id ? { ...entry, lastRunAt: Date.now() } : entry))
-        )
-        toast.push(`Automation “${task.name}” sent.`, 'ok')
-      })
-    }
-    const timer = window.setInterval(() => {
-      const now = Date.now()
-      for (const task of automations) {
-        if (automationDue(task, now)) runTask(task)
+        completeAutomationRun(task, runId, true)
+        toast.push(`Automation “${task.name}” sent to “${session.title}”.`, 'ok')
+      } catch (error) {
+        const message = error instanceof Error && error.message ? error.message : 'could not connect the chat'
+        completeAutomationRun(task, runId, false, message)
+        toast.push(`Automation “${task.name}” failed: ${message}`, 'err')
       }
-    }, 30_000)
-    return () => window.clearInterval(timer)
-  }, [automations, ws.activeSessionId, ws.sessions, deskFor, toast])
+    },
+    [completeAutomationRun, ensureDeskConnected, toast, ws.sessions]
+  )
+  executeAutomationRef.current = executeAutomation
+
+  useEffect(() => {
+    const workspace = windowWorkspace()
+    if (!workspace?.onAutomationDue) return
+    return workspace.onAutomationDue((payload) => {
+      void executeAutomationRef.current(payload.automation, payload.runId)
+    })
+  }, [])
+
+  const changeAutomations = useCallback(
+    (tasks: Automation[]): void => {
+      const snapshot = controller.getSnapshot()
+      const active = snapshot.sessions.find((entry) => entry.id === snapshot.activeSessionId) ?? null
+      setAutomations((current) =>
+        tasks.map((task) => {
+          const existing = current.find((entry) => entry.id === task.id)
+          if (existing || task.sessionId || !active) return task
+          return {
+            ...task,
+            sessionId: active.id,
+            projectId: active.projectId,
+            projectRoot: active.projectRoot
+          }
+        })
+      )
+    },
+    [controller]
+  )
 
   const runAutomationNow = (task: Automation): void => {
-    const session = ws.sessions.find((entry) => entry.id === ws.activeSessionId) ?? ws.sessions[0]
-    if (!session) {
-      toast.push(`Automation “${task.name}” skipped — no chat is open.`, 'warn')
+    const workspace = windowWorkspace()
+    if (workspace?.runAutomationNow) {
+      void workspace
+        .runAutomationNow(task.id)
+        .then((result) => {
+          if (!result.ok) toast.push(`Automation “${task.name}” skipped: ${result.error ?? 'could not run'}`, 'warn')
+        })
+        .catch(() => undefined)
       return
     }
-    void deskFor(session.id).send(task.prompt).then((result) => {
-      if (!result.ok) {
-        toast.push(`Automation “${task.name}” failed: ${result.error ?? 'could not send'}`, 'err')
-        return
-      }
-      setAutomations((current) =>
-        current.map((entry) => (entry.id === task.id ? { ...entry, lastRunAt: Date.now() } : entry))
-      )
-      toast.push(`Automation “${task.name}” sent.`, 'ok')
-    })
+    void executeAutomationRef.current(task)
   }
+
+  const createLoopAutomation = useCallback(
+    (prompt: string): void => {
+      const snapshot = controller.getSnapshot()
+      const active = snapshot.sessions.find((entry) => entry.id === snapshot.activeSessionId) ?? null
+      if (!active) return
+      const trimmed = prompt.trim()
+      if (!trimmed) return
+      const nowMs = Date.now()
+      const task: Automation = {
+        id: `a-${nowMs.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        name: trimmed.replace(/\s+/g, ' ').slice(0, 48) || 'Loop',
+        prompt: trimmed,
+        frequency: 'hourly',
+        enabled: true,
+        createdAt: nowMs,
+        sessionId: active.id,
+        projectId: active.projectId,
+        projectRoot: active.projectRoot,
+        runs: []
+      }
+      setAutomations((current) => [...current, task])
+      toast.push(`Created an hourly automation in “${active.title}”.`, 'ok')
+    },
+    [controller, toast]
+  )
 
   // Remote API / Telegram messages → active chat, replying when done. Streaming ACP
   // requests also receive live session/update events derived from the desk transcript.
@@ -719,7 +874,9 @@ export function WorkspaceShell() {
   }, [controller, notify])
 
   const pickSession = useCallback(
-    (id: string): void => {
+    (id: string, turnId?: string): void => {
+      if (turnId) setScrollTarget({ sessionId: id, turnId, nonce: Date.now() })
+      else setScrollTarget(null)
       void controller.selectSession(id)
     },
     [controller]
@@ -735,6 +892,14 @@ export function WorkspaceShell() {
     const result = await controller.forkSession(id)
     if (result.ok) notify('Forked chat.', 'ok')
     else notify(result.error ?? 'Could not fork the chat.', 'err')
+  }
+
+  const moveSessionById = async (id: string, projectId: string): Promise<void> => {
+    const result = await controller.moveSession(id, projectId)
+    if (result.ok) {
+      const name = projectId === 'unbound' ? 'No folder' : ws.projects.find((project) => project.id === projectId)?.name ?? 'folder'
+      notify(`Moved chat to ${name}.`, 'ok')
+    } else notify(result.error ?? 'Could not move the chat.', 'err')
   }
 
   const togglePinById = async (id: string): Promise<void> => {
@@ -1075,6 +1240,7 @@ export function WorkspaceShell() {
         onTogglePin={(id) => void togglePinById(id)}
         onSetSessionsPinned={(ids, pinned) => void setSessionsPinnedById(ids, pinned)}
         onRenameSession={(id, next) => void controller.renameSession(id, next)}
+        onMoveSession={(id, projectId) => void moveSessionById(id, projectId)}
         onDuplicateSession={(id) => void duplicateSessionById(id)}
         onExportSession={(id) => void exportSessionById(id)}
         onCopySession={(id) => void copySessionById(id)}
@@ -1090,6 +1256,12 @@ export function WorkspaceShell() {
             session={activeSession}
             initialBlocks={restore?.blocks ?? []}
             initialHistory={restore?.history}
+            initialQueue={activeSession.queued}
+            scrollTarget={
+              scrollTarget && scrollTarget.sessionId === activeSession.id
+                ? { turnId: scrollTarget.turnId, nonce: scrollTarget.nonce }
+                : undefined
+            }
             title={title}
             sidebarToggle={sidebarFolded ? reopenSidebar(true) : undefined}
             onFirstMessage={(text) => {
@@ -1117,6 +1289,7 @@ export function WorkspaceShell() {
                 else if (result.session) toast.push('Forked chat from that turn.', 'ok')
               })
             }}
+            onCreateAutomation={createLoopAutomation}
           />
         ) : activeSession ? (
           <>
@@ -1191,7 +1364,7 @@ export function WorkspaceShell() {
         onSandbox={(enabled) => void controller.setSandbox(enabled)}
         onAllowCloudProviders={changeCloudProviders}
         automations={automations}
-        onAutomationsChange={setAutomations}
+        onAutomationsChange={changeAutomations}
         onRunAutomation={runAutomationNow}
         onModelContext={(modelId, tokens) => void controller.setModelContext(modelId, tokens)}
         onModelCompatibility={(modelId, compatibility) => void controller.setModelCompatibility(modelId, compatibility)}

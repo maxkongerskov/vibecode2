@@ -1,0 +1,8 @@
+/** One durable follow-up typed while a turn is running. */
+export interface QueuedMessage {
+  id: string
+  text: string
+  createdAt: number
+  displayText?: string
+  images?: string[]
+}

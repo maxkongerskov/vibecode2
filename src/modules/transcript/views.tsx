@@ -58,6 +58,8 @@ export interface PendingUserComment {
 export interface TranscriptProps extends TranscriptActions {
   state: TranscriptState
   view: ViewOptions
+  /** Scroll a search hit's turn into view (nonce re-triggers the same turn). */
+  scrollTarget?: { turnId: string; nonce: number }
   /** Model name printed in each turn footer when the block itself carries none. */
   modelName?: string
   /** Rendered when there are no blocks yet. */
@@ -1032,7 +1034,8 @@ export function Transcript({
   onAddRule,
   onForkTurn,
   follow = false,
-  pendingComments = []
+  pendingComments = [],
+  scrollTarget
 }: TranscriptProps) {
   const verbosity = effectiveVerbosity(view)
   const actions: TranscriptActions = { onAnswer, onDecideApproval, onDecidePatch, onAddRule, onForkTurn }
@@ -1046,6 +1049,19 @@ export function Transcript({
     if (!follow || !node || !stuckRef.current) return
     node.scrollTop = node.scrollHeight
   }, [follow, state.blocks, state.running, view.focus, view.verbose, pendingKey])
+
+  // Search-result jump: scroll the matching turn into view once its blocks are rendered.
+  useEffect(() => {
+    if (!scrollTarget) return
+    const node = scrollerRef.current
+    if (!node) return
+    const target = Array.from(node.querySelectorAll<HTMLElement>('.vc-turn')).find(
+      (element) => element.getAttribute('data-turn') === scrollTarget.turnId
+    )
+    if (!target) return
+    stuckRef.current = false
+    target.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, [scrollTarget?.turnId, scrollTarget?.nonce, state.blocks.length])
 
   const onScroll = (): void => {
     const node = scrollerRef.current

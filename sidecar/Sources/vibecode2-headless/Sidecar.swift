@@ -8,7 +8,7 @@ import VibeCode2Protocol
 actor Sidecar {
     static let version = "0.0.1"
     /// The AgentCore revision this sidecar was pinned to when built.
-    static let engineRevision = "40e22f88fc7e847f643b2e297407b8f6f92dfcaf"
+    static let engineRevision = "1ce1a941c71ca0887438e8557aec4677b7a5a897"
 
     private struct LiveSession: Sendable {
         let id: String
@@ -45,6 +45,9 @@ actor Sidecar {
     private var heldCompaction: HeldCompactionSummary?
     private var backgroundCompactionTask: Task<Void, Never>?
     private var backgroundCompactionToken: UUID?
+    /// Durable terminal job history for the open chat (running jobs stay in AgentCore).
+    private var jobHistory: [String: DeskJobRecord] = [:]
+    private var jobObserverTask: Task<Void, Never>?
 
     // MARK: - stdio loop
 
@@ -77,16 +80,21 @@ actor Sidecar {
 
     private func shutdown() async {
         if let task = activeTask {
+            if let live = session {
+                AgentCancellationRegistry.shared.set(.shutdown, conversationID: live.conversation.id)
+            }
             task.cancel()
             await desk.cancelAll()
             await task.value
         }
+        stopJobObserver()
         resetBackgroundCompaction()
         await clearPluginTools()
         if let live = session {
             try? FileManager.default.removeItem(at: live.scratchDirectory)
             session = nil
         }
+        jobHistory = [:]
         await syncBrowserDriver()
     }
 
@@ -304,6 +312,23 @@ actor Sidecar {
         session?.engine.pluginTools = pluginNames
         // Phase 9: the browser driver exists only in a session whose project allows browsing.
         await syncBrowserDriver()
+        // Reopen durable job history; a job left "running" by a dead process was interrupted.
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime]
+        var loaded: [String: DeskJobRecord] = [:]
+        var repaired = false
+        for var record in JobHistory.load(projectRoot: rootURL, sessionId: request.sessionId) {
+            if record.status == "running" {
+                record.status = "failed"
+                record.output += "\n[interrupted when VibeCode2 closed]"
+                record.finishedAt = record.finishedAt ?? iso.string(from: Date())
+                repaired = true
+            }
+            loaded[record.id] = record
+        }
+        jobHistory = loaded
+        if repaired { persistJobHistory() }
+        startJobObserver(conversationID: conversation.id)
         let thinkingSupported = ModelCapabilityProfile.detect(model).thinking != nil
         outbox.send(ProtocolV0.SessionStartedReply(
             replyTo: replyTo ?? 0,
@@ -320,18 +345,23 @@ actor Sidecar {
     private func handleSessionClose(_ request: ProtocolV0.SessionCloseRequest, replyTo: Int?) async {
         guard requireSession(request.sessionId, replyTo: replyTo) != nil else { return }
         if let task = activeTask {
+            if let live = session {
+                AgentCancellationRegistry.shared.set(.sessionClosed, conversationID: live.conversation.id)
+            }
             task.cancel()
             await desk.cancelAll()
             await task.value
         }
         activeTask = nil
         activeTurnId = nil
+        stopJobObserver()
         resetBackgroundCompaction()
         await clearPluginTools()
         if let live = session {
             try? FileManager.default.removeItem(at: live.scratchDirectory)
         }
         session = nil
+        jobHistory = [:]
         await syncBrowserDriver()
         ack(replyTo)
     }
@@ -468,6 +498,9 @@ actor Sidecar {
             sendError(replyTo, .no_turn, "no turn is active")
             return
         }
+        if let live = session {
+            AgentCancellationRegistry.shared.set(.user, conversationID: live.conversation.id)
+        }
         task.cancel()
         await desk.cancelAll()
         await task.value
@@ -554,28 +587,77 @@ actor Sidecar {
             report: engine.report(projectRoot: live.projectRoot)))
     }
 
+    private func stopJobObserver() {
+        jobObserverTask?.cancel()
+        jobObserverTask = nil
+    }
+
+    private func startJobObserver(conversationID: UUID) {
+        stopJobObserver()
+        jobObserverTask = Task { [weak self] in
+            let stream = await BackgroundJobManager.shared.subscribeCompletions()
+            for await completion in stream {
+                if Task.isCancelled { break }
+                guard let self else { break }
+                await self.recordJobCompletion(completion, conversationID: conversationID)
+            }
+        }
+    }
+
+    private func persistJobHistory() {
+        guard let live = session else { return }
+        JobHistory.save(Array(jobHistory.values), projectRoot: live.projectRoot, sessionId: live.id)
+    }
+
+    private func recordJobCompletion(_ completion: BackgroundJobCompletion, conversationID: UUID) async {
+        guard let live = session, live.conversation.id == conversationID else { return }
+        if let owner = completion.conversationID, owner != conversationID { return }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime]
+        let record: DeskJobRecord
+        if let snapshot = await BackgroundJobManager.shared.snapshot(completion.taskId) {
+            record = DeskJobRecord(snapshot: snapshot, iso: iso)
+        } else {
+            record = DeskJobRecord(
+                id: completion.taskId.uuidString,
+                kind: completion.kind.rawValue,
+                status: completion.status.rawValue,
+                command: completion.command,
+                output: completion.outputPreview,
+                exitCode: nil,
+                startedAt: iso.string(from: completion.finishedAt),
+                finishedAt: iso.string(from: completion.finishedAt))
+        }
+        jobHistory[record.id] = record
+        persistJobHistory()
+        outbox.send(ProtocolV0.BackgroundJobCompletedEvent(
+            taskId: record.id,
+            kind: record.kind,
+            status: record.status,
+            summary: completion.wakeMessage,
+            conversationId: completion.conversationID?.uuidString))
+    }
+
     /// In-app background shell/subagent jobs for the Activity surface.
     private func handleJobsList(_ request: ProtocolV0.JobsListRequest, replyTo: Int?) async {
-        guard requireSession(request.sessionId, replyTo: replyTo) != nil else { return }
-        let snapshots = await BackgroundJobManager.shared.listRunning()
+        guard let live = requireSession(request.sessionId, replyTo: replyTo) else { return }
         let iso = ISO8601DateFormatter()
-        let jobs = snapshots.map { snapshot in
-            ProtocolV0.BackgroundJobInfo(
-                id: snapshot.id.uuidString,
-                kind: snapshot.kind.rawValue,
-                status: snapshot.status.rawValue,
-                command: snapshot.command,
-                outputPreview: String(snapshot.output.suffix(500)),
-                exitCode: snapshot.exitCode.map { Int($0) },
-                startedAt: iso.string(from: snapshot.startedAt),
-                finishedAt: snapshot.finishedAt.map { iso.string(from: $0) }
-            )
+        iso.formatOptions = [.withInternetDateTime]
+        var merged = jobHistory
+        for snapshot in await BackgroundJobManager.shared.list(conversationID: live.conversation.id) {
+            let record = DeskJobRecord(snapshot: snapshot, iso: iso)
+            merged[record.id] = record
         }
+        jobHistory = merged
+        persistJobHistory()
+        let jobs = merged.values
+            .sorted { $0.startedAt > $1.startedAt }
+            .map { $0.info() }
         outbox.send(ProtocolV0.JobsReply(replyTo: replyTo ?? 0, jobs: jobs))
     }
 
     private func handleJobsKill(_ request: ProtocolV0.JobsKillRequest, replyTo: Int?) async {
-        guard requireSession(request.sessionId, replyTo: replyTo) != nil else { return }
+        guard let live = requireSession(request.sessionId, replyTo: replyTo) else { return }
         guard let id = UUID(uuidString: request.taskId) else {
             sendError(replyTo, .bad_request, "taskId is not a UUID: \(request.taskId)")
             return
@@ -585,6 +667,13 @@ actor Sidecar {
             sendError(replyTo, .invalid_state, "no running background job with id \(request.taskId)")
             return
         }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime]
+        if let snapshot = await BackgroundJobManager.shared.snapshot(id) {
+            jobHistory[id.uuidString] = DeskJobRecord(snapshot: snapshot, iso: iso)
+            persistJobHistory()
+        }
+        _ = live
         ack(replyTo)
     }
 
@@ -607,18 +696,72 @@ actor Sidecar {
     }
 
     /// Restore files from a specific turn checkpoint, or the latest unrestored per-turn
-    /// checkpoint when no turnId is supplied (code-aware undo/rewind).
+    /// checkpoint when no turnId is supplied. With rewind=true the latest completed turn
+    /// also rolls engine history back to its pre-turn snapshot (message-aware /undo).
     private func handleCheckpointRestore(_ request: ProtocolV0.CheckpointRestoreRequest, replyTo: Int?) async {
-        guard let live = requireSession(request.sessionId, replyTo: replyTo) else { return }
+        guard var live = requireSession(request.sessionId, replyTo: replyTo) else { return }
         guard activeTask == nil else {
             sendError(replyTo, .turn_active, "wait for turn.finished before restoring files")
             return
         }
-        let report: CheckpointRestoreReport
-        if let rawTurnId = request.turnId?.trimmingCharacters(in: .whitespacesAndNewlines), !rawTurnId.isEmpty {
+        let rawTurnId = request.turnId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let wantsRewind = request.rewind == true
+        var infoParts: [String] = []
+        var report: CheckpointRestoreReport?
+
+        if wantsRewind {
+            guard let boundary = TurnJournal.rewindBoundary(
+                projectRoot: live.projectRoot,
+                sessionId: live.id,
+                turnId: rawTurnId?.isEmpty == false ? rawTurnId : nil
+            ) else {
+                sendError(replyTo, .invalid_state, "No completed turn is available to rewind.")
+                return
+            }
+            if let requested = rawTurnId, !requested.isEmpty,
+               let latest = TurnJournal.rewindBoundary(projectRoot: live.projectRoot, sessionId: live.id, turnId: nil),
+               latest.turnId != boundary.turnId {
+                sendError(replyTo, .invalid_state, "Only the latest completed turn can be rewound; restore files from an older checkpoint instead.")
+                return
+            }
+            // Restore only the file checkpoint that belongs to this exact turn, if one exists.
+            if let entry = CheckpointHistory.find(turnID: boundary.turnId, projectRoot: live.projectRoot),
+               entry.turn.conversationID == live.conversation.id {
+                if let backupId = CheckpointHistory.backupCurrentState(for: entry, conversationID: live.conversation.id) {
+                    infoParts.append("saved current files as checkpoint \(backupId)")
+                }
+                let restored = await CheckpointStore.shared.restore(
+                    turnID: entry.turn.id,
+                    conversationID: live.conversation.id)
+                report = restored
+            }
+            live.conversation = boundary.conversation
+            live.conversation.modelID = live.model.id
+            session = live
+            let messages = (try? PortableHistory.encode(live.conversation)) ?? "[]"
+            outbox.send(ProtocolV0.SessionRewoundEvent(turnId: boundary.turnId, messages: messages))
+            infoParts.append("rewound turn \(boundary.turnId)")
+            if let report {
+                let fileMessage = checkpointReportMessage(report)
+                if !fileMessage.isEmpty { infoParts.append(fileMessage) }
+                if !report.failedPaths.isEmpty {
+                    outbox.send(ProtocolV0.InfoEvent(message: infoParts.joined(separator: " · ")))
+                    sendError(replyTo, .internal, "Checkpoint restore incomplete: \(fileMessage)")
+                    return
+                }
+            }
+            outbox.send(ProtocolV0.InfoEvent(message: infoParts.joined(separator: " · ")))
+            ack(replyTo)
+            return
+        }
+
+        if let rawTurnId, !rawTurnId.isEmpty {
             guard let entry = CheckpointHistory.find(turnID: rawTurnId, projectRoot: live.projectRoot) else {
                 sendError(replyTo, .invalid_state, "Unknown checkpoint \(rawTurnId)")
                 return
+            }
+            if let backupId = CheckpointHistory.backupCurrentState(for: entry, conversationID: live.conversation.id) {
+                infoParts.append("saved current files as checkpoint \(backupId)")
             }
             if entry.turn.conversationID == live.conversation.id {
                 report = await CheckpointStore.shared.restore(
@@ -628,17 +771,30 @@ actor Sidecar {
                 report = CheckpointHistory.restore(entry)
             }
         } else {
+            // Latest unrestored checkpoint for this conversation; back up its files first.
+            if let latest = CheckpointHistory.list(projectRoot: live.projectRoot).first,
+               let entry = CheckpointHistory.find(turnID: latest.id, projectRoot: live.projectRoot),
+               entry.turn.conversationID == live.conversation.id {
+                if let backupId = CheckpointHistory.backupCurrentState(for: entry, conversationID: live.conversation.id) {
+                    infoParts.append("saved current files as checkpoint \(backupId)")
+                }
+            }
             report = await CheckpointStore.shared.restoreLatest(conversationID: live.conversation.id)
         }
-        let message = checkpointReportMessage(report)
-        if report.statusSummary == "No file checkpoint for this turn" ||
-            report.failedPaths.isEmpty && report.restoredFileCount == 0 && report.deletedPaths.isEmpty {
-            sendError(replyTo, .invalid_state, message.isEmpty ? "Nothing to restore" : message)
+        guard let report else {
+            sendError(replyTo, .invalid_state, "Nothing to restore")
             return
         }
-        outbox.send(ProtocolV0.InfoEvent(message: message))
+        let message = checkpointReportMessage(report)
+        let combined = ([infoParts.joined(separator: " · "), message].filter { !$0.isEmpty }).joined(separator: " · ")
+        if report.statusSummary == "No file checkpoint for this turn" ||
+            report.failedPaths.isEmpty && report.restoredFileCount == 0 && report.deletedPaths.isEmpty {
+            sendError(replyTo, .invalid_state, combined.isEmpty ? "Nothing to restore" : combined)
+            return
+        }
+        outbox.send(ProtocolV0.InfoEvent(message: combined))
         if !report.failedPaths.isEmpty {
-            sendError(replyTo, .internal, "Checkpoint restore incomplete: \(message)")
+            sendError(replyTo, .internal, "Checkpoint restore incomplete: \(combined)")
             return
         }
         ack(replyTo)
@@ -1010,6 +1166,8 @@ actor Sidecar {
         var liveSnapshot = snapshot
         let emitter = EventEmitter(turnId: turnId, outbox: outbox, displayText: displayText)
         let journal = TurnJournal(projectRoot: snapshot.projectRoot, turnId: turnId)
+        AgentCancellationRegistry.shared.clear(conversationID: snapshot.conversation.id)
+        journal.recordConversationBefore(snapshot.conversation, sessionId: snapshot.id)
         journal.start(
             sessionId: snapshot.id,
             permission: snapshot.permission.rawValue,
@@ -1022,6 +1180,7 @@ actor Sidecar {
         var failure: String?
         do {
             nextConversation = try await execute(
+                turnId: turnId,
                 text: text,
                 imagePaths: imagePaths,
                 snapshot: liveSnapshot,
@@ -1077,9 +1236,13 @@ actor Sidecar {
         if let conversation, session != nil {
             session?.conversation = conversation
         }
+        if let live = session {
+            AgentCancellationRegistry.shared.clear(conversationID: live.conversation.id)
+        }
     }
 
     private func execute(
+        turnId: String,
         text: String,
         imagePaths: [String],
         snapshot: LiveSession,
@@ -1165,6 +1328,7 @@ actor Sidecar {
 
         var config = prepared.config
         config.promptCacheKey = "vc2-\(snapshot.id)"
+        config.checkpointTurnID = UUID(uuidString: turnId)
         config.safePointHandler = { conversation, iteration in
             journal.recordSafePoint(conversation, iteration: iteration)
         }

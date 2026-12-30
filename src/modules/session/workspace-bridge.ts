@@ -3,6 +3,7 @@
 // operations. Structural contract only — main code is never imported here, so tests
 // inject a fake bridge and the renderer degrades cleanly outside Electron.
 import type {
+  Automation,
   BackendConfig,
   BrowserSettings,
   ComputerUseSettings,
@@ -10,7 +11,8 @@ import type {
   MCPServerSpec,
   MemorySettings,
   PermissionRule,
-  ProviderCompatibility
+  ProviderCompatibility,
+  QueuedMessage
 } from '@modules/protocol'
 import type { ModesState } from '@modules/modes'
 import type { TranscriptBlock } from '@modules/transcript'
@@ -61,6 +63,8 @@ export interface WorkspaceSession {
   turns: number
   /** Pinned chats sort to the top of the sidebar. */
   pinned?: boolean
+  /** Durable follow-up queue (newest last); survives reload/restart. */
+  queued?: QueuedMessage[]
 }
 
 export type WorkspaceFontScale = 'small' | 'default' | 'large'
@@ -338,6 +342,7 @@ export interface WorkspaceSearchResult {
   updatedAt: number
   snippet: string
   blockId?: string
+  turnId?: string
 }
 
 export interface WorkspaceAttachment {
@@ -359,6 +364,7 @@ export interface WorkspaceBridge {
   addProject(root: string): Promise<WorkspaceProjectResult>
   updateProject(id: string, patch: { isolateByDefault?: boolean }): Promise<WorkspaceProjectResult>
   removeProject(id: string): Promise<boolean>
+  moveSession?(sessionId: string, projectId: string): Promise<{ ok: boolean; session?: WorkspaceSession; error?: string }>
   putSession(record: WorkspaceSession, conversation?: WorkspaceConversation): Promise<boolean>
   putSessionSync?(record: WorkspaceSession, conversation?: WorkspaceConversation): boolean
   deleteSession(id: string): Promise<boolean>
@@ -387,12 +393,18 @@ export interface WorkspaceBridge {
   readDoc?(root: string, kind: ProjectDocKind): Promise<ProjectDoc>
   writeDoc?(root: string, kind: ProjectDocKind, content: string): Promise<ProjectDoc>
   search?(query: string): Promise<WorkspaceSearchResult[]>
+  listAutomations?(): Promise<Automation[]>
+  saveAutomations?(automations: Automation[]): Promise<boolean>
+  runAutomationNow?(id: string): Promise<{ ok: boolean; runId?: string; error?: string }>
+  completeAutomation?(payload: { id: string; runId?: string; ok: boolean; error?: string }): Promise<boolean>
+  onAutomationDue?(listener: (payload: { automation: Automation; runId: string; sessionId: string }) => void): () => void
   listAgents?(root: string): Promise<ProjectAgent[]>
   writeAgent?(root: string, name: string, content: string): Promise<{ ok: boolean; agent?: ProjectAgent; error?: string }>
   saveAttachment?(root: string, dataUrl: string, name?: string): Promise<{ ok: boolean; path?: string; name?: string; error?: string }>
   createSkill?(root: string, name: string, description?: string): Promise<{ ok: boolean; path?: string; name?: string; error?: string }>
-  terminalStart?(cwd: string): Promise<{ ok: boolean; id?: string; error?: string }>
+  terminalStart?(cwd: string): Promise<{ ok: boolean; id?: string; error?: string; history?: string }>
   terminalInput?(id: string, data: string): Promise<boolean>
+  terminalResize?(id: string, cols: number, rows: number): Promise<boolean>
   terminalStop?(id: string): Promise<boolean>
   onTerminalData?(listener: (id: string, data: string) => void): () => void
   onTerminalExit?(listener: (id: string, code: number | null) => void): () => void

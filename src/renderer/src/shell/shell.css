@@ -1781,6 +1781,19 @@
   min-width: 220px;
 }
 
+.vc-menu__submenu {
+  display: flex;
+  flex-direction: column;
+  margin: 0 0 4px 14px;
+  padding-left: 6px;
+  border-left: var(--vc-hairline-width) solid var(--vc-hairline);
+}
+
+.vc-menu__submenu .vc-menu__item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .vc-sidebar__context-danger {
   color: var(--vc-err);
 }

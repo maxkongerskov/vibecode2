@@ -413,6 +413,8 @@ actor DeskToolPolicy {
                         let result: ToolResult
                         if meta.name == LoadSkillTool.name {
                             result = await EngineSkills.loadTool(arguments: arguments, context: context)
+                        } else if meta.name == ReadSessionContextTool.name {
+                            result = try await DeskSessionContext.execute(arguments: arguments, context: context)
                         } else {
                             let documents = DiagnosticLSP.capture(tool: meta.name, arguments: arguments, context: context)
                             let raw = try await tool.execute(arguments: arguments, context: context)
@@ -429,6 +431,22 @@ actor DeskToolPolicy {
         }
         await installShell()
         await installToolSearch()
+        await installSessionSearch()
+    }
+
+    private func installSessionSearch() async {
+        let registry = ToolRegistry.shared
+        let policy = self
+        await registry.registerDynamicTool(
+            metadata: DeskSessionContext.searchMetadata,
+            executor: { arguments, context in
+                let decision = await policy.decision(tool: DeskSessionContext.searchMetadata, arguments: arguments, context: context)
+                guard decision.allowed else {
+                    throw ToolError.permissionDenied(decision.reason ?? "Denied by VibeCode2 policy")
+                }
+                return try DeskSessionContext.search(arguments: arguments)
+            }
+        )
     }
 
     /// The sidecar already runs inside a Seatbelt profile supplied by main. AgentCore would
@@ -542,13 +560,18 @@ enum DeskShell {
         }
 
         let timeout = TimeInterval(arguments.intOptional("timeoutSeconds") ?? 60)
+        let snapshotRoot = DeskWorkspaceSnapshot.root(for: context)
+        let snapshotBefore = await DeskWorkspaceSnapshot.captureBefore(root: snapshotRoot, context: context)
         let result = ShellRunner.run(
             executable: "/bin/zsh",
             arguments: ["-c", command],
             workingDirectory: cwd,
             timeout: timeout,
-            shouldCancel: { Task.isCancelled }
+            shouldCancel: { Task.isCancelled },
+            cancellationNote: { AgentCancellation.shellNote(for: context.conversationID) }
         )
+        let snapshotAfter = DeskWorkspaceSnapshot.listFiles(root: snapshotRoot)
+        await DeskWorkspaceSnapshot.recordCreated(after: snapshotAfter, before: snapshotBefore, context: context)
         var combined = result.stdout
         if !result.stderr.isEmpty { combined += "\n--- stderr ---\n" + result.stderr }
         if result.exitCode != 0,
@@ -561,7 +584,7 @@ enum DeskShell {
         if GitHubPRStatusPolicy.shouldAnnotateShellCommand(command) {
             body = GitHubPRStatusPolicy.decorateIfMerged(body)
         }
-        let cancelled = result.exitCode == 130 || combined.contains("[cancelled by user")
+        let cancelled = result.exitCode == 130 || AgentCancellation.shellNoteContainsCancelled(combined)
         return ToolResult(content: body, isError: result.exitCode != 0 || cancelled)
     }
 }

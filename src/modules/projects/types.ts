@@ -54,6 +54,14 @@ export interface WorktreeRef {
   createdAt: number
 }
 
+export interface QueuedMessage {
+  id: string
+  text: string
+  createdAt: number
+  displayText?: string
+  images?: string[]
+}
+
 export interface SessionRecord {
   id: string
   title: string
@@ -73,6 +81,8 @@ export interface SessionRecord {
   turns: number
   /** Pinned chats sort to the top of the sidebar. */
   pinned?: boolean
+  /** Durable follow-up queue (newest last); survives reload/restart. */
+  queued?: QueuedMessage[]
 }
 
 export const FONT_SCALES = ['small', 'default', 'large'] as const

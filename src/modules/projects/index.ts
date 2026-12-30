@@ -32,6 +32,7 @@ export {
   type ProjectEngineSettings,
   type ProjectRecord,
   type SessionRecord,
+  type QueuedMessage,
   type WorktreeActionResult,
   type WorktreeFileChange,
   type WorktreeRef,

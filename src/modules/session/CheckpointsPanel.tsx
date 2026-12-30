@@ -83,7 +83,7 @@ export function CheckpointsPanel({ open, controller, onClose }: CheckpointsPanel
       open={open}
       onClose={onClose}
       title="Checkpoints"
-      subtitle="Per-turn file snapshots. Preview the difference against disk, then restore a turn."
+      subtitle="Project-wide per-turn file snapshots. Restore files from a checkpoint; /undo or /rewind also rolls the latest chat turn back."
       width={700}
       footer={
         <div className="vc-checkpoints__foot">
@@ -101,7 +101,7 @@ export function CheckpointsPanel({ open, controller, onClose }: CheckpointsPanel
             disabled={!selected || restoring}
             onClick={() => void restore()}
           >
-            {restoring ? 'Restoring…' : 'Restore this checkpoint'}
+            {restoring ? 'Restoring…' : 'Restore files'}
           </Button>
         </div>
       }

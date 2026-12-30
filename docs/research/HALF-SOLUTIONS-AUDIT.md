@@ -434,3 +434,49 @@ prompt, dropped connection retry, reload, and cancel during pending.
 Items 1, 2, 5, 7, and 9 share one architectural primitive: an explicit, durable
 session-scoped control plane (cause-aware cancellation + inbox + job records) instead of
 renderer/in-memory state. Doing that once would close several findings together.
+
+
+---
+
+## Remediation status — 2026-12-30
+
+All nine findings were implemented in the remediation pass (VibeCode2 `main` + AgentCore
+`1ce1a94` on `agentcore-safe-points`):
+
+1. **Cancellation attribution** — AgentCore `AgentCancellationRegistry` + explicit
+   `user`/`session_closed`/`shutdown`/`interrupted` causes; Sidecar sets cause before
+   cancelling; shell/tool messages and tests distinguish user Stop from session close and
+   shutdown (`AgentCancellationAttributionTests`, sidecar cancellation round-trip).
+2. **Message-aware rewind** — AgentCore accepts host-assigned checkpoint turn IDs;
+   Sidecar records pre-turn conversation boundaries, rewinds the latest turn's files +
+   engine history + transcript via `session.rewound`, snapshots shell/execute_code
+   workspace changes (including created-file tombstones), and saves a pre-restore backup
+   checkpoint so a restore can be undone.
+3. **Folder rebind** — `workspace:session:move`, workspace validation, controller
+   `moveSession`, and Sidebar "Move to folder…" rebind chats to bound projects or private
+   scratch, dropping old worktrees and carrying mode memory.
+4. **Durable automations** — automations live in `automations.json` under the main store,
+   are bound to a chat/project, tick from a main-process scheduler, record bounded run
+   history/outcomes, and `/loop <prompt>` creates a real hourly automation for the active
+   chat.
+5. **Durable background jobs** — Sidecar persists job history/output per chat under
+   `.vibecoder/jobs/`, emits `background.job.completed`, reloads completed/interrupted
+   rows after restart, and the Jobs surface shows persisted output.
+6. **Real terminal** — main runs a persistent Python PTY helper with resize control;
+   TerminalPanel renders with xterm.js, forwards raw keys/resize, replays buffered output
+   on reopen, and keeps the PTY alive when the drawer is hidden.
+7. **Durable multi-item queue** — composes multiple queued follow-ups with stable ids,
+   per-item steer/remove, durable persistence in the session record, and restore on
+   reconnect/relaunch.
+8. **FTS search + cross-chat tools** — main maintains a SQLite FTS5 index (`search.sqlite`)
+   updated on conversation writes/deletes/copies; search returns multiple ranked block
+   hits with turn anchors and the sidebar jumps to the hit turn; Sidecar overrides
+   `read_session_context` against the real workspace store and adds `search_sessions`.
+9. **Idempotent ACP/API admission** — SQLite prompt admission table with first-admission-
+   wins dedupe, shared in-flight waiters, replay of completed results on retry, conflict
+   detection for reused IDs, and startup recovery of orphaned running prompts; API
+   messages accept an `Idempotency-Key`/`messageId`.
+
+Verification: `npm run check` **502/502 tests**, scripted `npm run bench` **35/35**,
+AgentCore `swift test` **1831/1831**, sidecar round-trip **90/90** (included in check),
+Electron smokes `sessions`, `settings`, `permissions` PASS, packaged app + `verify`.

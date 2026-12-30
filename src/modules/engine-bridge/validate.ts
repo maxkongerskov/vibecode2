@@ -532,9 +532,22 @@ function parseCommand(value: Record<string, unknown>): EngineCommand | null {
     case 'checkpoint.list':
       return { type: 'checkpoint.list' }
     case 'checkpoint.restore': {
-      if (value.turnId === undefined) return { type: 'checkpoint.restore' }
-      const turnId = nonEmptyString(value.turnId, 120)
-      return turnId ? { type: 'checkpoint.restore', turnId } : null
+      let turnId: string | undefined
+      if (value.turnId !== undefined) {
+        const parsed = nonEmptyString(value.turnId, 120)
+        if (!parsed) return null
+        turnId = parsed
+      }
+      let rewind: boolean | undefined
+      if (value.rewind !== undefined) {
+        if (typeof value.rewind !== 'boolean') return null
+        if (value.rewind) rewind = true
+      }
+      return {
+        type: 'checkpoint.restore',
+        ...(turnId ? { turnId } : {}),
+        ...(rewind ? { rewind: true } : {})
+      }
     }
     case 'jobs.list':
       return { type: 'jobs.list' }

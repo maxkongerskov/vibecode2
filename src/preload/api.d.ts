@@ -4,6 +4,7 @@
 // code, only the shared protocol types.
 import type {
   ApprovalDecision,
+  Automation,
   BackendConfig,
   BackendKind,
   BrowserSettings,
@@ -14,6 +15,7 @@ import type {
   PatchDecision,
   PermissionRule,
   ProviderCompatibility,
+  QueuedMessage,
   ServerMessage,
   ThinkingEffort
 } from '@modules/protocol'
@@ -53,7 +55,7 @@ export type EngineCommandView = (
   | { type: 'capabilities.inspect' }
   | { type: 'settings.update'; settings: EngineSettings }
   | { type: 'context.compact'; focus?: string }
-  | { type: 'checkpoint.restore' }
+  | { type: 'checkpoint.restore'; turnId?: string; rewind?: boolean }
   | { type: 'jobs.list' }
   | { type: 'jobs.kill'; taskId: string }
   | { type: 'cancel' }
@@ -66,7 +68,7 @@ export interface EngineCommandResultView {
   message?: string
   turnId?: string
   report?: EngineReport
-  jobs?: Array<{ id: string; kind: string; status: string; command: string; outputPreview: string; exitCode?: number; startedAt: string; finishedAt?: string }>
+  jobs?: Array<{ id: string; kind: string; status: string; command: string; outputPreview: string; exitCode?: number; startedAt: string; finishedAt?: string; output?: string }>
 }
 
 export interface ProbedModelView {
@@ -163,6 +165,7 @@ export interface SessionRecordView {
   preview: string
   turns: number
   pinned?: boolean
+  queued?: QueuedMessage[]
 }
 
 export interface AppSettingsView {
@@ -318,6 +321,7 @@ export interface WorkspaceBridge {
   addProject(root: string): Promise<WorkspaceProjectResultView>
   updateProject(id: string, patch: { isolateByDefault?: boolean }): Promise<WorkspaceProjectResultView>
   removeProject(id: string): Promise<boolean>
+  moveSession?(sessionId: string, projectId: string): Promise<{ ok: boolean; session?: SessionRecordView; error?: string }>
   putSession(record: SessionRecordView, conversation?: ConversationView): Promise<boolean>
   /** Synchronous final checkpoint for beforeunload (main writes it before the window closes). */
   putSessionSync?(record: SessionRecordView, conversation?: ConversationView): boolean
@@ -347,12 +351,18 @@ export interface WorkspaceBridge {
   readDoc(root: string, kind: ProjectDocKindView): Promise<ProjectDocView>
   writeDoc(root: string, kind: ProjectDocKindView, content: string): Promise<ProjectDocView>
   search(query: string): Promise<WorkspaceSearchResultView[]>
+  listAutomations?(): Promise<Automation[]>
+  saveAutomations?(automations: Automation[]): Promise<boolean>
+  runAutomationNow?(id: string): Promise<{ ok: boolean; runId?: string; error?: string }>
+  completeAutomation?(payload: { id: string; runId?: string; ok: boolean; error?: string }): Promise<boolean>
+  onAutomationDue?(listener: (payload: { automation: Automation; runId: string; sessionId: string }) => void): () => void
   listAgents(root: string): Promise<ProjectAgentView[]>
   writeAgent(root: string, name: string, content: string): Promise<{ ok: boolean; agent?: ProjectAgentView; error?: string }>
   saveAttachment(root: string, dataUrl: string, name?: string): Promise<{ ok: boolean; path?: string; name?: string; error?: string }>
   createSkill(root: string, name: string, description?: string): Promise<{ ok: boolean; path?: string; name?: string; error?: string }>
-  terminalStart(cwd: string): Promise<{ ok: boolean; id?: string; error?: string }>
+  terminalStart(cwd: string): Promise<{ ok: boolean; id?: string; error?: string; history?: string }>
   terminalInput(id: string, data: string): Promise<boolean>
+  terminalResize?(id: string, cols: number, rows: number): Promise<boolean>
   terminalStop(id: string): Promise<boolean>
   onTerminalData?(listener: (id: string, data: string) => void): () => void
   onTerminalExit?(listener: (id: string, code: number | null) => void): () => void
@@ -512,6 +522,7 @@ export interface WorkspaceSearchResultView {
   updatedAt: number
   snippet: string
   blockId?: string
+  turnId?: string
 }
 
 export interface WorkspaceAttachmentView {

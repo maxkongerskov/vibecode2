@@ -47,6 +47,7 @@ const workspace: WorkspaceBridge = {
   addProject: (root) => ipcRenderer.invoke('workspace:project:add', root),
   updateProject: (id, patch) => ipcRenderer.invoke('workspace:project:update', id, patch),
   removeProject: (id) => ipcRenderer.invoke('workspace:project:remove', id),
+  moveSession: (sessionId, projectId) => ipcRenderer.invoke('workspace:session:move', { sessionId, projectId }),
   putSession: (record, conversation) => ipcRenderer.invoke('workspace:session:put', { record, conversation }),
   putSessionSync: (record, conversation) => ipcRenderer.sendSync('workspace:session:put-sync', { record, conversation }) === true,
   deleteSession: (id) => ipcRenderer.invoke('workspace:session:delete', id),
@@ -75,12 +76,22 @@ const workspace: WorkspaceBridge = {
   readDoc: (root, kind) => ipcRenderer.invoke('workspace:doc:read', root, kind),
   writeDoc: (root, kind, content) => ipcRenderer.invoke('workspace:doc:write', root, kind, content),
   search: (query) => ipcRenderer.invoke('workspace:search', query),
+  listAutomations: () => ipcRenderer.invoke('workspace:automations:list'),
+  saveAutomations: (automations) => ipcRenderer.invoke('workspace:automations:save', automations),
+  runAutomationNow: (id) => ipcRenderer.invoke('workspace:automations:run-now', id),
+  completeAutomation: (payload) => ipcRenderer.invoke('workspace:automations:complete', payload),
+  onAutomationDue: (listener) => {
+    const wrapped = (_event: IpcRendererEvent, payload: { automation: import('@modules/protocol').Automation; runId: string; sessionId: string }) => listener(payload)
+    ipcRenderer.on('workspace:automation:due', wrapped)
+    return () => ipcRenderer.removeListener('workspace:automation:due', wrapped)
+  },
   listAgents: (root) => ipcRenderer.invoke('workspace:agents:list', root),
   writeAgent: (root, name, content) => ipcRenderer.invoke('workspace:agent:write', root, name, content),
   saveAttachment: (root, dataUrl, name) => ipcRenderer.invoke('workspace:save-attachment', root, dataUrl, name),
   createSkill: (root, name, description) => ipcRenderer.invoke('workspace:skill:create', root, name, description),
   terminalStart: (cwd) => ipcRenderer.invoke('workspace:terminal:start', cwd),
   terminalInput: (id, data) => ipcRenderer.invoke('workspace:terminal:input', id, data),
+  terminalResize: (id, cols, rows) => ipcRenderer.invoke('workspace:terminal:resize', id, cols, rows),
   terminalStop: (id) => ipcRenderer.invoke('workspace:terminal:stop', id),
   onTerminalData: (listener) => {
     const wrapped = (_event: IpcRendererEvent, payload: { id: string; data: string }) => listener(payload.id, payload.data)

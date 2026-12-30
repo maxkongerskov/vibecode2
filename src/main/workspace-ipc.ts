@@ -3,7 +3,7 @@
 // operations only ever act on the session record's own checkout under the store's
 // worktrees directory — the renderer passes ids, never paths, for anything git touches.
 import { createHash, randomUUID } from 'node:crypto'
-import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { homedir } from 'node:os'
 import { promisify } from 'node:util'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -58,8 +58,15 @@ import {
   type SessionRecord,
   type WorktreeHandle
 } from '@modules/projects'
+import {
+  automationDue,
+  sanitizeAutomations,
+  type Automation,
+  type AutomationRun
+} from '@modules/protocol'
 import { apiKeyStore, type ApiKeyStore } from './api-keys'
 import { AcpEvents } from './acp-events'
+import { ConversationSearchIndex } from './search-index'
 
 export interface WorkspaceIpcOptions {
   /** Store directory: Electron userData (…/Application Support/VibeCode2) or a smoke temp dir. */
@@ -88,6 +95,7 @@ const CHANNELS = [
   'workspace:project:update',
   'workspace:project:remove',
   'workspace:session:put',
+  'workspace:session:move',
   'workspace:session:delete',
   'workspace:conversation:get',
   'workspace:session:copy',
@@ -114,12 +122,17 @@ const CHANNELS = [
   'workspace:doc:read',
   'workspace:doc:write',
   'workspace:search',
+  'workspace:automations:list',
+  'workspace:automations:save',
+  'workspace:automations:run-now',
+  'workspace:automations:complete',
   'workspace:agents:list',
   'workspace:agent:write',
   'workspace:save-attachment',
   'workspace:skill:create',
   'workspace:terminal:start',
   'workspace:terminal:input',
+  'workspace:terminal:resize',
   'workspace:terminal:stop',
   'workspace:computer-use:probe',
   'workspace:diagnostics',
@@ -137,7 +150,14 @@ function projectIdFor(root: string): string {
 export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc {
   const store = new WorkspaceStore(options.storeDir)
   mkdirSync(join(store.storePath, 'scratch'), { recursive: true })
-  const terminals = new Map<string, ChildProcessWithoutNullStreams>()
+  const searchIndex = new ConversationSearchIndex(store.storePath, store)
+  try {
+    searchIndex.sync(store)
+  } catch {
+    // FTS unavailable or corrupt index: search handler falls back to the linear scan.
+  }
+  type TerminalSession = { id: string; cwd: string; child: ChildProcess; output: string }
+  const terminals = new Map<string, TerminalSession>()
   const attempt = (write: () => void): boolean => {
     try {
       write()
@@ -287,7 +307,7 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     if (!input) return false
     const sessions = store.readSessions()
     const exists = sessions.some((session) => session.id === input.record.id)
-    return attempt(() => {
+    const saved = attempt(() => {
       if (input.record.projectId === 'unbound') {
         const scratch = resolve(join(store.storePath, 'scratch'))
         const root = resolve(input.record.projectRoot)
@@ -305,6 +325,8 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
           : [...sessions, input.record]
       )
     })
+    if (saved && input.conversation) searchIndex.reindexSession(input.record.id)
+    return saved
   }
 
   ipcMain.handle('workspace:session:put', (_event, raw: unknown) => {
@@ -320,6 +342,84 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     event.returnValue = Boolean(input && sessionPutValid(input) && writeSessionPut(input))
   })
 
+  ipcMain.handle('workspace:session:move', async (_event, raw: unknown) => {
+    if (!raw || typeof raw !== 'object') return { ok: false, error: 'Invalid move request.' }
+    const payload = raw as { sessionId?: unknown; projectId?: unknown }
+    const id = sanitizeSessionId(payload.sessionId)
+    const projectId = payload.projectId === 'unbound' ? 'unbound' : sanitizeProjectId(payload.projectId)
+    if (!id || !projectId) return { ok: false, error: 'Choose a valid chat and destination folder.' }
+    const sessions = store.readSessions()
+    const existing = sessions.find((session) => session.id === id)
+    if (!existing) return { ok: false, error: 'No such chat.' }
+    if (existing.projectId === projectId) return { ok: true, session: existing }
+    let projectRoot: string
+    let workdir: string
+    if (projectId === 'unbound') {
+      const scratch = resolve(join(store.storePath, 'scratch'))
+      projectRoot = resolve(scratch, id)
+      workdir = projectRoot
+      mkdirSync(projectRoot, { recursive: true })
+    } else {
+      const project = store.readProjects().find((entry) => entry.id === projectId)
+      if (!project) return { ok: false, error: 'That project folder is no longer bound.' }
+      projectRoot = project.root
+      workdir = project.root
+    }
+    // Drop the old project's worktree before rebinding (best effort; the record is
+    // authoritative and validated before anything is removed).
+    if (existing.worktree) {
+      try {
+        const oldProject = store.readProjects().find((entry) => entry.id === existing.projectId)
+        if (oldProject?.gitRoot) {
+          const oldDir = worktreeDir(store.worktreesRoot, oldProject.id, existing.id)
+          if (
+            resolve(existing.worktree.path) === resolve(oldDir) &&
+            existing.worktree.branch === worktreeBranch(existing.id)
+          ) {
+            await discardWorktree({
+              gitRoot: oldProject.gitRoot,
+              dir: oldDir,
+              branch: existing.worktree.branch,
+              worktreesRoot: store.worktreesRoot,
+              base: existing.worktree.base
+            })
+          }
+        }
+      } catch {
+        // The move still succeeds; the user can discard the old worktree from git.
+      }
+    }
+    const next: SessionRecord = {
+      ...existing,
+      projectId,
+      projectRoot,
+      workdir,
+      worktree: null,
+      updatedAt: Date.now()
+    }
+    // Carry per-folder mode memory when the destination has none yet.
+    const modes = store.readModes()
+    if (modes[existing.projectRoot] !== undefined && modes[projectRoot] === undefined) {
+      store.writeModes({ ...modes, [projectRoot]: modes[existing.projectRoot]! })
+    }
+    if (!attempt(() => store.writeSessions(sessions.map((session) => (session.id === id ? next : session))))) {
+      return { ok: false, error: 'Could not save the moved chat.' }
+    }
+    // Old private scratch folder is no longer referenced; remove it if it is ours.
+    if (existing.projectId === 'unbound') {
+      const scratch = resolve(join(store.storePath, 'scratch'))
+      const oldRoot = resolve(existing.projectRoot)
+      if (oldRoot !== scratch && dirname(oldRoot) === scratch && basename(oldRoot) === id) {
+        try {
+          rmSync(oldRoot, { recursive: true, force: true })
+        } catch {
+          // best effort
+        }
+      }
+    }
+    return { ok: true, session: next }
+  })
+
   ipcMain.handle('workspace:session:delete', (_event, rawId: unknown) => {
     const id = sanitizeSessionId(rawId)
     if (!id) return false
@@ -327,6 +427,7 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     return attempt(() => {
       store.writeSessions(store.readSessions().filter((session) => session.id !== id))
       store.deleteConversation(id)
+      searchIndex.removeSession(id)
       if (record?.projectId === 'unbound') {
         const scratch = resolve(join(store.storePath, 'scratch'))
         const root = resolve(record.projectRoot)
@@ -356,7 +457,9 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     const from = sanitizeSessionId(rawFrom)
     const to = sanitizeSessionId(rawTo)
     if (!from || !to || from === to) return false
-    return store.copyConversation(from, to)
+    const copied = store.copyConversation(from, to)
+    if (copied) searchIndex.reindexSession(to)
+    return copied
   })
 
   ipcMain.handle('workspace:session:clipboard', (_event, rawId: unknown) => {
@@ -568,35 +671,136 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     return { installed: true, path, version, permissions }
   })
 
+  const ptyHelper = String.raw`
+import os, pty, sys, select, fcntl, termios, struct, errno, signal
+master, slave = pty.openpty()
+pid = os.fork()
+if pid == 0:
+    os.close(master)
+    os.setsid()
+    try:
+        fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+    except Exception:
+        pass
+    os.dup2(slave, 0)
+    os.dup2(slave, 1)
+    os.dup2(slave, 2)
+    if slave > 2:
+        os.close(slave)
+    os.execvpe('/bin/zsh', ['/bin/zsh', '-f'], os.environ)
+os.close(slave)
+def terminate(sig, frame):
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except Exception:
+        pass
+    os._exit(0)
+signal.signal(signal.SIGTERM, terminate)
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+for fd in (0, 3):
+    try:
+        os.set_blocking(fd, False)
+    except Exception:
+        pass
+try:
+    os.set_blocking(master, False)
+except Exception:
+    pass
+def set_size(cols, rows):
+    try:
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
+    except Exception:
+        pass
+set_size(int(os.environ.get('COLUMNS', '100')), int(os.environ.get('LINES', '30')))
+ctrl = b''
+while True:
+    try:
+        readable, _, _ = select.select([0, 3, master], [], [], 0.25)
+    except Exception:
+        break
+    if master in readable:
+        try:
+            data = os.read(master, 65536)
+        except OSError as exc:
+            if exc.errno in (errno.EAGAIN, errno.EIO):
+                data = b''
+            else:
+                break
+        if not data:
+            break
+        try:
+            os.write(1, data)
+        except BrokenPipeError:
+            break
+    if 0 in readable:
+        data = os.read(0, 65536)
+        if not data:
+            break
+        try:
+            os.write(master, data)
+        except OSError:
+            pass
+    if 3 in readable:
+        chunk = os.read(3, 4096)
+        if chunk:
+            ctrl += chunk
+        while b'\n' in ctrl:
+            line, ctrl = ctrl.split(b'\n', 1)
+            parts = line.decode('utf-8', 'ignore').strip().split()
+            if len(parts) == 3 and parts[0] == 'R':
+                try:
+                    set_size(int(parts[1]), int(parts[2]))
+                except Exception:
+                    pass
+try:
+    os.kill(pid, signal.SIGTERM)
+except Exception:
+    pass
+try:
+    os.waitpid(pid, 0)
+except Exception:
+    pass
+`
+  const findTerminalByCwd = (cwd: string): TerminalSession | null => {
+    for (const session of terminals.values()) {
+      if (session.cwd === cwd && session.child.exitCode === null && !session.child.killed) return session
+    }
+    return null
+  }
+
   ipcMain.handle('workspace:terminal:start', (event, rawCwd: unknown) => {
     const cwd = commandRoot(rawCwd)
     if (!cwd) return { ok: false, error: 'No project is bound.' }
+    const existing = findTerminalByCwd(cwd)
+    if (existing) return { ok: true, id: existing.id, history: existing.output }
     try {
-      // Use macOS `script` to allocate a pseudo-terminal so interactive tools,
-      // prompts and line editing behave like a real terminal without native deps.
-      const usePty = process.platform === 'darwin' && existsSync('/usr/bin/script')
-      const child = spawn(
-        usePty ? '/usr/bin/script' : '/bin/zsh',
-        usePty ? ['-q', '/dev/null', '/bin/zsh', '-f'] : ['-f'],
-        {
-          cwd,
-          env: { ...process.env, TERM: 'xterm-256color', PS1: '', PROMPT: '' },
-          stdio: ['pipe', 'pipe', 'pipe']
-        }
-      )
+      const useHelper = process.platform === 'darwin' && existsSync('/usr/bin/python3')
+      const child = useHelper
+        ? spawn('/usr/bin/python3', ['-u', '-c', ptyHelper], {
+            cwd,
+            env: { ...process.env, TERM: 'xterm-256color', COLUMNS: '120', LINES: '32' },
+            stdio: ['pipe', 'pipe', 'pipe', 'pipe']
+          })
+        : spawn('/bin/zsh', ['-f'], {
+            cwd,
+            env: { ...process.env, TERM: 'xterm-256color' },
+            stdio: ['pipe', 'pipe', 'pipe']
+          })
       const id = randomUUID()
-      terminals.set(id, child)
+      const session: TerminalSession = { id, cwd, child, output: '' }
+      terminals.set(id, session)
       const send = (data: string): void => {
+        session.output = (session.output + data).slice(-262_144)
         if (!event.sender.isDestroyed()) event.sender.send('workspace:terminal:data', { id, data })
       }
-      child.stdout.on('data', (chunk: Buffer) => send(chunk.toString('utf8')))
-      child.stderr.on('data', (chunk: Buffer) => send(chunk.toString('utf8')))
+      child.stdout?.on('data', (chunk: Buffer) => send(chunk.toString('utf8')))
+      child.stderr?.on('data', (chunk: Buffer) => send(chunk.toString('utf8')))
       child.on('exit', (code) => {
-        terminals.delete(id)
+        if (terminals.get(id) === session) terminals.delete(id)
         if (!event.sender.isDestroyed()) event.sender.send('workspace:terminal:exit', { id, code })
       })
-      child.on('error', (error) => send(`${error.message}\n`))
-      return { ok: true, id }
+      child.on('error', (error) => send(`${error.message}\r\n`))
+      return { ok: true, id, history: '' }
     } catch {
       return { ok: false, error: 'Could not start a shell.' }
     }
@@ -604,18 +808,36 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
 
   ipcMain.handle('workspace:terminal:input', (_event, rawId: unknown, rawData: unknown) => {
     const id = typeof rawId === 'string' ? rawId : ''
-    const child = terminals.get(id)
-    if (!child || !child.stdin.writable || typeof rawData !== 'string' || rawData.length > 20_000) return false
-    child.stdin.write(rawData)
+    const session = terminals.get(id)
+    if (!session?.child.stdin || !session.child.stdin.writable || typeof rawData !== 'string' || rawData.length > 20_000) {
+      return false
+    }
+    session.child.stdin.write(rawData)
     return true
+  })
+
+  ipcMain.handle('workspace:terminal:resize', (_event, rawId: unknown, rawCols: unknown, rawRows: unknown) => {
+    const id = typeof rawId === 'string' ? rawId : ''
+    const session = terminals.get(id)
+    const cols = typeof rawCols === 'number' && Number.isFinite(rawCols) ? Math.max(2, Math.min(500, Math.floor(rawCols))) : 0
+    const rows = typeof rawRows === 'number' && Number.isFinite(rawRows) ? Math.max(1, Math.min(300, Math.floor(rawRows))) : 0
+    if (!session || cols === 0 || rows === 0) return false
+    const control = session.child.stdio[3] as NodeJS.WritableStream | null | undefined
+    if (!control || typeof (control as { write?: unknown }).write !== 'function') return false
+    try {
+      ;(control as NodeJS.WritableStream).write(`R ${cols} ${rows}\n`)
+      return true
+    } catch {
+      return false
+    }
   })
 
   ipcMain.handle('workspace:terminal:stop', (_event, rawId: unknown) => {
     const id = typeof rawId === 'string' ? rawId : ''
-    const child = terminals.get(id)
-    if (!child) return false
+    const session = terminals.get(id)
+    if (!session) return false
     terminals.delete(id)
-    child.kill()
+    session.child.kill('SIGTERM')
     return true
   })
 
@@ -650,7 +872,133 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
 
   ipcMain.handle('workspace:search', (_event, rawQuery: unknown) => {
     const query = typeof rawQuery === 'string' ? rawQuery : ''
+    try {
+      const indexed = searchIndex.search(store, query)
+      if (indexed.length > 0 || query.trim().length >= 2) return indexed
+    } catch {
+      // fall through to the bounded linear scan when FTS is unavailable
+    }
     return searchConversations(store, query)
+  })
+
+  const automationTargetSession = (task: Automation): SessionRecord | null => {
+    if (!task.sessionId) return null
+    const session = store.readSessions().find((entry) => entry.id === task.sessionId)
+    if (!session) return null
+    if (task.projectId && session.projectId !== task.projectId) return null
+    if (task.projectRoot && resolve(session.projectRoot) !== resolve(task.projectRoot)) return null
+    return session
+  }
+
+  const saveAutomationTask = (task: Automation, tasks: Automation[]): void => {
+    store.writeAutomations(tasks.map((entry) => (entry.id === task.id ? task : entry)))
+  }
+
+  const dispatchAutomation = (
+    task: Automation,
+    now: number,
+    dispatchOptions: { manual?: boolean } = {}
+  ): { ok: true; task: Automation; runId: string } | { ok: false; error: string } => {
+    const tasks = store.readAutomations()
+    const index = tasks.findIndex((entry) => entry.id === task.id)
+    if (index < 0) return { ok: false, error: 'No such automation.' }
+    const current = tasks[index]!
+    const target = automationTargetSession(current)
+    const runId = `run-${randomUUID().slice(0, 12)}`
+    const run: AutomationRun = {
+      id: runId,
+      startedAt: now,
+      status: 'running',
+      ...(current.sessionId ? { sessionId: current.sessionId } : {})
+    }
+    let next: Automation = {
+      ...current,
+      lastRunAt: now,
+      runs: [...(current.runs ?? []), run].slice(-30)
+    }
+    if (!target) {
+      // Record the skip once so scheduled runs do not hammer every tick and manual runs
+      // do not leave a permanently "running" history row.
+      next = {
+        ...next,
+        runs: next.runs!.map((entry) =>
+          entry.id === runId
+            ? { ...entry, status: 'skipped' as const, finishedAt: now, error: 'Target chat or project is no longer available.' }
+            : entry
+        )
+      }
+      saveAutomationTask(next, tasks)
+      return { ok: false, error: 'Target chat or project is no longer available.' }
+    }
+    const win = options.getWindow()
+    if (!win || win.isDestroyed()) {
+      // No renderer to run it; leave the task due next time instead of claiming a run.
+      if (dispatchOptions.manual) {
+        return { ok: false, error: 'VibeCode2 window is not open.' }
+      }
+      const restored = tasks[index]!
+      saveAutomationTask(restored, tasks)
+      return { ok: false, error: 'VibeCode2 window is not open.' }
+    }
+    saveAutomationTask(next, tasks)
+    win.webContents.send('workspace:automation:due', { automation: next, runId, sessionId: target.id })
+    return { ok: true, task: next, runId }
+  }
+
+  const tickAutomations = (): void => {
+    const now = Date.now()
+    const tasks = store.readAutomations()
+    for (const task of tasks) {
+      if (automationDue(task, now)) dispatchAutomation(task, now)
+    }
+  }
+  const automationTimer = setInterval(tickAutomations, 10_000)
+  automationTimer.unref?.()
+
+  ipcMain.handle('workspace:automations:list', () => store.readAutomations())
+
+  ipcMain.handle('workspace:automations:save', (_event, raw: unknown) => {
+    const automations = sanitizeAutomations(raw)
+    if (!automations) return false
+    return attempt(() => store.writeAutomations(automations))
+  })
+
+  ipcMain.handle('workspace:automations:run-now', (_event, rawId: unknown) => {
+    const id = typeof rawId === 'string' ? rawId.trim() : ''
+    if (!id) return { ok: false, error: 'Invalid automation.' }
+    const task = store.readAutomations().find((entry) => entry.id === id)
+    if (!task) return { ok: false, error: 'No such automation.' }
+    const result = dispatchAutomation(task, Date.now(), { manual: true })
+    return result.ok ? { ok: true, runId: result.runId } : result
+  })
+
+  ipcMain.handle('workspace:automations:complete', (_event, raw: unknown) => {
+    if (!raw || typeof raw !== 'object') return false
+    const payload = raw as { id?: unknown; runId?: unknown; ok?: unknown; error?: unknown }
+    const id = typeof payload.id === 'string' ? payload.id : ''
+    const runId = typeof payload.runId === 'string' ? payload.runId : ''
+    if (!id) return false
+    const tasks = store.readAutomations()
+    const task = tasks.find((entry) => entry.id === id)
+    if (!task) return false
+    const finishedAt = Date.now()
+    const runs = [...(task.runs ?? [])]
+    const target = runId
+      ? runs.findIndex((entry) => entry.id === runId)
+      : runs.map((entry) => entry.status).lastIndexOf('running')
+    if (target >= 0) {
+      const current = runs[target]!
+      runs[target] = {
+        ...current,
+        finishedAt,
+        status: payload.ok === true ? 'completed' : 'failed',
+        ...(payload.ok === true
+          ? {}
+          : { error: typeof payload.error === 'string' && payload.error ? payload.error.slice(0, 300) : 'Could not send the automation prompt.' })
+      }
+    }
+    const updated: Automation = { ...task, runs: runs.slice(-30) }
+    return attempt(() => store.writeAutomations(tasks.map((entry) => (entry.id === id ? updated : entry))))
   })
 
   ipcMain.handle('workspace:doc:read', async (_event, rawRoot: unknown, rawKind: unknown) => {
@@ -720,7 +1068,9 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
       return store.readSettings().allowCloudProviders === true
     },
     dispose() {
-      for (const child of terminals.values()) child.kill()
+      clearInterval(automationTimer)
+      searchIndex.close()
+      for (const session of terminals.values()) session.child.kill('SIGTERM')
       terminals.clear()
       for (const channel of CHANNELS) ipcMain.removeHandler(channel)
       for (const channel of SYNC_CHANNELS) ipcMain.removeAllListeners(channel)

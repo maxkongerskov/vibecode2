@@ -156,6 +156,7 @@ export class EngineHost {
           env: {
             ...process.env,
             VIBECODE2_ENGINE_HOME: `${storeDir}/engine`,
+            VIBECODE2_STORE_DIR: storeDir,
             CFFIXED_USER_HOME: `${storeDir}/engine`,
             VIBECODER_SHELL_SEATBELT: '0',
             VIBECODE2_SESSION_SANDBOX: '0',

@@ -223,6 +223,37 @@ export function sanitizeSessionRecord(raw: unknown): SessionRecord | null {
   if (typeof raw.preview !== 'string' || raw.preview.length > 400) return null
   if (!isFiniteNumber(raw.turns) || raw.turns < 0 || raw.turns > 1_000_000 || !Number.isInteger(raw.turns)) return null
   if (raw.pinned !== undefined && typeof raw.pinned !== 'boolean') return null
+  let queued: SessionRecord['queued']
+  if (raw.queued !== undefined) {
+    if (!Array.isArray(raw.queued) || raw.queued.length > 50) return null
+    const items: NonNullable<SessionRecord['queued']> = []
+    for (const entry of raw.queued) {
+      if (!isRecord(entry)) return null
+      const qid = trimmedString(entry.id, 120)
+      const text = trimmedString(entry.text, 64_000)
+      if (!qid || !text || !isFiniteNumber(entry.createdAt)) return null
+      const displayText = entry.displayText === undefined ? undefined : trimmedString(entry.displayText, 64_000)
+      if (entry.displayText !== undefined && !displayText) return null
+      let images: string[] | undefined
+      if (entry.images !== undefined) {
+        if (!Array.isArray(entry.images) || entry.images.length > 8) return null
+        images = []
+        for (const image of entry.images) {
+          const safe = trimmedString(image, 1000)
+          if (!safe) return null
+          images.push(safe)
+        }
+      }
+      items.push({
+        id: qid,
+        text,
+        createdAt: entry.createdAt,
+        ...(displayText ? { displayText } : {}),
+        ...(images && images.length > 0 ? { images } : {})
+      })
+    }
+    if (items.length > 0) queued = items
+  }
   return {
     id,
     title,
@@ -237,7 +268,8 @@ export function sanitizeSessionRecord(raw: unknown): SessionRecord | null {
     updatedAt: raw.updatedAt,
     preview: raw.preview,
     turns: raw.turns,
-    pinned: raw.pinned === true
+    pinned: raw.pinned === true,
+    ...(queued ? { queued } : {})
   }
 }
 

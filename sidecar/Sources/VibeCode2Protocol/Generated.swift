@@ -442,8 +442,9 @@ public enum ProtocolV0 {
         public var exitCode: Int?
         public var startedAt: String
         public var finishedAt: String?
+        public var output: String?
 
-        public init(id: String, kind: String, status: String, command: String, outputPreview: String, exitCode: Int? = nil, startedAt: String, finishedAt: String? = nil) {
+        public init(id: String, kind: String, status: String, command: String, outputPreview: String, exitCode: Int? = nil, startedAt: String, finishedAt: String? = nil, output: String? = nil) {
             self.id = id
             self.kind = kind
             self.status = status
@@ -452,6 +453,7 @@ public enum ProtocolV0 {
             self.exitCode = exitCode
             self.startedAt = startedAt
             self.finishedAt = finishedAt
+            self.output = output
         }
     }
 
@@ -713,11 +715,13 @@ public enum ProtocolV0 {
         public var id: Int?
         public var sessionId: String
         public var turnId: String?
+        public var rewind: Bool?
 
-        public init(id: Int? = nil, sessionId: String, turnId: String? = nil) {
+        public init(id: Int? = nil, sessionId: String, turnId: String? = nil, rewind: Bool? = nil) {
             self.id = id
             self.sessionId = sessionId
             self.turnId = turnId
+            self.rewind = rewind
         }
     }
 
@@ -1238,6 +1242,17 @@ public enum ProtocolV0 {
         public var messages: String
 
         public init(messages: String) {
+            self.messages = messages
+        }
+    }
+
+    public struct SessionRewoundEvent: Codable, Sendable, Equatable {
+        public var type: String = "session.rewound"
+        public var turnId: String
+        public var messages: String
+
+        public init(turnId: String, messages: String) {
+            self.turnId = turnId
             self.messages = messages
         }
     }

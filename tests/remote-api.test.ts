@@ -662,4 +662,76 @@ describe('local remote API', () => {
     ipc.dispose()
   })
 
+
+  it('admits ACP/API prompts idempotently: retries do not duplicate turns and completed results replay', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibecode2-idempotent-'))
+    dirs.push(dir)
+    const { registerRemoteIpc } = await import('../src/main/remote-ipc')
+    const messages: Array<{ id: string; text: string }> = []
+    const win = {
+      isDestroyed: () => false,
+      webContents: { send: (channel: string, payload: { id: string; text: string }) => { if (channel === 'workspace:remote:message') messages.push(payload) } }
+    }
+    const ipc = registerRemoteIpc({ storeDir: dir, getWindow: () => win as never })
+    const port = await freePort()
+    const token = 'idempotent-token-0123456789'
+    handlers.get('remote:configure')!({} as never, { enabled: true, port, token })
+    let running = false
+    for (let attempt = 0; attempt < 40 && !running; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      running = Boolean((handlers.get('remote:status')!({} as never) as { running: boolean }).running)
+    }
+    expect(running).toBe(true)
+    const apiPost = (body: unknown, key: string) =>
+      fetch(`http://127.0.0.1:${port}/api/message`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, 'idempotency-key': key },
+        body: JSON.stringify(body)
+      })
+    const firstApi = await apiPost({ text: 'idempotent api message' }, 'api-key-1')
+    const secondApi = await apiPost({ text: 'idempotent api message' }, 'api-key-1')
+    expect(firstApi.status).toBe(202)
+    expect(secondApi.status).toBe(202)
+    expect(await secondApi.json()).toMatchObject({ ok: true, duplicate: true })
+    expect(messages.filter((entry) => entry.text === 'idempotent api message')).toHaveLength(1)
+
+    const call = (body: unknown) =>
+      fetch(`http://127.0.0.1:${port}/acp`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify(body)
+      })
+    const prompt = (rpcId: number, messageId: string, text = 'acp idempotent') =>
+      call({
+        jsonrpc: '2.0',
+        id: rpcId,
+        method: 'session/prompt',
+        params: { sessionId: 'vibecode2-active', messageId, prompt: [{ type: 'text', text }] }
+      })
+    const first = prompt(10, 'acp-key-1')
+    const started = Date.now()
+    while (!messages.some((entry) => entry.text === 'acp idempotent') && Date.now() - started < 2000) {
+      await new Promise((resolve) => setTimeout(resolve, 15))
+    }
+    expect(messages.filter((entry) => entry.text === 'acp idempotent')).toHaveLength(1)
+    const duplicateWhileRunning = prompt(11, 'acp-key-1')
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(messages.filter((entry) => entry.text === 'acp idempotent')).toHaveLength(1)
+    const message = messages.find((entry) => entry.text === 'acp idempotent')!
+    await handlers.get('remote:reply')!({} as never, message.id, 'idempotent reply')
+    const firstJson = await (await first).json()
+    const duplicateJson = await (await duplicateWhileRunning).json()
+    expect(firstJson).toMatchObject({ id: 10, result: { stopReason: 'end_turn', _meta: { text: 'idempotent reply' } } })
+    expect(duplicateJson).toMatchObject({ id: 11, result: { stopReason: 'end_turn', _meta: { text: 'idempotent reply' } } })
+    const replay = await prompt(12, 'acp-key-1')
+    expect(await replay.json()).toMatchObject({
+      id: 12,
+      result: { stopReason: 'end_turn', _meta: { text: 'idempotent reply' } }
+    })
+    expect(messages.filter((entry) => entry.text === 'acp idempotent')).toHaveLength(1)
+    const conflict = await prompt(13, 'acp-key-1', 'different text with same id')
+    expect(await conflict.json()).toMatchObject({ id: 13, error: { code: -32000 } })
+    handlers.get('remote:configure')!({} as never, { enabled: false })
+    ipc.dispose()
+  })
 })

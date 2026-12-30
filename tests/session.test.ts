@@ -446,7 +446,7 @@ describe('DeskController turns', () => {
     controller.dispose()
   })
 
-  it('queues one follow-up while busy, rejects a second, and drains it after turn.finished', async () => {
+  it('queues multiple follow-ups while busy, keeps ids, removes one, and drains in order', async () => {
     const bridge = new FakeBridge()
     const controller = makeController(bridge)
     await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
@@ -454,17 +454,71 @@ describe('DeskController turns', () => {
     await controller.send('first')
     bridge.emit(event('turn.started', { turnId: 'turn-1' }))
     expect(await controller.send('second')).toEqual({ ok: true, queued: true })
-    expect(await controller.send('third')).toEqual({ ok: false, error: 'A follow-up is already queued' })
+    expect(await controller.send('third')).toEqual({ ok: true, queued: true })
+    expect(await controller.send('fourth')).toEqual({ ok: true, queued: true })
     expect(controller.getSnapshot().queued).toBe('second')
+    expect(controller.getSnapshot().queue.map((item) => item.text)).toEqual(['second', 'third', 'fourth'])
     expect(bridge.ofType('user.message')).toHaveLength(1)
 
+    const thirdId = controller.getSnapshot().queue.find((item) => item.text === 'third')!.id
+    controller.removeQueued(thirdId)
+    expect(controller.getSnapshot().queue.map((item) => item.text)).toEqual(['second', 'fourth'])
+
     bridge.emit(event('turn.finished', { reason: 'stop' }))
+    expect(controller.getSnapshot().queued).toBe('fourth')
+    const sentTexts = (): string[] =>
+      bridge.ofType('user.message').map((command) => (command.type === 'user.message' ? command.text : ''))
+    expect(sentTexts()).toEqual(['first', 'second'])
+    bridge.emit(event('turn.finished', { reason: 'stop' }))
+    expect(sentTexts()).toEqual(['first', 'second', 'fourth'])
+    expect(controller.getSnapshot().queue).toEqual([])
     expect(controller.getSnapshot().queued).toBeNull()
-    expect(bridge.ofType('user.message')).toEqual([
-      { type: 'user.message', text: 'first' },
-      { type: 'user.message', text: 'second' }
-    ])
     expect(controller.getSnapshot().instrument.phase).toBe('sending')
+    controller.dispose()
+  })
+
+  it('restores a durable queue from the session record', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    await controller.connect({
+      projectRoot: PROJECT,
+      backend: CUSTOM,
+      resetModes: true,
+      restoreQueue: [{ id: 'q-restored', text: 'queued while away', createdAt: 123 }]
+    })
+    expect(controller.getSnapshot().queued).toBe('queued while away')
+    expect(controller.getSnapshot().queue).toEqual([{ id: 'q-restored', text: 'queued while away', createdAt: 123 }])
+    controller.dispose()
+  })
+
+  it('session.rewound removes that turn from the transcript and restores engine history', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    await controller.send('first')
+    bridge.emit(
+      event('turn.started', { turnId: 'turn-1' }),
+      event('message.user', { id: 'u1', content: 'first', timestamp: '2026-01-01T00:00:00Z' }),
+      event('message.assistant', { id: 'a1', content: 'done', toolCalls: [], timestamp: '2026-01-01T00:00:01Z' }),
+      event('turn.finished', { reason: 'stop' })
+    )
+    expect(controller.getSnapshot().transcript.blocks.some((block) => block.turnId === 'turn-1')).toBe(true)
+    bridge.emit(event('session.rewound', { turnId: 'turn-1', messages: '[{"role":"user","content":"before"}]' }))
+    expect(controller.getSnapshot().transcript.blocks).toEqual([])
+    expect(controller.getSnapshot().engineHistory).toBe('[{"role":"user","content":"before"}]')
+    controller.dispose()
+  })
+
+  it('sends rewind=true for /undo-style checkpoint restore and omits it for file-only panel restore', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    expect(await controller.restoreCheckpoint(undefined, true)).toBe(true)
+    expect(await controller.restoreCheckpoint('cp-1')).toBe(true)
+    expect(bridge.ofType('checkpoint.restore')).toEqual([
+      { type: 'checkpoint.restore', rewind: true },
+      { type: 'checkpoint.restore', turnId: 'cp-1' }
+    ])
     controller.dispose()
   })
 

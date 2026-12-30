@@ -1931,10 +1931,15 @@ describe('sidecar security layers', () => {
         { type: 'checkpoint.list', id: 5, sessionId: SESSION },
         (m) => m.type === 'checkpoints' && m.replyTo === 5
       )
-      expect(restored).toMatchObject({
-        type: 'checkpoints',
-        checkpoints: [{ id: turnId, restored: true, files: [{ changed: false }] }]
-      })
+      expect(restored).toMatchObject({ type: 'checkpoints' })
+      const restoredList = (restored as Extract<ServerMessage, { type: 'checkpoints' }>).checkpoints
+      expect(restoredList).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: turnId, restored: true, files: [expect.objectContaining({ changed: false })] })
+        ])
+      )
+      // The pre-restore state was saved as a fresh checkpoint so the restore can be undone.
+      expect(restoredList.some((entry) => entry.id !== turnId)).toBe(true)
       await closeSession(client, 6)
     } finally {
       await scenario.finish()
@@ -1980,7 +1985,11 @@ describe('sidecar security layers', () => {
         { type: 'checkpoint.list', id: 5, sessionId: SESSION },
         (m) => m.type === 'checkpoints' && m.replyTo === 5
       )
-      expect(listed).toMatchObject({ type: 'checkpoints', checkpoints: [{ id: turnId, restored: false }] })
+      expect(listed).toMatchObject({ type: 'checkpoints' })
+      const listedRows = (listed as Extract<ServerMessage, { type: 'checkpoints' }>).checkpoints
+      expect(listedRows).toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: turnId, restored: false })])
+      )
       await closeSession(client, 6)
     } finally {
       await scenario.finish()
@@ -3265,6 +3274,167 @@ describe('Unsloth-style permission modes', () => {
     } finally {
       rmSync(outside, { force: true })
       await scenario.finish()
+    }
+  })
+})
+
+
+describe('half-solutions remediation', () => {
+  it('attributes user cancel vs session-close cancellation distinctly', async () => {
+    const script: MockReply[] = [
+      { chunks: [{ toolCall: { id: 'sleep', name: 'run_shell', arguments: JSON.stringify({ command: 'sleep 5', timeoutSeconds: 20 }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'done' }, { finish: 'stop' }] }
+    ]
+    const userScenario = await startScenario(script, 'yolo')
+    try {
+      userScenario.client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'run long shell' })
+      await userScenario.client.next((m) => m.type === 'tool.started' && m.name === 'run_shell')
+      userScenario.client.send({ type: 'cancel', id: 4, sessionId: SESSION })
+      await userScenario.client.next((m) => m.type === 'turn.finished')
+      const result = userScenario.client.transcript.find((m) => m.type === 'tool.result')
+      expect(result).toBeDefined()
+      expect(JSON.stringify(result)).toMatch(/cancelled by user/i)
+    } finally {
+      await userScenario.finish()
+    }
+    const closeScenario = await startScenario(script, 'yolo')
+    try {
+      closeScenario.client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'run long shell' })
+      await closeScenario.client.next((m) => m.type === 'tool.started' && m.name === 'run_shell')
+      const ack = closeScenario.client.request(
+        { type: 'session.close', id: 4, sessionId: SESSION },
+        (m) => m.type === 'ack' && m.replyTo === 4
+      )
+      await ack
+      const result = closeScenario.client.transcript.find((m) => m.type === 'tool.result')
+      expect(result).toBeDefined()
+      const text = JSON.stringify(result)
+      expect(text).toMatch(/session closed/i)
+      expect(text).not.toMatch(/cancelled by user/i)
+    } finally {
+      await closeScenario.finish()
+    }
+  })
+
+  it('rewinds the latest turn: files restore, created files are removed, and history rolls back', async () => {
+    const shell = (id: string, command: string): MockReply => ({
+      chunks: [{ toolCall: { id, name: 'run_shell', arguments: JSON.stringify({ command }) } }, { finish: 'tool_calls' }]
+    })
+    const scenario = await startScenario([
+      shell('w1', 'printf one > a.txt'),
+      { chunks: [{ content: 'first done' }, { finish: 'stop' }] },
+      shell('w2', 'printf two > b.txt'),
+      { chunks: [{ content: 'second done' }, { finish: 'stop' }] }
+    ], 'yolo')
+    try {
+      const { client } = scenario
+      client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'create a' })
+      await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 3)
+      await client.next((m) => m.type === 'turn.finished')
+      client.send({ type: 'user.message', id: 4, sessionId: SESSION, text: 'create b' })
+      await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 4)
+      await client.next((m) => m.type === 'turn.finished')
+      expect(existsSync(join(scenario.projectRoot, 'a.txt'))).toBe(true)
+      expect(existsSync(join(scenario.projectRoot, 'b.txt'))).toBe(true)
+      const turnIds = client.transcript.filter((m) => m.type === 'turn.started').map((m) => (m as { turnId: string }).turnId)
+      const secondTurn = turnIds[1]!
+      client.send({ type: 'checkpoint.restore', id: 5, sessionId: SESSION, rewind: true })
+      const rewound = await client.next((m) => m.type === 'session.rewound')
+      expect(rewound).toMatchObject({ type: 'session.rewound', turnId: secondTurn })
+      expect(JSON.stringify(rewound)).not.toContain('create b')
+      await client.next((m) => m.type === 'ack' && m.replyTo === 5)
+      expect(existsSync(join(scenario.projectRoot, 'a.txt'))).toBe(true)
+      expect(existsSync(join(scenario.projectRoot, 'b.txt'))).toBe(false)
+      const listed = await client.request(
+        { type: 'checkpoint.list', id: 6, sessionId: SESSION },
+        (m) => m.type === 'checkpoints' && m.replyTo === 6
+      )
+      expect(listed).toMatchObject({ type: 'checkpoints' })
+      await closeSession(client, 7)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('keeps completed background jobs with output after the chat is reopened', async () => {
+    const scenario = await startScenario([
+      { chunks: [{ toolCall: { id: 'bg1', name: 'run_shell', arguments: JSON.stringify({ command: 'printf hi; sleep 0.2', background: true }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'started job' }, { finish: 'stop' }] },
+      { chunks: [{ content: 'second session' }, { finish: 'stop' }] }
+    ], 'yolo')
+    try {
+      const { client, mock } = scenario
+      client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'start bg' })
+      await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 3)
+      await client.next((m) => m.type === 'turn.finished')
+      const completed = await client.next((m) => m.type === 'background.job.completed', 10_000)
+      expect(completed).toMatchObject({ type: 'background.job.completed', status: 'completed' })
+      const jobs = await client.request(
+        { type: 'jobs.list', id: 4, sessionId: SESSION },
+        (m) => m.type === 'jobs' && m.replyTo === 4
+      )
+      const rows = (jobs as Extract<ServerMessage, { type: 'jobs' }>).jobs
+      expect(rows).toEqual(expect.arrayContaining([expect.objectContaining({ status: 'completed', kind: 'shell' })]))
+      expect(rows[0]?.output ?? '').toContain('hi')
+      await closeSession(client, 5)
+      // Reopen the same project/session in a new session lifecycle; durable history reloads.
+      const started = await client.request(
+        {
+          type: 'session.start', id: 6, sessionId: SESSION, projectRoot: scenario.projectRoot,
+          backend: { kind: 'custom', baseURL: mock.url }, model: { id: 'mock-model' }, permission: 'yolo'
+        },
+        (m) => m.type === 'session.started' && m.replyTo === 6
+      )
+      expect(started).toMatchObject({ type: 'session.started' })
+      const reopened = await client.request(
+        { type: 'jobs.list', id: 7, sessionId: SESSION },
+        (m) => m.type === 'jobs' && m.replyTo === 7
+      )
+      const reopenedRows = (reopened as Extract<ServerMessage, { type: 'jobs' }>).jobs
+      expect(reopenedRows).toEqual(expect.arrayContaining([expect.objectContaining({ status: 'completed' })]))
+      expect(reopenedRows.some((job) => (job.output ?? '').includes('hi'))).toBe(true)
+      await closeSession(client, 8)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('read_session_context reads VibeCode2 workspace conversations instead of the empty engine store', async () => {
+    const storeDir = mkdtempSync(join(tmpdir(), 'vibecode2-context-store-'))
+    writeFileSync(join(storeDir, 'sessions.json'), JSON.stringify({
+      version: 1,
+      sessions: [{ id: '11111111-1111-4111-8111-111111111111', title: 'Prior chat', projectRoot: '/tmp', workdir: '/tmp', updatedAt: 1 }]
+    }))
+    mkdirSync(join(storeDir, 'conversations'), { recursive: true })
+    writeFileSync(join(storeDir, 'conversations', '11111111-1111-4111-8111-111111111111.json'), JSON.stringify({
+      version: 1,
+      id: '11111111-1111-4111-8111-111111111111',
+      savedAt: 1,
+      blocks: [
+        { id: 'b1', kind: 'user', turnId: 't1', content: 'Please remember the SECRET_NEEDLE value for the prior run.' },
+        { id: 'b2', kind: 'assistant', turnId: 't1', content: 'The SECRET_NEEDLE value is 42.' }
+      ]
+    }))
+    const scenario = await startScenario([
+      { chunks: [{ toolCall: { id: 'search1', name: 'search_sessions', arguments: JSON.stringify({ query: 'SECRET_NEEDLE', limit: 5 }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ toolCall: { id: 'ctx1', name: 'read_session_context', arguments: JSON.stringify({ sessionId: '11111111', query: 'SECRET_NEEDLE', strategy: 'relevant' }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Found the prior context.' }, { finish: 'stop' }] }
+    ], 'yolo', undefined, { extraEnv: { VIBECODE2_STORE_DIR: storeDir } })
+    try {
+      const { client } = scenario
+      client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'What was the prior value?' })
+      await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 3)
+      await client.next((m) => m.type === 'turn.finished')
+      const results = client.transcript.filter((m) => m.type === 'tool.result')
+      expect(results).toHaveLength(2)
+      expect(JSON.stringify(results[0])).toContain('Prior chat')
+      expect(JSON.stringify(results[0])).toContain('SECRET_NEEDLE')
+      expect(JSON.stringify(results[1])).toContain('SECRET_NEEDLE')
+      expect(JSON.stringify(results[1])).toContain('42')
+      await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
+      rmSync(storeDir, { recursive: true, force: true })
     }
   })
 })

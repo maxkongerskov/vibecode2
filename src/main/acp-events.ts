@@ -25,8 +25,95 @@ export class AcpEvents {
       PRIMARY KEY(session, cursor)) WITHOUT ROWID`)
     db.exec(`CREATE TABLE IF NOT EXISTS session_meta (
       session TEXT PRIMARY KEY, prunedThrough INTEGER NOT NULL)`)
+    db.exec(`CREATE TABLE IF NOT EXISTS prompts (
+      key TEXT PRIMARY KEY,
+      session TEXT NOT NULL,
+      message_id TEXT NOT NULL,
+      text TEXT NOT NULL,
+      status TEXT NOT NULL,
+      result TEXT,
+      error TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL)`)
     this.database = db
     return db
+  }
+
+  /** Called once by the server owner at startup: prompts left running by a dead process
+   *  are failed rather than re-executed when a client retries the same id. */
+  recoverInFlightPrompts(): void {
+    this.db()
+      .prepare(`UPDATE prompts SET status = 'failed', error = ?, updated_at = ? WHERE status = 'running'`)
+      .run('VibeCode2 restarted before this prompt finished.', Date.now())
+  }
+
+  /** Idempotent prompt admission: first admission starts work; retries never duplicate it. */
+  admitPrompt(input: {
+    key: string
+    session: string
+    messageId: string
+    text: string
+  }): {
+    duplicate: boolean
+    status: 'running' | 'completed' | 'failed'
+    result?: unknown
+    error?: string
+    conflict?: boolean
+  } {
+    const db = this.db()
+    const existing = db
+      .prepare('SELECT text, status, result, error FROM prompts WHERE key = ?')
+      .get(input.key) as { text: string; status: string; result: string | null; error: string | null } | undefined
+    if (existing) {
+      if (existing.text !== input.text) {
+        return { duplicate: true, status: 'failed', error: 'The same message id was reused for different prompt text.', conflict: true }
+      }
+      let result: unknown
+      try {
+        result = existing.result ? JSON.parse(existing.result) : undefined
+      } catch {
+        result = undefined
+      }
+      return {
+        duplicate: true,
+        status: existing.status as 'running' | 'completed' | 'failed',
+        ...(result !== undefined ? { result } : {}),
+        ...(existing.error ? { error: existing.error } : {})
+      }
+    }
+    const now = Date.now()
+    db.prepare(
+      `INSERT INTO prompts(key, session, message_id, text, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'running', ?, ?)`
+    ).run(input.key, input.session, input.messageId, input.text, now, now)
+    return { duplicate: false, status: 'running' }
+  }
+
+  finishPrompt(key: string, outcome: { status: 'completed' | 'failed'; result?: unknown; error?: string }): void {
+    const db = this.db()
+    db.prepare(
+      `UPDATE prompts SET status = ?, result = ?, error = ?, updated_at = ? WHERE key = ?`
+    ).run(
+      outcome.status,
+      outcome.result === undefined ? null : JSON.stringify(outcome.result),
+      outcome.error ?? null,
+      Date.now(),
+      key
+    )
+  }
+
+  prompt(key: string): { status: string; result?: unknown; error?: string } | undefined {
+    const row = this.db()
+      .prepare('SELECT status, result, error FROM prompts WHERE key = ?')
+      .get(key) as { status: string; result: string | null; error: string | null } | undefined
+    if (!row) return undefined
+    let result: unknown
+    try {
+      result = row.result ? JSON.parse(row.result) : undefined
+    } catch {
+      result = undefined
+    }
+    return { status: row.status, ...(result !== undefined ? { result } : {}), ...(row.error ? { error: row.error } : {}) }
   }
 
   append(session: string, update: Record<string, unknown>): number {
@@ -76,6 +163,7 @@ export class AcpEvents {
     const db = this.db()
     db.prepare('DELETE FROM events WHERE session=?').run(session)
     db.prepare('DELETE FROM session_meta WHERE session=?').run(session)
+    db.prepare('DELETE FROM prompts WHERE session=?').run(session)
   }
 
   close(): void { this.database?.close(); this.database = undefined }

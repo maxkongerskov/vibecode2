@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { automationDue, formatAutomationTime, parseTimeOfDay, scheduleLabel, type Automation } from '@modules/session'
+import { automationDue, formatAutomationTime, parseTimeOfDay, sanitizeAutomations, scheduleLabel, type Automation } from '@modules/session'
 
 const base: Automation = {
   id: 'a1',
@@ -35,5 +35,36 @@ describe('local automations', () => {
     const task: Automation = { ...base, frequency: 'hourly', lastRunAt: new Date('2026-12-29T09:30:00').getTime() }
     expect(automationDue(task, new Date('2026-12-29T09:45:00').getTime())).toBe(false)
     expect(automationDue(task, new Date('2026-12-29T10:00:00').getTime())).toBe(true)
+  })
+})
+
+
+describe('durable automation records', () => {
+  it('supports interval schedules and validates target-bound records', () => {
+    const task: Automation = {
+      ...base,
+      frequency: 'every',
+      everyMinutes: 15,
+      lastRunAt: 0,
+      sessionId: 's-1',
+      projectId: 'p-1',
+      projectRoot: '/tmp/project'
+    }
+    expect(scheduleLabel(task)).toBe('Every 15 minutes')
+    expect(automationDue(task, 14 * 60_000)).toBe(false)
+    expect(automationDue(task, 15 * 60_000)).toBe(true)
+    const sanitized = sanitizeAutomations([
+      { ...task, runs: [{ id: 'r1', startedAt: 1, status: 'completed' }] }
+    ])
+    expect(sanitized?.[0]).toMatchObject({
+      id: 'a1',
+      frequency: 'every',
+      everyMinutes: 15,
+      sessionId: 's-1',
+      projectId: 'p-1',
+      runs: [{ id: 'r1', status: 'completed' }]
+    })
+    expect(sanitizeAutomations([{ ...base, id: '' }])).toBeNull()
+    expect(sanitizeAutomations([{ ...base, frequency: 'cron' }])).toBeNull()
   })
 })

@@ -241,7 +241,8 @@
       "outputPreview": "string",
       "exitCode?": "int",
       "startedAt": "string",
-      "finishedAt?": "string"
+      "finishedAt?": "string",
+      "output?": "string"
     },
     "CheckpointFileInfo": {
       "path": "string",
@@ -374,10 +375,11 @@
       }
     },
     "checkpoint.restore": {
-      "note": "Restore files from a specific turn checkpoint, or the latest unrestored per-turn checkpoint when turnId is omitted. Emits an info event with restored/removed paths, then acks.",
+      "note": "Restore files from a specific turn checkpoint, or the latest unrestored per-turn checkpoint when turnId is omitted. With rewind=true the latest completed turn also rolls the engine conversation back to its pre-turn snapshot and emits session.rewound. Emits an info event with restored/removed paths, then acks.",
       "fields": {
         "sessionId": "string",
-        "turnId?": "string"
+        "turnId?": "string",
+        "rewind?": "bool"
       }
     },
     "context.compact": {
@@ -669,6 +671,13 @@
     "session.history": {
       "note": "Exact engine message history after a turn. messages is the JSON-encoded AgentCore ChatMessage array, including tool calls and tool results; the desk stores it beside the rendered transcript and sends it back as session.start.history on relaunch.",
       "fields": {
+        "messages": "string"
+      }
+    },
+    "session.rewound": {
+      "note": "The latest turn was rewound: its transcript blocks should be removed and the exact engine history restored to the pre-turn snapshot.",
+      "fields": {
+        "turnId": "string",
         "messages": "string"
       }
     }

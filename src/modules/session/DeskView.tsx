@@ -6,7 +6,7 @@
 // transcript; the legacy #/desk gate route still builds its own controller.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import type { BackendConfig, BackendKind, EngineReport, EngineSettings, PermissionRule, ProviderCompatibility,
-  EventMessage
+  EventMessage, QueuedMessage
 } from '@modules/protocol'
 import { Badge, Icon } from '@modules/design-system'
 import { Composer, TerminalPanel, expandContextRefs, type BackgroundJobView, type ComposerModel, type ComposerModelProvider, type SlashCommand } from '@modules/composer'
@@ -42,6 +42,8 @@ export interface DeskRestore {
   blocks: unknown[]
   /** Exact AgentCore ChatMessage JSON restored from the previous launch (Phase 6 resume). */
   history?: string
+  /** Durable follow-up queue restored with the chat. */
+  queue?: QueuedMessage[]
 }
 
 export interface DeskViewProps {
@@ -96,6 +98,10 @@ export interface DeskViewProps {
   /** Called after a message is accepted (the shell titles an untitled chat from it). */
   onFirstMessage?(text: string): void
   onForkTurn?(turnId: string): void
+  /** `/loop <prompt>` creates a durable automation bound to this chat. */
+  onCreateAutomation?(prompt: string): void
+  /** Search hit jump target for the transcript. */
+  scrollTarget?: { turnId: string; nonce: number }
 }
 
 function useLiveClock(active: boolean): number {
@@ -138,7 +144,9 @@ export function DeskView({
   onBrowseVisit,
   hint = 'Phase 7 gate · live desk · local or provider models',
   onFirstMessage,
-  onForkTurn
+  onForkTurn,
+  onCreateAutomation,
+  scrollTarget
 }: DeskViewProps) {
   const blockedRef = useRef(onBlocked)
   blockedRef.current = onBlocked
@@ -336,6 +344,7 @@ export function DeskView({
         preserveTranscript: true,
         ...(mainCheckout !== undefined ? { mainCheckout } : {}),
         ...(history ? { history } : {}),
+        restoreQueue: ctrl.getSnapshot().queue,
         ...(rules ? { rules } : {}),
         ...(engine ? { engine } : {}),
         ...(modelContext ? { modelContext } : {}),
@@ -352,6 +361,7 @@ export function DeskView({
       resetModes,
       ...(pendingRestore?.blocks ? { restoreBlocks: pendingRestore.blocks } : {}),
       ...(pendingRestore?.history ? { history: pendingRestore.history } : {}),
+      ...(pendingRestore?.queue ? { restoreQueue: pendingRestore.queue } : {}),
       ...(mainCheckout !== undefined ? { mainCheckout } : {}),
       ...(rules ? { rules } : {}),
       ...(engine ? { engine } : {}),
@@ -634,7 +644,7 @@ export function DeskView({
       return
     }
     if (name === 'undo' || name === 'rewind') {
-      void ctrl.restoreCheckpoint()
+      void ctrl.restoreCheckpoint(undefined, true)
       return
     }
     {
@@ -680,20 +690,29 @@ export function DeskView({
           entry.id.toLowerCase().endsWith(`/${wanted}`)
       )
       if (target) void ctrl.chooseModel(target.id)
+      return
+    }
+    if (name === 'loop') {
+      const prompt = args.trim()
+      if (prompt && onCreateAutomation) onCreateAutomation(prompt)
     }
   }
 
   const pendingComments: PendingUserComment[] = []
-  if (state.pendingSteer) {
-    pendingComments.push({ id: 'steer', content: state.pendingSteer, state: 'steered' })
-  }
-  if (state.queued) {
+  for (const item of state.pendingSteers) {
     pendingComments.push({
-      id: 'queue',
-      content: state.queued,
+      id: `steer-${item.id}`,
+      content: item.displayText ?? item.text,
+      state: 'steered'
+    })
+  }
+  for (const item of state.queue) {
+    pendingComments.push({
+      id: `queue-${item.id}`,
+      content: item.displayText ?? item.text,
       state: state.interrupting ? 'steering' : 'queued',
-      ...(busy && !state.interrupting ? { onSteer: () => void ctrl.steerQueued() } : {}),
-      ...(state.interrupting ? {} : { onDismiss: () => ctrl.clearQueue() })
+      ...(busy && !state.interrupting ? { onSteer: () => void ctrl.steerQueued(item.id) } : {}),
+      ...(state.interrupting ? {} : { onDismiss: () => ctrl.removeQueued(item.id) })
     })
   }
 
@@ -896,6 +915,7 @@ export function DeskView({
           </div>
         ) : null}
         <Transcript
+          scrollTarget={scrollTarget}
           state={state.transcript}
           view={view}
           follow

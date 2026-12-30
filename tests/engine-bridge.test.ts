@@ -253,6 +253,13 @@ describe('sanitizeCommand', () => {
     expect(sanitizeCommand({ type: 'checkpoint.restore' })).toEqual({ type: 'checkpoint.restore' })
     expect(sanitizeCommand({ type: 'checkpoint.restore', turnId: 't-1' })).toEqual({ type: 'checkpoint.restore', turnId: 't-1' })
     expect(sanitizeCommand({ type: 'checkpoint.restore', turnId: '  ' })).toBeNull()
+    expect(sanitizeCommand({ type: 'checkpoint.restore', rewind: true })).toEqual({ type: 'checkpoint.restore', rewind: true })
+    expect(sanitizeCommand({ type: 'checkpoint.restore', turnId: 't-1', rewind: true })).toEqual({
+      type: 'checkpoint.restore',
+      turnId: 't-1',
+      rewind: true
+    })
+    expect(sanitizeCommand({ type: 'checkpoint.restore', rewind: 'yes' })).toBeNull()
     expect(sanitizeCommand({ type: 'jobs.list' })).toEqual({ type: 'jobs.list' })
     expect(sanitizeCommand({ type: 'jobs.kill', taskId: 't-1' })).toEqual({ type: 'jobs.kill', taskId: 't-1' })
     expect(sanitizeCommand({ type: 'jobs.kill', taskId: '  ' })).toBeNull()

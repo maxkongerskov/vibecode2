@@ -127,6 +127,46 @@ enum CheckpointHistory {
         return entries(projectRoot: projectRoot).first { $0.turn.id == uuid }
     }
 
+    /// Save the current on-disk state of the paths a restore is about to overwrite
+    /// as a fresh checkpoint, so a restore can itself be undone. Returns the new id.
+    static func backupCurrentState(for entry: Entry, conversationID: UUID) -> String? {
+        let fm = FileManager.default
+        var files: [FileCheckpoint] = []
+        for file in entry.turn.files {
+            var isDir: ObjCBool = false
+            let exists = fm.fileExists(atPath: file.path, isDirectory: &isDir)
+            if exists, isDir.boolValue {
+                files.append(FileCheckpoint(path: file.path, existed: true, content: "", isDirectory: true, skipped: false))
+            } else if exists {
+                if let data = fm.contents(atPath: file.path), data.count <= maxReadBytes,
+                   let text = String(data: data, encoding: .utf8) {
+                    files.append(FileCheckpoint(path: file.path, existed: true, content: text, isDirectory: false, skipped: false))
+                } else {
+                    files.append(FileCheckpoint(path: file.path, existed: true, content: "", isDirectory: false, skipped: true))
+                }
+            } else {
+                files.append(FileCheckpoint(path: file.path, existed: false, content: "", isDirectory: false, skipped: false))
+            }
+        }
+        guard !files.isEmpty else { return nil }
+        let backup = TurnCheckpoint(
+            id: UUID(),
+            conversationID: conversationID,
+            createdAt: Date(),
+            files: files,
+            restored: false)
+        let dir = rootDirectory.appendingPathComponent(conversationID.uuidString, isDirectory: true)
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let url = dir.appendingPathComponent("\(backup.id.uuidString).json")
+            let data = try encoder().encode(backup)
+            try data.write(to: url, options: .atomic)
+            return backup.id.uuidString
+        } catch {
+            return nil
+        }
+    }
+
     /// Restore a checkpoint file that AgentCore's live in-memory store may not know about
     /// (written by an earlier launch). Mirrors AgentCore's restore semantics and marks the
     /// checkpoint restored on disk.

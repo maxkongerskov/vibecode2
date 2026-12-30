@@ -1,7 +1,7 @@
 // Local Remote API + Telegram bot gateway. Off by default; loopback-only HTTP API with
 // bearer token, and an optional Telegram long-poll bridge. Main routes inbound messages
 // to the renderer over IPC and relays replies back.
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
@@ -122,7 +122,13 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
   let lastError: string | null = null
   let activeSessionId: string | null = null
   const pending = new Map<string, PendingEntry>()
+  const promptWaiters = new Map<string, Promise<{ text: string; stopReason: string; cursor: number }>>()
   const journal = new AcpEvents(options.storeDir)
+  try {
+    journal.recoverInFlightPrompts()
+  } catch {
+    // best effort: an unreadable journal is handled by the normal request path
+  }
   const controlPending = new Map<string, (result: ControlResult) => void>()
 
   const readStoredSessions = (): StoredSessionEntry[] => {
@@ -290,9 +296,9 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
     }
     if (req.method === 'POST' && url.pathname === '/api/message') {
       const raw = await readBody(req)
-      let body: { text?: unknown; sessionId?: unknown }
+      let body: { text?: unknown; sessionId?: unknown; messageId?: unknown }
       try {
-        body = JSON.parse(raw) as { text?: unknown; sessionId?: unknown }
+        body = JSON.parse(raw) as { text?: unknown; sessionId?: unknown; messageId?: unknown }
       } catch {
         sendJson(res, 400, { ok: false, error: 'Invalid JSON' })
         return
@@ -300,6 +306,20 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
       const text = typeof body.text === 'string' ? body.text.trim() : ''
       if (!text) {
         sendJson(res, 400, { ok: false, error: 'text is required' })
+        return
+      }
+      const headerKey = req.headers['idempotency-key'] ?? req.headers['x-idempotency-key']
+      const explicitIdRaw =
+        typeof body.messageId === 'string'
+          ? body.messageId.trim()
+          : Array.isArray(headerKey)
+            ? headerKey[0]?.trim() ?? ''
+            : typeof headerKey === 'string'
+              ? headerKey.trim()
+              : ''
+      const explicitId = explicitIdRaw.length > 0 && explicitIdRaw.length <= 120 ? explicitIdRaw : ''
+      if (explicitIdRaw.length > 120) {
+        sendJson(res, 400, { ok: false, error: 'messageId is too long' })
         return
       }
       let sessionId: string | null = null
@@ -318,8 +338,29 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
           activeSessionId = requested
         }
       }
-      const id = randomBytes(8).toString('hex')
-      sendToWindow({ id, chatId: null, text, sessionId })
+      const id = explicitId || randomBytes(8).toString('hex')
+      const admission = journal.admitPrompt({
+        key: explicitId ? `api:${explicitId}` : `api:${id}`,
+        session: sessionId ?? ACP_ACTIVE_SESSION_ID,
+        messageId: id,
+        text
+      })
+      if (admission.duplicate) {
+        if (admission.conflict || admission.status === 'failed') {
+          sendJson(res, 409, { ok: false, error: admission.error ?? 'This message could not be delivered.' })
+          return
+        }
+        const stored = admission.result as { id?: string } | undefined
+        sendJson(res, 202, { ok: true, id: stored?.id ?? id, duplicate: true })
+        return
+      }
+      const sent = sendToWindow({ id, chatId: null, text, sessionId })
+      if (!sent) {
+        journal.finishPrompt(`api:${id}`, { status: 'failed', error: 'VibeCode2 window is not open.' })
+        sendJson(res, 503, { ok: false, error: 'VibeCode2 window is not open.' })
+        return
+      }
+      journal.finishPrompt(explicitId ? `api:${explicitId}` : `api:${id}`, { status: 'completed', result: { id } })
       sendJson(res, 202, { ok: true, id })
       return
     }
@@ -447,7 +488,12 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
         return
       }
       if (method === 'session/prompt') {
-        const params = (rpc.params ?? {}) as { prompt?: unknown; sessionId?: unknown }
+        const params = (rpc.params ?? {}) as {
+          prompt?: unknown
+          sessionId?: unknown
+          messageId?: unknown
+          _meta?: { messageId?: unknown }
+        }
         const blocks = Array.isArray(params.prompt) ? params.prompt : []
         const text = blocks
           .map((block) => (block && typeof block === 'object' && (block as { type?: unknown }).type === 'text' && typeof (block as { text?: unknown }).text === 'string' ? (block as { text: string }).text : ''))
@@ -473,9 +519,66 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
             targetSessionId = requested
           }
         }
+        const explicitRaw =
+          typeof params.messageId === 'string'
+            ? params.messageId.trim()
+            : typeof params._meta?.messageId === 'string'
+              ? params._meta.messageId.trim()
+              : ''
+        if (explicitRaw.length > 120) {
+          fail(-32602, 'messageId is too long')
+          return
+        }
+        const explicitId = explicitRaw.length > 0 ? explicitRaw : ''
         const wantsStream = (req.headers.accept ?? '').includes('text/event-stream')
         let sessionId = targetSessionId ?? ACP_ACTIVE_SESSION_ID
-        const messageId = randomBytes(8).toString('hex')
+        const messageId = explicitId || randomBytes(8).toString('hex')
+        const digest = createHash('sha256').update(text).digest('hex').slice(0, 24)
+        const admissionKey = explicitId
+          ? `acp:id:${explicitId}`
+          : `acp:rpc:${String(id)}:${sessionId}:${digest}`
+        const admission = journal.admitPrompt({
+          key: admissionKey,
+          session: sessionId,
+          messageId,
+          text
+        })
+        if (admission.duplicate) {
+          if (admission.conflict || admission.status === 'failed') {
+            fail(-32000, admission.error ?? 'This prompt was already admitted and did not complete.')
+            return
+          }
+          let stored: { stopReason?: string; _meta?: { text?: string }; cursor?: number } | undefined
+          if (admission.status === 'completed') {
+            stored = admission.result as typeof stored
+          } else {
+            const inFlight = promptWaiters.get(admissionKey)
+            if (!inFlight) {
+              fail(-32000, 'This prompt is already running in another process; not starting a duplicate.')
+              return
+            }
+            const answer = await inFlight
+            stored = { stopReason: answer.stopReason, _meta: { text: answer.text }, cursor: answer.cursor }
+          }
+          const result = {
+            stopReason: stored?.stopReason ?? 'end_turn',
+            _meta: { text: stored?._meta?.text ?? '' }
+          }
+          if (wantsStream) {
+            res.writeHead(200, {
+              'content-type': 'text/event-stream',
+              'cache-control': 'no-cache',
+              connection: 'keep-alive'
+            })
+            res.flushHeaders?.()
+            const cursor = stored?.cursor ?? journal.replay(sessionId, 0).cursor
+            writeAcpFrame(res, `id: ${cursor}\nevent: result\ndata: ${JSON.stringify({ jsonrpc: '2.0', id, result })}\n\n`)
+            res.end()
+          } else {
+            ok(result)
+          }
+          return
+        }
         if (wantsStream) {
           res.writeHead(200, {
             'content-type': 'text/event-stream',
@@ -527,6 +630,23 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
             }
           }, 5 * 60_000)
         })
+        promptWaiters.set(admissionKey, reply)
+        void reply.then(
+          (answer) => {
+            journal.finishPrompt(admissionKey, {
+              status: 'completed',
+              result: { stopReason: answer.stopReason, _meta: { text: answer.text }, cursor: answer.cursor }
+            })
+            promptWaiters.delete(admissionKey)
+          },
+          (error: unknown) => {
+            journal.finishPrompt(admissionKey, {
+              status: 'failed',
+              error: error instanceof Error ? error.message : 'The prompt failed before replying.'
+            })
+            promptWaiters.delete(admissionKey)
+          }
+        )
         if (!sendToWindow({
           id: messageId,
           chatId: null,
@@ -536,6 +656,8 @@ export function registerRemoteIpc(options: RemoteIpcOptions): RemoteIpc {
         })) {
           pending.delete(messageId)
           pendingEntry.current?.cleanup?.()
+          journal.finishPrompt(admissionKey, { status: 'failed', error: 'VibeCode2 window is not open.' })
+          promptWaiters.delete(admissionKey)
           if (wantsStream) {
             if (!res.writableEnded) res.end()
           } else {

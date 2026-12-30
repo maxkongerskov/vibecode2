@@ -31,7 +31,7 @@ export interface SidebarProps {
   onQuery(query: string): void
   binding: boolean
   onNewChat(): void
-  onSelectSession(id: string): void
+  onSelectSession(id: string, turnId?: string): void
   onBindProject(): void
   onRemoveProject(id: string): void
   onSetActiveProject(id: string): void
@@ -42,6 +42,7 @@ export interface SidebarProps {
   onTogglePin(id: string): void
   onSetSessionsPinned(ids: string[], pinned: boolean): void
   onRenameSession(id: string, title: string): void
+  onMoveSession?(id: string, projectId: string): void
   onDuplicateSession(id: string): void
   onExportSession(id: string): void
   onCopySession(id: string): void
@@ -79,6 +80,7 @@ function ChatsList({
   onTogglePin,
   onSetSessionsPinned,
   onRenameSession,
+  onMoveSession,
   onDuplicateSession,
   onExportSession,
   onCopySession,
@@ -96,6 +98,7 @@ function ChatsList({
   | 'onTogglePin'
   | 'onSetSessionsPinned'
   | 'onRenameSession'
+  | 'onMoveSession'
   | 'onDuplicateSession'
   | 'onExportSession'
   | 'onCopySession'
@@ -112,6 +115,7 @@ function ChatsList({
   const [menu, setMenu] = useState<{ sessionId: string; x: number; y: number; targets: string[] } | null>(null)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
+  const [moveMenuOpen, setMoveMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
   const menuSession = menu ? state.sessions.find((session) => session.id === menu.sessionId) ?? null : null
   const menuTargets = menu ? menu.targets.filter((id) => state.sessions.some((session) => session.id === id)) : []
@@ -226,6 +230,7 @@ function ChatsList({
       setSelectedIds(new Set())
       setAnchorId(sessionId)
     }
+    setMoveMenuOpen(false)
     setMenu({ sessionId, x: event.clientX, y: event.clientY, targets })
   }
 
@@ -256,7 +261,7 @@ function ChatsList({
                   data-testid="search-result"
                   data-session-id={result.sessionId}
                   title={`${result.title} · ${relativeTimeLabel(result.updatedAt, now)}`}
-                  onClick={() => onSelectSession(result.sessionId)}
+                  onClick={() => onSelectSession(result.sessionId, result.turnId)}
                 >
                   <span className="vc-recent__glyph" aria-hidden="true">
                     <Icon name="search" size={14} />
@@ -358,7 +363,7 @@ function ChatsList({
           data-testid={batchMenu ? 'session-batch-menu' : 'session-context-menu'}
           style={{
             left: Math.max(8, Math.min(menu.x, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 236)),
-            top: Math.max(8, Math.min(menu.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - (batchMenu ? 120 : 270)))
+            top: Math.max(8, Math.min(menu.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - (batchMenu ? 120 : moveMenuOpen ? 430 : 300)))
           }}
         >
           {batchMenu ? (
@@ -449,6 +454,56 @@ function ChatsList({
                 <Icon name="copy" size={14} />
                 <span className="vc-menu__item-label">Duplicate</span>
               </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="vc-menu__item"
+                data-testid="session-action-move"
+                aria-expanded={moveMenuOpen}
+                onClick={() => setMoveMenuOpen((open) => !open)}
+              >
+                <Icon name="folder-open" size={14} />
+                <span className="vc-menu__item-label">Move to folder…</span>
+              </button>
+              {moveMenuOpen ? (
+                <div className="vc-menu__submenu" data-testid="session-move-menu">
+                  {menuSession.projectId === 'unbound' ? null : (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="vc-menu__item"
+                      data-testid="session-move-target"
+                      data-project-id="unbound"
+                      onClick={() => {
+                        setMenu(null)
+                        setMoveMenuOpen(false)
+                        onMoveSession?.(menuSession.id, 'unbound')
+                      }}
+                    >
+                      <span className="vc-menu__item-label">No folder (private scratch)</span>
+                    </button>
+                  )}
+                  {state.projects.map((project) => (
+                    <button
+                      key={project.id}
+                      type="button"
+                      role="menuitem"
+                      className="vc-menu__item"
+                      data-testid="session-move-target"
+                      data-project-id={project.id}
+                      disabled={project.id === menuSession.projectId}
+                      onClick={() => {
+                        setMenu(null)
+                        setMoveMenuOpen(false)
+                        onMoveSession?.(menuSession.id, project.id)
+                      }}
+                    >
+                      <Icon name="folder" size={14} />
+                      <span className="vc-menu__item-label">{project.name}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               <button
                 type="button"
                 role="menuitem"

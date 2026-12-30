@@ -43,6 +43,56 @@ final class TurnJournal: @unchecked Sendable {
             .appendingPathComponent("turns", isDirectory: true)
     }
 
+    // MARK: - Pre-turn conversation boundaries (message-aware rewind)
+
+    private struct BeforeConversation: Codable {
+        let sessionId: String
+        let conversation: Conversation
+    }
+
+    private var beforeFileURL: URL {
+        fileURL.deletingPathExtension().appendingPathExtension("before.json")
+    }
+
+    /// Persist the conversation as it stood before this turn starts. A later
+    /// `/undo` / `/rewind` restores this exact engine history together with the
+    /// turn's file checkpoint so the model and transcript stay coherent.
+    func recordConversationBefore(_ conversation: Conversation, sessionId: String) {
+        let payload = BeforeConversation(sessionId: sessionId, conversation: conversation)
+        guard let data = try? JSONEncoder().encode(payload) else { return }
+        try? FileManager.default.createDirectory(at: beforeFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: beforeFileURL, options: .atomic)
+    }
+
+    static func rewindBoundary(projectRoot: URL, sessionId: String, turnId: String? = nil) -> (turnId: String, conversation: Conversation)? {
+        let dir = directory(projectRoot: projectRoot.standardizedFileURL)
+        guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else {
+            return nil
+        }
+        let sorted = files.filter { $0.pathExtension == "jsonl" }.sorted {
+            let d0 = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let d1 = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return d0 > d1
+        }
+        for file in sorted {
+            let candidateId = file.deletingPathExtension().lastPathComponent
+            if let turnId, candidateId != turnId { continue }
+            guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
+            let rows = parseRows(text)
+            let starts = rows.filter { $0["event"] as? String == "turn.start" }
+            guard let start = starts.first, (start["sessionId"] as? String) == sessionId else { continue }
+            let names = rows.compactMap { $0["event"] as? String }
+            guard names.contains("turn.finish") else { continue }
+            let beforeURL = file.deletingPathExtension().appendingPathExtension("before.json")
+            guard let data = try? Data(contentsOf: beforeURL),
+                  let payload = try? JSONDecoder().decode(BeforeConversation.self, from: data),
+                  payload.sessionId == sessionId else { continue }
+            return (candidateId, payload.conversation)
+        }
+        return nil
+    }
+
+
     init(projectRoot: URL, turnId: String) {
         self.turnId = turnId
         self.base = projectRoot.standardizedFileURL
