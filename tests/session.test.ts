@@ -191,6 +191,25 @@ describe('DeskController connect', () => {
     controller.dispose()
   })
 
+  it('prefers a loaded model when no model was chosen and the provider lists an unloaded one first', async () => {
+    const bridge = new FakeBridge()
+    bridge.probeResult = (url) => ({
+      ok: true,
+      baseURL: url,
+      models: [
+        { id: 'downloaded-but-not-loaded', loaded: false },
+        { id: 'deepseek-loaded', loaded: true, contextLength: 1_000_000 }
+      ],
+      latencyMs: 5,
+      probedAt: 0
+    })
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    expect(controller.getSnapshot().activeModelId).toBe('deepseek-loaded')
+    expect(bridge.starts[0]?.model.id).toBe('deepseek-loaded')
+    controller.dispose()
+  })
+
   it('restores the stored per-project modes and sends them to session.start', async () => {
     const stored: ModesState = { think: 'high', verbose: 'verbose', focus: true, permission: 'approve' }
     const storage = memoryStorage({ [`vibecode2.modes:${PROJECT}`]: JSON.stringify(stored) })

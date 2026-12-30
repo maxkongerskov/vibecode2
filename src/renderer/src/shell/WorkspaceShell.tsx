@@ -4,6 +4,7 @@
 // each chat's DeskHost owns one DeskController and checkpoints it into the store.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Button, Icon, useToast } from '@modules/design-system'
+import { isInstrumentActive } from '@modules/instrument'
 import { shortWorktreeBranch } from '@modules/composer'
 import type { BackendConfig, BackendKind, EngineReport, EngineSettings, PermissionRule } from '@modules/protocol'
 import type { BlockedEntry } from '@modules/permissions'
@@ -852,13 +853,33 @@ export function WorkspaceShell() {
       const result = await controller.addProject()
       if (result.ok && result.project) {
         const project = result.project
-        notify(
-          project.gitRoot
-            ? `Bound ${project.name} · git project${project.isolateByDefault ? ' · chats isolate in worktrees' : ''}`
-            : `Bound ${project.name} · folder project`,
-          'ok'
-        )
-        setSection('projects')
+        const current = controller.getSnapshot()
+        const active = current.sessions.find((entry) => entry.id === current.activeSessionId) ?? null
+        if (!active) {
+          notify(
+            project.gitRoot
+              ? `Bound ${project.name} · git project${project.isolateByDefault ? ' · new chats isolate in worktrees' : ''}`
+              : `Bound ${project.name} · folder project`,
+            'ok'
+          )
+          setSection('projects')
+          return
+        }
+        const desk = desksRef.current.get(active.id)
+        if (desk && isInstrumentActive(desk.getSnapshot().instrument)) {
+          notify(`Bound ${project.name} — finish this turn, then bind it to the chat.`, 'warn')
+          return
+        }
+        if (active.projectId === project.id) {
+          notify(`Already working in ${project.name}.`, 'ok')
+          return
+        }
+        const moved = await controller.moveSession(active.id, project.id)
+        if (moved.ok) {
+          notify(`Bound ${project.name} to this chat.`, 'ok')
+        } else {
+          notify(moved.error ?? `Bound ${project.name}, but could not attach this chat to it.`, 'err')
+        }
       } else if (result.error !== 'cancelled') {
         notify(result.error ?? 'Could not bind that folder.', 'err')
       }

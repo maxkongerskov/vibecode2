@@ -335,14 +335,17 @@ export function DeskView({
     restoreRef.current = undefined
     if (changedRoot || changedBackend || changedModel || changedOverrides || changedSandbox) {
       // The session moved into/out of its worktree or the user switched provider: reconnect
-      // but keep the conversation on screen and the engine's own message history.
-      const history = ctrl.getSnapshot().engineHistory
+      // but keep the conversation on screen, its modes (new keys have no stored entry yet)
+      // and the engine's own message history.
+      const current = ctrl.getSnapshot()
+      const history = current.engineHistory
       void ctrl.connect({
         projectRoot,
         modesKey,
         backend,
         modelId,
         resetModes,
+        ...(changedRoot ? { modes: current.modes } : {}),
         preserveTranscript: true,
         ...(mainCheckout !== undefined ? { mainCheckout } : {}),
         ...(history ? { history } : {}),
@@ -593,7 +596,11 @@ export function DeskView({
       for (const folder of folders) {
         try {
           const result = await workspace.expandDroppedFolder(folder.path)
-          if (result.ok && result.content !== undefined) sections.push(`${result.label}:\n${result.content}`)
+          if (result.ok && result.content !== undefined) {
+            // Include the absolute folder root so the model can read the listed files
+            // directly instead of searching the home directory for the folder's name.
+            sections.push(`${result.label} — ${folder.path}\n${result.content}`)
+          }
         } catch {
           // Ignore an unreadable folder; keep any other attachments.
         }

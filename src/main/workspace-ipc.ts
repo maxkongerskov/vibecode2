@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { homedir } from 'node:os'
 import { promisify } from 'node:util'
-import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { app, clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
@@ -403,13 +403,17 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     if (!attempt(() => store.writeSessions(sessions.map((session) => (session.id === id ? next : session))))) {
       return { ok: false, error: 'Could not save the moved chat.' }
     }
-    // Old private scratch folder is no longer referenced; remove it if it is ours.
+    // Old private scratch folder is no longer referenced. Remove it only when it holds
+    // nothing but harness metadata; files the user created there must survive the rebind.
     if (existing.projectId === 'unbound') {
       const scratch = resolve(join(store.storePath, 'scratch'))
       const oldRoot = resolve(existing.projectRoot)
       if (oldRoot !== scratch && dirname(oldRoot) === scratch && basename(oldRoot) === id) {
         try {
-          rmSync(oldRoot, { recursive: true, force: true })
+          const entries = readdirSync(oldRoot)
+          if (entries.every((entry) => entry === '.vibecoder')) {
+            rmSync(oldRoot, { recursive: true, force: true })
+          }
         } catch {
           // best effort
         }

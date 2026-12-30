@@ -645,12 +645,12 @@ export class DeskController {
     this.set({ models, connection: connectionFrom(probe), backend: resolvedBackend })
 
     const wanted = input.modelId?.trim() || null
+    const wantedModel = wanted ? models.find((entry) => entry.id === wanted) : undefined
     const chosenId =
-      wanted && models.some((model) => model.id === wanted)
-        ? wanted
-        : wanted && models.length === 0
-          ? wanted
-          : models[0]?.id ?? wanted ?? null
+      wantedModel?.id ??
+      (models.length > 0
+        ? models.find((entry) => entry.loaded === true)?.id ?? models[0]!.id
+        : wanted)
     if (!chosenId) {
       this.set({
         status: 'error',

@@ -438,6 +438,25 @@ describe('WorkspaceController', () => {
     expect(bridge.calls.some((call) => call.startsWith('putSession'))).toBe(true)
   })
 
+  it('carries the last chosen model into new chats on the same backend', async () => {
+    const bridge = new FakeWorkspace()
+    const controller = makeController(bridge)
+    await controller.addProject(ROOT)
+    const first = (await controller.createSession()).session!
+    controller.noteDeskState(first.id, {
+      transcript: { ...emptyTranscript(), blocks: textBlocks('hi', 'hello') },
+      modes: DEFAULT_MODES,
+      backend: { kind: 'ollama' },
+      activeModelId: 'qwen3-8b',
+      status: 'ready'
+    })
+    await controller.flush()
+    const next = (await controller.createSession()).session!
+    expect(next.modelId).toBe('qwen3-8b')
+    const explicit = (await controller.createSession({ modelId: 'other-model' })).session!
+    expect(explicit.modelId).toBe('other-model')
+  })
+
   it('writes the checkpoint immediately when a turn stops running', async () => {
     const bridge = new FakeWorkspace()
     const controller = makeController(bridge)

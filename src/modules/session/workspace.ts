@@ -681,6 +681,13 @@ export class WorkspaceController {
     const now = this.now()
     const modes = parseModes(this.state.modes[root])
     const backend = input.backend ?? this.state.settings.backend
+    // A new chat continues with the model the user last chose on this backend instead of
+    // falling back to whichever model the provider happens to list first (often not loaded).
+    const lastModelId =
+      sortSessions(this.state.sessions).find(
+        (entry) => entry.modelId && sameBackend(entry.backend, backend)
+      )?.modelId ?? null
+    const modelId = input.modelId ?? lastModelId
     let worktree: WorkspaceWorktree | null = null
     let notice: string | undefined
     if (project?.gitRoot && project.isolateByDefault) {
@@ -696,7 +703,7 @@ export class WorkspaceController {
       workdir: worktree?.path ?? root,
       worktree,
       backend,
-      modelId: input.modelId ?? null,
+      modelId,
       modes,
       createdAt: now,
       updatedAt: now,

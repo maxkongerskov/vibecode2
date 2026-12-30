@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -95,6 +95,22 @@ describe('workspace feature fixes', () => {
         projectId: env.projectId,
         projectRoot: env.projectRoot
       })
+    } finally {
+      env.dispose()
+    }
+  })
+
+  it('keeps user files in scratch when an unbound chat is rebound to a folder', async () => {
+    const env = await setup()
+    try {
+      const scratch = join(env.dir, 'scratch', 's-keep')
+      mkdirSync(scratch, { recursive: true })
+      writeFileSync(join(scratch, 'notes.txt'), 'keep me\n')
+      const record = baseSession({ id: 's-keep', projectRoot: scratch, workdir: scratch })
+      expect(await handlers.get('workspace:session:put')!({}, { record }, undefined)).toBe(true)
+      const moved = (await handlers.get('workspace:session:move')!({}, { sessionId: 's-keep', projectId: env.projectId })) as { ok: boolean }
+      expect(moved.ok).toBe(true)
+      expect(existsSync(join(scratch, 'notes.txt'))).toBe(true)
     } finally {
       env.dispose()
     }
