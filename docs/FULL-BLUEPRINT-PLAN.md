@@ -262,33 +262,39 @@ possible; Phase 7 evaluation can begin once Phase 5/6 benchmark harness is stabl
 | Verification gates break weak local models | Fail-open to extractive summary; evidence gate reports accurate unverified state rather than blocking work; extensive mocking/model tests |
 | Scope drift into UI/cloud features | Invariants in §2; defer UI/cloud beyond required feature surfaces; review gates enforce scope |
 
-## 7. Effort and duration estimate
+## 7. Effort and duration estimate (revised — reuse-first, agent-led)
 
-| Phase | Focused engineer-days |
+The earlier 64–96 engineer-day figure assumed clean-room reimplementation by one engineer. That
+is the wrong model: OpenCode is MIT-licensed, its documented compatibility/capability/compaction
+methods and parts of its code can be selectively adapted with attribution, and research/benchmark
+runs can execute in parallel workers. Direct reuse removes most of Phases 3–6’s invention cost.
+
+| Phase | Focused agent-days (reuse-first) |
 |---|---:|
-| 0 Baseline/governance | 1–3 |
-| 1 Reliability spine (Astra 9/10) | 10–14 |
-| 2 Research harvest/licenses | 4–6 |
-| 3 Compatibility DB/discovery/profiles | 8–11 |
-| 4 Provider compatibility/protocols | 12–18 |
-| 5 Tool orchestration/recovery | 7–10 |
-| 6 Compaction upgrade/benchmark | 5–8 |
-| 7 Local-model specialization | 7–11 |
-| 8 Cross-agent benchmark/qualification | 7–10 engineering + machine runs |
-| 9 Release hardening/docs | 3–5 |
-| **Total engineering** | **64–96 engineer-days (≈13–19 working weeks solo)** |
+| 0 Baseline/governance | 0.5 |
+| 1 Reliability spine (Astra 9/10) | 3–5 |
+| 2 Research harvest/licenses | 1–2 |
+| 3 Compatibility DB/discovery/profiles | 2–3 |
+| 4 Provider compatibility/protocols (adapt OpenCode) | 4–6 |
+| 5 Tool orchestration/recovery (adapt existing parsers) | 2–3 |
+| 6 Compaction upgrade/benchmark | 1.5–3 |
+| 7 Local-model specialization | 2–4 |
+| 8 Cross-agent benchmark/qualification | 2–3 + background compute |
+| 9 Release hardening/docs | 1 |
+| **Total active engineering** | **~19–30 focused agent-days** |
 
-Additional machine time for the full 300-attempt qualification (VibeCode2 + comparator(s)):
-**roughly 30–80 machine-hours**, depending on model speed and quantization; can run in the
-background/off-hours once Phase 8 harness is ready.
-
-**Calendar estimate:**
-- One engineer/agent working sequentially: **~13–19 weeks** (5-day weeks), plus benchmark compute.
-- With parallel research/benchmark subagents and same-day gate reviews: **~10–14 weeks**.
-- Running this as an uninterrupted agent-led project with parallel workers: best-case
-  **~5–8 calendar weeks** for implementation/evidence, **6–9 weeks** including live
-  qualification and revisions; add a 20–30% buffer for dedicated protocol adapter surprises
-  and real-model findings.
+**Calendar estimate**
+- One agent working sequentially: **~4–6 working weeks** (because of review gates and verification
+  loops, not raw coding time).
+- Agent-led with parallel research/benchmark workers and fast gate reviews: **~2–3 calendar
+  weeks** end-to-end; aggressive best case **~10–15 working days** for implementation plus
+  revision passes.
+- **Live qualification compute:** ~30–80 machine-hours for 300-attempt runs (VibeCode2 + OpenCode),
+  which runs in the background/off-hours during Phases 6–8 and does not block coding.
+- Buffer: +20–30% for dedicated Anthropic/Google protocol edge cases and real-model findings.
+- Much of the savings comes from copying/adapting OpenCode’s already-proven MIT methods with
+  attribution instead of re-deriving provider compatibility, model capability handling and
+  compaction design from scratch.
 
 ## 8. Out of scope / explicit non-goals
 
