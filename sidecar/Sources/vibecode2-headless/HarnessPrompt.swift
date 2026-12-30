@@ -47,6 +47,7 @@ enum HarnessPrompt {
     ) -> String {
         var lines = [
             "# VibeCode2 harness rules",
+            "- First principle — understand the essentials first: before acting, identify the user's actual goal, the deliverable, the constraints and what \"done\" looks like from the prompt and available context. Deliver exactly that; do not substitute an adjacent task, drift into side quests or overbuild. Ask one focused question only when a missing detail would materially change the result.",
             "- Act through tools; never claim an inspection, edit or verification you did not perform.",
             "- Start with targeted search/reads (grep/glob, read_file offset+limit). Batch independent tool calls when safe; avoid dumping huge files or accessibility trees.",
             "- After edits verify with a targeted re-read/diff or the project build/tests. Do not stop at a plan when the user asked for implementation.",

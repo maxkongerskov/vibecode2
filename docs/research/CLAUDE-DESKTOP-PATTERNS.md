@@ -20,15 +20,22 @@ notes — visual/behavioural patterns only, no assets or code copied.
   spinner ring for active, check circle for done, dashed circle for pending. No progress
   bar, no badge pill, no strike-through.
 
-### Thinking / activity status
-- Thinking is surfaced as a quiet **status line** rather than a boxed card:
-  animated three-dot indicator + elapsed timer + token count + state word
-  (`••• 1m 6s · 1.4K tokens · Thinking`, or `Writing notes.txt 33s ›`,
-  `Running a command 43s ›`, `Loading tools 21s ›`).
+### Thinking / activity status (frame-by-frame from 06:50–07:00)
+- Thinking is surfaced as one quiet **status line** in the transcript column, above the
+  composer: coral indicator + action/timer + small `›` chevron
+  (`Writing notes.txt 33s ›`, `Running a command 43s ›`, `Thinking 53s ›`,
+  sometimes `1m 6s · 1.4K tokens · Thinking`).
+- The indicator is not static dots: sampled at 5 fps it starts as three coral dots, merges
+  through a comma into an outlined loop/spark glyph for ~6 s, then returns to dots
+  (cycle ≈ 8.8 s). Exact keyframes are approximated in `stream-dots.css` with the same
+  3-dot markup plus a `.vc-stream-spark` SVG layer.
+- The status text has a slow **shimmer sweep**: measured luminance over horizontal bins
+  shows a highlight moving left→right every ~3 s (base grey → near ink → grey); applied
+  via background-clip:text in `instrument.css`.
 - While busy the composer is replaced by a queue affordance (`↵ to queue`) with a single
-  neutral square **Stop** control; idle shows a coral filled **Send** square with arrow-up.
-- Streamed prose is calm; the only motion is the dots, subtle cursor blink and gentle row
-  entrances. No per-card bouncing or shimmering surfaces.
+  neutral filled **Stop** square; idle shows a coral filled **Send** square with arrow-up.
+- Streamed prose is calm; the only motion is the indicator, shimmer sweep, subtle cursor
+  blink and gentle row entrances. No per-card bouncing or boxed shimmer surfaces.
 
 ### Stream / scroll
 - New messages enter with little to no translate; the transcript stays anchored to the

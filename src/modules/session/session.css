@@ -25,10 +25,10 @@
 }
 
 .vc-desk__title {
-  font-family: var(--vc-font-prose);
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--vc-ink);
+  font-family: var(--vc-font-ui);
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--vc-ink-soft);
   white-space: nowrap;
 }
 
@@ -73,7 +73,7 @@
 .vc-desk__dock {
   flex: none;
   width: 100%;
-  max-width: 808px;
+  max-width: 928px;
   margin: 0 auto;
   padding: 0 var(--vc-space-6) var(--vc-space-4);
   display: flex;

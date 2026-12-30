@@ -6,8 +6,6 @@ import { Badge, Button, Icon, type BadgeTone, type IconName } from '@modules/des
 import type { ApprovalDecision, PatchDecision } from '@modules/protocol'
 import { suggestionForApproval, suggestionLabel, type PermissionRule } from '@modules/permissions'
 import {
-  effectiveVerbosity,
-  isBlockHidden,
   type ApprovalBlock,
   type AssistantBlock,
   type BuildGuardBlock,
@@ -23,8 +21,7 @@ import {
   type TranscriptState,
   type UserBlock,
   type Verbosity,
-  type ViewOptions,
-  turnCopyText
+  type ViewOptions
 } from './blocks'
 import { CodeBlock, DiffBlock } from './CodeBlock'
 import {
@@ -38,8 +35,12 @@ import {
   summarizeToolArgs,
   tidyEngineText,
 } from './format'
-import { deriveTurnFileChanges, type FileChangeSummary } from './file-changes'
+import { buildChatView } from './chat-view'
+import { findTurnElement, isNearBottom, pinToBottom } from './chat-scroll'
+import type { FileChangeSummary } from './file-changes'
+import { summarizeToolRun } from './tool-summary'
 import { Markdown } from './markdown'
+import { useSmoothText } from './streamed-text'
 
 export interface TranscriptActions {
   onAnswer?: (questionId: string, answer: string) => void
@@ -75,54 +76,6 @@ export interface TranscriptProps extends TranscriptActions {
   pendingComments?: PendingUserComment[]
 }
 
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  )
-}
-
-/**
- * rAF-batched text cadence for streaming prose: the network may deliver a burst of deltas
- * (or one huge delta); painting eases toward the latest full text a frame at a time so the
- * caret advances smoothly instead of jumping. Settled or reduced-motion content is exact.
- */
-function useSmoothText(full: string, streaming: boolean): string {
-  const [shown, setShown] = useState(full)
-  const shownRef = useRef(full)
-  const targetRef = useRef(full)
-  targetRef.current = full
-  useEffect(() => {
-    if (!streaming || prefersReducedMotion()) {
-      shownRef.current = full
-      setShown(full)
-      return
-    }
-    let frame = 0
-    const tick = (): void => {
-      const target = targetRef.current
-      const current = shownRef.current
-      if (current === target) return
-      if (current.length >= target.length) {
-        shownRef.current = target
-        setShown(target)
-        return
-      }
-      const step = Math.max(1, Math.ceil((target.length - current.length) * 0.36))
-      const next = target.slice(0, current.length + step)
-      shownRef.current = next
-      setShown(next)
-      if (next.length < target.length) frame = requestAnimationFrame(tick)
-    }
-    if (shownRef.current !== full) frame = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(frame)
-    // The loop reads targetRef so a new delta only updates the ref and restarts smoothly
-    // when the previous frame batch went idle.
-  }, [full, streaming])
-  return streaming ? shown : full
-}
 
 /** Live elapsed seconds for a streaming thinking card; sealed cards use its duration. */
 function useThinkingElapsed(block: ThinkingBlock): number | undefined {
@@ -403,36 +356,28 @@ const ToolActivityView = memo(function ToolActivityView({
   tools: ToolBlock[]
   rows: ReactNode
 }) {
-  const active = tools.some((block) => block.state === 'running')
-  const failures = tools.filter((block) => block.state === 'error').length
-  const latest = tools[tools.length - 1]!
-  const totalMs = tools.reduce((sum, block) => sum + (block.durationMs ?? 0), 0)
-  const duration = totalMs >= 100 ? formatDuration(totalMs) : undefined
-  const steps = tools.length
-  const label = active
-    ? `${friendlyToolLabel(latest.name)}…`
-    : `Worked${duration ? ` for ${duration}` : ''}`
+  const summary = summarizeToolRun(tools)
   return (
     <details
-      className={`vc-tool-group${active ? ' is-active' : ''}${failures > 0 ? ' has-failure' : ''}`}
+      className={`vc-tool-group${summary.active ? ' is-active' : ''}${summary.failures > 0 ? ' has-failure' : ''}`}
       data-testid="tool-activity"
       data-block="tool-group"
-      data-state={active ? 'running' : failures > 0 ? 'failed' : 'done'}
-      data-count={steps}
-      data-failures={failures}
+      data-state={summary.active ? 'running' : summary.failures > 0 ? 'failed' : 'done'}
+      data-count={tools.length}
+      data-failures={summary.failures}
     >
       <summary className="vc-tool-group__summary">
-        {active ? (
-          <span className="vc-spin" role="img" aria-label="Working" />
-        ) : failures > 0 ? (
-          <Icon name="warning" size={13} className="vc-glyph--err" aria-label="Some steps failed" />
-        ) : (
-          <Icon name="check" size={13} className="vc-tool-group__ok" aria-label="Done" />
-        )}
-        <span className="vc-tool-group__label">{label}</span>
-        <span className="vc-tool-group__meta">· {steps} {steps === 1 ? 'step' : 'steps'}</span>
-        {failures > 0 ? <span className="vc-tool-group__failed">· {failures} failed</span> : null}
-        <Icon name="chevron-down" size={13} className="vc-tool-group__chev" />
+        <span className="vc-tool-group__label">{summary.text}</span>
+        {summary.additions > 0 ? (
+          <span className="vc-tool-group__stat vc-tool-group__stat--add">+{summary.additions}</span>
+        ) : null}
+        {summary.deletions > 0 ? (
+          <span className="vc-tool-group__stat vc-tool-group__stat--del">−{summary.deletions}</span>
+        ) : null}
+        {summary.failures > 0 ? (
+          <span className="vc-tool-group__failed">· {summary.failures} failed</span>
+        ) : null}
+        <Icon name="chevron-right" size={13} className="vc-tool-group__chev" />
       </summary>
       <div className="vc-tool-group__rows">{rows}</div>
     </details>
@@ -965,10 +910,6 @@ const FileChangeCard = memo(function FileChangeCard({
 
 /* ── Transcript ─────────────────────────────────────────────────────────────── */
 
-function isComputerTool(block: TranscriptBlock): boolean {
-  return block.kind === 'tool' && block.name.startsWith('cua_driver__')
-}
-
 /** A short, human-readable action line from the tool's own JSON arguments. */
 function computerActionSummary(block: ToolBlock): string {
   const tool = block.name.replace(/^cua_driver__/, '')
@@ -1166,8 +1107,9 @@ export function Transcript({
   pendingComments = [],
   scrollTarget
 }: TranscriptProps) {
-  const verbosity = effectiveVerbosity(view)
   const actions: TranscriptActions = { onAnswer, onDecideApproval, onDecidePatch, onAddRule, onForkTurn, onUndoEdit }
+  const chat = buildChatView(state, view)
+  const verbosity = chat.verbosity
   const scrollerRef = useRef<HTMLDivElement>(null)
   const stuckRef = useRef(true)
   const pendingKey = pendingComments.map((comment) => `${comment.id}:${comment.state}:${comment.content}`).join('|')
@@ -1176,7 +1118,7 @@ export function Transcript({
   useEffect(() => {
     const node = scrollerRef.current
     if (!follow || !node || !stuckRef.current) return
-    node.scrollTop = node.scrollHeight
+    pinToBottom(node)
   }, [follow, state.blocks, state.running, view.focus, view.verbose, pendingKey])
 
   // Search-result jump: scroll the matching turn into view once its blocks are rendered.
@@ -1184,9 +1126,7 @@ export function Transcript({
     if (!scrollTarget) return
     const node = scrollerRef.current
     if (!node) return
-    const target = Array.from(node.querySelectorAll<HTMLElement>('.vc-turn')).find(
-      (element) => element.getAttribute('data-turn') === scrollTarget.turnId
-    )
+    const target = findTurnElement(node, scrollTarget.turnId)
     if (!target) return
     stuckRef.current = false
     target.scrollIntoView({ block: 'center', behavior: 'smooth' })
@@ -1194,8 +1134,7 @@ export function Transcript({
 
   const onScroll = (): void => {
     const node = scrollerRef.current
-    if (!node) return
-    stuckRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 96
+    if (node) stuckRef.current = isNearBottom(node)
   }
 
   if (state.blocks.length === 0 && pendingComments.length === 0) {
@@ -1217,139 +1156,48 @@ export function Transcript({
       onScroll={follow ? onScroll : undefined}
     >
       <div className="vc-transcript__inner">
-        {(() => {
-          const visible = state.blocks.filter(
-            (block) => !isBlockHidden(block, view) && !(block.kind === 'footer' && block.reason === 'cancelled')
-          )
-          const entries: Array<{ key: string; turnId: string; node: ReactNode; footer?: boolean }> = []
-          for (let index = 0; index < visible.length; index += 1) {
-            const block = visible[index]!
-            if (isComputerTool(block)) {
-              const run: ToolBlock[] = [block as ToolBlock]
-              while (index + 1 < visible.length && isComputerTool(visible[index + 1]!)) {
-                index += 1
-                run.push(visible[index] as ToolBlock)
+        {chat.turns.map((turn) => (
+          <div className="vc-turn" data-turn={turn.id} key={turn.key}>
+            {turn.items.map((item) => {
+              if (item.kind === 'block') {
+                return <Fragment key={item.key}>{renderBlock(item.block, verbosity, actions, modelName)}</Fragment>
               }
-              entries.push({
-                key: `computer-${run[0]!.id}`,
-                turnId: run[0]!.turnId,
-                node: (
-                  <ComputerActivityView
-                    blocks={run}
-                    verbosity={verbosity}
-                    actions={actions}
-                    modelName={modelName}
+              if (item.kind === 'tool-run') {
+                return (
+                  <ToolActivityView
+                    key={item.key}
+                    tools={item.tools}
+                    rows={item.members.map((member) => (
+                      <Fragment key={member.id}>{renderBlock(member, verbosity, actions, modelName)}</Fragment>
+                    ))}
                   />
                 )
-              })
-            } else if (verbosity === 'standard' && block.kind === 'tool') {
-              const run: ToolBlock[] = [block]
-              const members: TranscriptBlock[] = [block]
-              let cursor = index + 1
-              while (cursor < visible.length) {
-                const next = visible[cursor]!
-                if (next.kind === 'tool' && !isComputerTool(next)) {
-                  run.push(next)
-                  members.push(next)
-                  cursor += 1
-                  continue
-                }
-                if (next.kind === 'thinking') {
-                  let look = cursor
-                  while (look < visible.length && visible[look]!.kind === 'thinking') look += 1
-                  const follower = visible[look]
-                  if (follower?.kind === 'tool' && !isComputerTool(follower)) {
-                    for (let member = cursor; member < look; member += 1) members.push(visible[member]!)
-                    run.push(follower)
-                    members.push(follower)
-                    cursor = look + 1
-                    continue
-                  }
-                }
-                break
               }
-              if (run.length > 1) {
-                index = cursor - 1
-                entries.push({
-                  key: `tools-${run[0]!.id}`,
-                  turnId: run[0]!.turnId,
-                  node: (
-                    <ToolActivityView
-                      tools={run}
-                      rows={members.map((member) => (
-                        <Fragment key={member.id}>{renderBlock(member, verbosity, actions, modelName)}</Fragment>
-                      ))}
-                    />
-                  )
-                })
-              } else {
-                entries.push({
-                  key: block.id,
-                  turnId: block.turnId,
-                  node: renderBlock(block, verbosity, actions, modelName)
-                })
-              }
-            } else {
-              entries.push({
-                key: block.id,
-                turnId: block.turnId,
-                footer: block.kind === 'footer',
-                node: renderBlock(
-                  block,
-                  verbosity,
-                  actions,
-                  modelName,
-                  block.kind === 'footer' ? turnCopyText(state.blocks, block.turnId) : undefined,
-                  block.kind === 'footer'
-                    ? state.blocks.find(
-                        (entry) => entry.kind === 'assistant' && entry.turnId === block.turnId && entry.timestamp
-                      )?.kind === 'assistant'
-                      ? (state.blocks.find(
-                          (entry) => entry.kind === 'assistant' && entry.turnId === block.turnId && entry.timestamp
-                        ) as AssistantBlock).timestamp
-                      : undefined
-                    : undefined
-                )
-              })
-            }
-          }
-          // Group each turn so its quiet metadata (thinking, footer/actions) can reveal on
-          // hover without cluttering the resting transcript.
-          const rows: ReactNode[] = []
-          for (let index = 0; index < entries.length; index += 1) {
-            const turnId = entries[index]!.turnId
-            const groupStart = index
-            const group = [entries[index]!]
-            while (index + 1 < entries.length && entries[index + 1]!.turnId === turnId) {
-              index += 1
-              group.push(entries[index]!)
-            }
-            const bodyEntries = group.filter((entry) => !entry.footer)
-            const footerEntries = group.filter((entry) => entry.footer)
-            const fileChanges = verbosity !== 'quiet' ? deriveTurnFileChanges(state.blocks, turnId) : []
-            rows.push(
-              <div className="vc-turn" data-turn={turnId} key={`turn-${turnId}-${groupStart}`}>
-                {bodyEntries.map((entry) => (
-                  <Fragment key={entry.key}>{entry.node}</Fragment>
-                ))}
-                {fileChanges.map((change) => (
-                  <FileChangeCard key={`file-${turnId}-${change.path}`} change={change} onUndo={onUndoEdit} />
-                ))}
-                {footerEntries.map((entry) => (
-                  <Fragment key={entry.key}>{entry.node}</Fragment>
-                ))}
-              </div>
-            )
-          }
-          for (const comment of pendingComments) {
-            rows.push(
-              <div className="vc-turn vc-turn--pending" key={`pending-${comment.id}`}>
-                <PendingUserRow comment={comment} />
-              </div>
-            )
-          }
-          return rows
-        })()}
+              return (
+                <ComputerActivityView
+                  key={item.key}
+                  blocks={item.tools}
+                  verbosity={verbosity}
+                  actions={actions}
+                  modelName={modelName}
+                />
+              )
+            })}
+            {turn.fileChanges.map((change) => (
+              <FileChangeCard key={`file-${turn.id}-${change.path}`} change={change} onUndo={onUndoEdit} />
+            ))}
+            {turn.footers.map((footer) => (
+              <Fragment key={footer.id}>
+                {renderBlock(footer, verbosity, actions, modelName, turn.copyText, turn.answerTimestamp)}
+              </Fragment>
+            ))}
+          </div>
+        ))}
+        {pendingComments.map((comment) => (
+          <div className="vc-turn vc-turn--pending" key={`pending-${comment.id}`}>
+            <PendingUserRow comment={comment} />
+          </div>
+        ))}
       </div>
     </div>
   )

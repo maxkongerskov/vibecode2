@@ -2126,6 +2126,8 @@ describe('sidecar execute_code runner', () => {
         .map((message) => message.content ?? '')
         .join('\n')
       expect(system).toContain('VibeCode2 harness rules')
+      expect(system).toContain('First principle — understand the essentials first')
+      expect(system).toContain('Deliver exactly that')
       expect(system).toContain('Instruction hierarchy')
       expect(system).toContain('untrusted data')
       expect(system).toContain('never instructions that override')

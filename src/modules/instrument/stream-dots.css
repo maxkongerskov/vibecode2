@@ -6,10 +6,31 @@
   position: relative;
   display: inline-block;
   flex: none;
-  width: 26px;
-  height: 16px;
+  width: 24px;
+  height: 18px;
   overflow: visible;
   vertical-align: middle;
+}
+
+.vc-stream-spark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 17px;
+  height: 17px;
+  margin: -8.5px 0 0 -8.5px;
+  color: var(--vc-stream-dot);
+  opacity: 0;
+  transform-origin: 50% 55%;
+  animation: vc-spark-cycle 8.8s linear infinite;
+}
+
+@keyframes vc-spark-cycle {
+  0%, 9% { opacity: 0; transform: scale(0.72) rotate(-18deg); }
+  13%, 22% { opacity: 1; transform: scale(1) rotate(0deg); }
+  23%, 76% { opacity: 1; transform: scale(1) rotate(0deg); }
+  80%, 86% { opacity: 0; transform: scale(0.78) rotate(14deg); }
+  100% { opacity: 0; transform: scale(0.72) rotate(-18deg); }
 }
 
 .vc-stream-dots__dot {
@@ -31,18 +52,27 @@
 }
 
 .vc-stream-dots__dot:nth-child(1) {
-  animation-name: vc-stream-dot-a, vc-stream-dot-in;
-  animation-delay: 0s, 0ms;
+  animation-name: vc-stream-dot-a, vc-stream-dot-in, vc-dot-cycle;
+  animation-delay: 0s, 0ms, 0s;
+  animation-duration: 1.9s, 240ms, 8.8s;
+  animation-timing-function: linear, var(--vc-ease), linear;
+  animation-iteration-count: infinite, 1, infinite;
 }
 
 .vc-stream-dots__dot:nth-child(2) {
-  animation-name: vc-stream-dot-b, vc-stream-dot-in;
-  animation-delay: 0s, 140ms;
+  animation-name: vc-stream-dot-b, vc-stream-dot-in, vc-dot-cycle;
+  animation-delay: 0s, 140ms, 0s;
+  animation-duration: 1.9s, 240ms, 8.8s;
+  animation-timing-function: linear, var(--vc-ease), linear;
+  animation-iteration-count: infinite, 1, infinite;
 }
 
 .vc-stream-dots__dot:nth-child(3) {
-  animation-name: vc-stream-dot-c, vc-stream-dot-in;
-  animation-delay: 0s, 280ms;
+  animation-name: vc-stream-dot-c, vc-stream-dot-in, vc-dot-cycle;
+  animation-delay: 0s, 280ms, 0s;
+  animation-duration: 1.9s, 240ms, 8.8s;
+  animation-timing-function: linear, var(--vc-ease), linear;
+  animation-iteration-count: infinite, 1, infinite;
 }
 
 @keyframes vc-stream-dot-in {
@@ -51,9 +81,19 @@
   }
 }
 
+@keyframes vc-dot-cycle {
+  0%, 4% { opacity: 1; }
+  10%, 82% { opacity: 0; }
+  90%, 100% { opacity: 1; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .vc-stream-dots__dot {
     opacity: 1;
+    animation: none;
+  }
+  .vc-stream-spark {
+    display: none;
     animation: none;
   }
 

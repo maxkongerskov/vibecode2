@@ -114,20 +114,31 @@ interface Accumulator {
   created: boolean
 }
 
-/** Summarise settled file mutations for one turn, grouped per file. */
-export function deriveTurnFileChanges(blocks: TranscriptBlock[], turnId: string): FileChangeSummary[] {
-  const byPath = new Map<string, Accumulator>()
-  const touch = (path: string): Accumulator => {
+function collectTurnChanges(blocks: TranscriptBlock[]): Map<string, FileChangeSummary[]> {
+  const byTurn = new Map<string, Map<string, Accumulator>>()
+  const touch = (turnId: string, path: string): Accumulator => {
+    let turn = byTurn.get(turnId)
+    if (!turn) {
+      turn = new Map()
+      byTurn.set(turnId, turn)
+    }
     const key = cleanPath(path)
-    let entry = byPath.get(key)
+    let entry = turn.get(key)
     if (!entry) {
       entry = { path: key, turnId, additions: 0, deletions: 0, diffs: [], created: true }
-      byPath.set(key, entry)
+      turn.set(key, entry)
     }
     return entry
   }
-  const apply = (path: string, additions: number, deletions: number, diff: string | undefined, created: boolean): void => {
-    const entry = touch(path)
+  const apply = (
+    turnId: string,
+    path: string,
+    additions: number,
+    deletions: number,
+    diff: string | undefined,
+    created: boolean
+  ): void => {
+    const entry = touch(turnId, path)
     entry.additions += additions
     entry.deletions += deletions
     if (!created) entry.created = false
@@ -135,7 +146,7 @@ export function deriveTurnFileChanges(blocks: TranscriptBlock[], turnId: string)
   }
 
   for (const raw of blocks) {
-    if (raw.kind !== 'tool' || raw.turnId !== turnId) continue
+    if (raw.kind !== 'tool') continue
     const block = raw as ToolBlock
     if (block.state !== 'ok' || block.isError === true || !block.mutatedPaths || block.mutatedPaths.length === 0) continue
     if (!MUTATING_TOOLS.has(block.name)) continue
@@ -147,7 +158,7 @@ export function deriveTurnFileChanges(blocks: TranscriptBlock[], turnId: string)
     if (block.name === 'write_file') {
       const content = typeof args?.content === 'string' ? args.content : ''
       const path = paths[0] ?? argPath ?? 'file'
-      apply(path, lineCount(content), 0, unifiedFromWrite(path, content), true)
+      apply(block.turnId, path, lineCount(content), 0, unifiedFromWrite(path, content), true)
       continue
     }
     if (block.name === 'edit_file') {
@@ -156,9 +167,9 @@ export function deriveTurnFileChanges(blocks: TranscriptBlock[], turnId: string)
       const parsed = parseEditFileBlocks(edits)
       if (parsed.length > 0) {
         const result = diffFromEditBlocks(path, parsed)
-        apply(path, result.additions, result.deletions, result.diff, result.created)
+        apply(block.turnId, path, result.additions, result.deletions, result.diff, result.created)
       } else {
-        touch(path)
+        touch(block.turnId, path)
       }
       continue
     }
@@ -167,25 +178,40 @@ export function deriveTurnFileChanges(blocks: TranscriptBlock[], turnId: string)
       const stats = diffStats(patch)
       const pathsFromPatch = paths.length > 0 ? paths : argPath ? [argPath] : []
       for (const path of pathsFromPatch) {
-        apply(path, stats.additions, stats.deletions, pathsFromPatch.length === 1 ? patch : undefined, false)
+        apply(block.turnId, path, stats.additions, stats.deletions, pathsFromPatch.length === 1 ? patch : undefined, false)
       }
       continue
     }
-    for (const path of paths) touch(path)
+    for (const path of paths) touch(block.turnId, path)
   }
 
-  return [...byPath.values()].map((entry) => ({
-    path: entry.path,
-    turnId: entry.turnId,
-    additions: entry.additions,
-    deletions: entry.deletions,
-    diff: entry.diffs.join('\n'),
-    created: entry.created && entry.deletions === 0
-  }))
+  const result = new Map<string, FileChangeSummary[]>()
+  for (const [turnId, entries] of byTurn) {
+    result.set(
+      turnId,
+      [...entries.values()].map((entry) => ({
+        path: entry.path,
+        turnId: entry.turnId,
+        additions: entry.additions,
+        deletions: entry.deletions,
+        diff: entry.diffs.join('\n'),
+        created: entry.created && entry.deletions === 0
+      }))
+    )
+  }
+  return result
+}
+
+/** Summarise settled file mutations for one turn, grouped per file. */
+export function deriveTurnFileChanges(blocks: TranscriptBlock[], turnId: string): FileChangeSummary[] {
+  return collectTurnChanges(blocks).get(turnId) ?? []
+}
+
+/** One scan for every turn (used by the chat view model). */
+export function deriveAllTurnFileChanges(blocks: TranscriptBlock[]): Map<string, FileChangeSummary[]> {
+  return collectTurnChanges(blocks)
 }
 
 export function deriveFileChanges(blocks: TranscriptBlock[]): FileChangeSummary[] {
-  const turns = new Set<string>()
-  for (const block of blocks) if (block.kind === 'tool') turns.add(block.turnId)
-  return [...turns].flatMap((turnId) => deriveTurnFileChanges(blocks, turnId))
+  return [...collectTurnChanges(blocks).values()].flat()
 }

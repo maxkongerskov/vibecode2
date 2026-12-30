@@ -10,11 +10,11 @@ const tokens = readFileSync(tokensPath, 'utf8')
 // The values written in DIRECTION.md §4 — the design authority. If the token file and
 // the document disagree, one of them is wrong.
 const palettePairs: [string, string, string][] = [
-  ['--vc-canvas', '#FAFAFA', '#09090B'],
-  ['--vc-surface', '#FFFFFF', '#18181B'],
-  ['--vc-ink', '#18181B', '#F4F4F5'],
-  ['--vc-muted', '#71717A', '#A1A1AA'],
-  ['--vc-hairline', '#E4E4E7', '#27272A'],
+  ['--vc-canvas', '#FAFAFA', '#171717'],
+  ['--vc-surface', '#FFFFFF', '#1F1F1F'],
+  ['--vc-ink', '#18181B', '#ECECEC'],
+  ['--vc-muted', '#71717A', '#9A9A9A'],
+  ['--vc-hairline', '#E4E4E7', '#2C2C2C'],
   ['--vc-accent', '#3556F0', '#8A9BFF'],
   ['--vc-accent-ink', '#FFFFFF', '#0F1020']
 ]

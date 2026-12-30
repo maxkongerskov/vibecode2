@@ -549,7 +549,7 @@ export function Composer({
             rows={1}
             value={value}
             disabled={disabled}
-            placeholder={placeholder}
+            placeholder={busy ? 'Type a follow-up to queue…' : placeholder}
             aria-label="Message"
             onChange={(event) => {
               setSlashIndex(0)

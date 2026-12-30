@@ -106,11 +106,11 @@ not belong on screen.
 
 | Token | Light | Dark | Role |
 |---|---|---|---|
-| `surface` | `#FFFFFF` | `#18181B` | cards, composer |
-| `canvas` | `#FAFAFA` | `#09090B` | window background |
-| `ink` | `#18181B` | `#F4F4F5` | primary text |
-| `muted` | `#71717A` | `#A1A1AA` | meta, timestamps, hints |
-| `hairline` | `#E4E4E7` | `#27272A` | borders, dividers |
+| `surface` | `#FFFFFF` | `#1F1F1F` | cards, composer |
+| `canvas` | `#FAFAFA` | `#171717` | window background |
+| `ink` | `#18181B` | `#ECECEC` | primary text |
+| `muted` | `#71717A` | `#9A9A9A` | meta, timestamps, hints |
+| `hairline` | `#E4E4E7` | `#2C2C2C` | borders, dividers |
 | `accent` (Signal) | `#3556F0` | `#8A9BFF` | focus ring, live counters, send |
 | `accent-ink` | `#FFFFFF` | `#0F1020` | text on accent |
 
@@ -122,8 +122,8 @@ Semantic colors are separate from the brand accent and used only for state:
 
 | Role | Face (OFL) | Size / line | Notes |
 |---|---|---|---|
-| Agent prose / titles | **Newsreader** (or Literata) | 15.5 / 1.62 | editorial serif, the agent's voice |
-| UI, user message, controls | **Instrument Sans** | 13.5 / 1.45 | humanist sans, calm |
+| Agent prose / titles | **Newsreader** (or Literata) | 16 / 1.55 | editorial serif, the agent's voice |
+| UI, user message, controls | **Instrument Sans** | 14 / 1.45 | humanist sans, calm |
 | Code, diffs, HUD numerals | **Geist Mono** (or Commit Mono) | 12.5 / 1.55 | tabular numerals always on |
 
 Rules: one serif voice for the agent only; `font-variant-numeric: tabular-nums` on every

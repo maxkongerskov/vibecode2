@@ -310,3 +310,69 @@
   color: var(--vc-muted);
   text-align: right;
 }
+
+
+/* Claude-style active status: a moving highlight sweeps across the status text every ~3s. */
+.vc-stateline__text {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.vc-stateline--streaming .vc-stateline__text {
+  background: linear-gradient(
+    100deg,
+    var(--vc-muted) 0%,
+    var(--vc-muted) 36%,
+    var(--vc-ink) 48%,
+    var(--vc-ink) 55%,
+    var(--vc-muted) 67%,
+    var(--vc-muted) 100%
+  );
+  background-size: 300% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  animation: vc-stateline-shimmer 3.15s linear infinite;
+}
+
+.vc-stateline--streaming .vc-stateline__text .vc-stateline__word,
+.vc-stateline--streaming .vc-stateline__text .vc-stateline__detail,
+.vc-stateline--streaming .vc-stateline__text .vc-stateline__timer,
+.vc-stateline--streaming .vc-stateline__text .vc-stateline__tokens,
+.vc-stateline--streaming .vc-stateline__text .vc-stateline__sep {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+.vc-stateline__chevron {
+  flex: none;
+  margin-left: -2px;
+  color: var(--vc-muted);
+  opacity: 0.75;
+}
+
+@keyframes vc-stateline-shimmer {
+  from {
+    background-position: 105% 0;
+  }
+  to {
+    background-position: -105% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vc-stateline--streaming .vc-stateline__text {
+    animation: none;
+    background: none;
+    color: var(--vc-muted);
+  }
+  .vc-stateline--streaming .vc-stateline__text .vc-stateline__word,
+  .vc-stateline--streaming .vc-stateline__text .vc-stateline__detail,
+  .vc-stateline--streaming .vc-stateline__text .vc-stateline__timer,
+  .vc-stateline--streaming .vc-stateline__text .vc-stateline__tokens,
+  .vc-stateline--streaming .vc-stateline__text .vc-stateline__sep {
+    color: var(--vc-muted);
+    -webkit-text-fill-color: currentColor;
+  }
+}

@@ -36,6 +36,15 @@ export const StreamDots = memo(function StreamDots() {
       <span className="vc-stream-dots__dot" />
       <span className="vc-stream-dots__dot" />
       <span className="vc-stream-dots__dot" />
+      <svg className="vc-stream-spark" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+        <path
+          d="M3.9 14.7c2.3-3.2 5.2-7 7.7-9.6 1.5-1.6 3.7-.6 3.3 1.7-.4 2.6-2.7 4.8-4.8 4.1-1.3-.4-.7-2 .9-2.5"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
     </span>
   )
 })
@@ -54,7 +63,13 @@ export const StateLine = memo(function StateLine({ state, nowMs, className }: St
   const tokens = Math.round(turnCompletionTokens(state))
   return (
     <div
-      className={cx('vc-stateline', `vc-stateline--${state.phase}`, active && 'is-active', className)}
+      className={cx(
+        'vc-stateline',
+        `vc-stateline--${state.phase}`,
+        active && 'is-active',
+        streaming && 'vc-stateline--streaming',
+        className
+      )}
       data-testid="state-line"
       data-phase={state.phase}
       data-active={active ? 'true' : 'false'}
@@ -62,37 +77,33 @@ export const StateLine = memo(function StateLine({ state, nowMs, className }: St
       aria-live="polite"
     >
       {streaming ? <StreamDots /> : <span className="vc-stateline__pulse" aria-hidden="true" />}
-      {view.timer ? (
-        <>
-          <span className="vc-stateline__timer" data-testid="state-timer">
-            {view.timer}
-          </span>
-        </>
-      ) : null}
-      {streamingText && tokens > 0 ? (
-        <>
-          {view.timer ? (
-            <span className="vc-stateline__sep" aria-hidden="true">
-              ·
-            </span>
-          ) : null}
-          <span className="vc-stateline__tokens" data-testid="state-tokens">
-            {formatTokens(tokens)} {tokens === 1 ? 'token' : 'tokens'}
-          </span>
-        </>
-      ) : null}
-      <span key={view.word} className="vc-stateline__word">
-        {view.word}
-      </span>
-      {view.detail ? (
-        <>
-          <span className="vc-stateline__sep" aria-hidden="true">
-            ·
-          </span>
+      <span className="vc-stateline__text">
+        <span key={view.word} className="vc-stateline__word">
+          {view.word}
+        </span>
+        {view.detail ? (
           <span className="vc-stateline__detail" title={state.activeToolLabel ?? undefined}>
             {view.detail}
           </span>
-        </>
+        ) : null}
+        {view.timer ? (
+          <span className="vc-stateline__timer" data-testid="state-timer">
+            {view.timer}
+          </span>
+        ) : null}
+        {streamingText && tokens > 0 ? (
+          <>
+            <span className="vc-stateline__sep" aria-hidden="true">
+              ·
+            </span>
+            <span className="vc-stateline__tokens" data-testid="state-tokens">
+              {formatTokens(tokens)} {tokens === 1 ? 'token' : 'tokens'}
+            </span>
+          </>
+        ) : null}
+      </span>
+      {active || streaming ? (
+        <Icon name="chevron-right" size={12} className="vc-stateline__chevron" />
       ) : null}
       {state.phase === 'waiting' ? (
         <span className="vc-stateline__wait" aria-hidden="true">

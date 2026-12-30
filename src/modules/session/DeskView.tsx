@@ -560,7 +560,8 @@ export function DeskView({
   const model = activeModel(state)
   const capability = capabilityOf(state)
   const displayModel = model ? modelLabel(model) : undefined
-  const projectLabel = ((mainCheckout ?? projectRoot).split('/').filter(Boolean).pop() ?? 'Workspace')
+  const isScratchFolder = /\/scratch(\/|$)/.test(projectRoot) || (mainCheckout != null && /\/scratch(\/|$)/.test(mainCheckout))
+  const projectLabel = isScratchFolder ? 'No folder' : ((mainCheckout ?? projectRoot).split('/').filter(Boolean).pop() ?? 'Workspace')
   const changedCount = useMemo(() => {
     const paths = new Set<string>()
     for (const block of state.transcript.blocks) {
@@ -735,11 +736,13 @@ export function DeskView({
     >
       <header className="vc-desk__bar">
         {leading}
-        <span className="vc-desk__crumb">
-          <Icon name="folder" size={14} className="vc-desk__crumb-icon" />
-          <span className="vc-desk__project">{projectLabel}</span>
-          <span className="vc-desk__crumb-sep" aria-hidden="true">/</span>
-        </span>
+        {projectLabel !== 'No folder' ? (
+          <span className="vc-desk__crumb">
+            <Icon name="folder" size={14} className="vc-desk__crumb-icon" />
+            <span className="vc-desk__project">{projectLabel}</span>
+            <span className="vc-desk__crumb-sep" aria-hidden="true">/</span>
+          </span>
+        ) : null}
         <span className="vc-desk__title" data-testid="desk-title">
           {title}
         </span>
