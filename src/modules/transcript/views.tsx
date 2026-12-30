@@ -195,10 +195,6 @@ const AssistantProse = memo(function AssistantProse({ block, verbosity }: { bloc
       : []
   return (
     <div className="vc-block vc-block--assistant" data-block="assistant" data-streaming={block.streaming}>
-      <div className="vc-assistant-signature" aria-hidden="true">
-        <span className="vc-assistant-mark">V</span>
-        <span>VibeCode2</span>
-      </div>
       <Markdown
         text={visible}
         className={`vc-prose vc-prose--${verbosity}${block.streaming ? ' vc-prose--streaming' : ''}`}

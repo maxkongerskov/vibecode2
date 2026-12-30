@@ -575,4 +575,30 @@ describe('Thread UI refinements', () => {
     expect(html).toMatch(/vc-turn-footer__time[^>]*dateTime="2026-12-30T10:00:02Z"/)
     expect(html).not.toContain('vc-answer-time')
   })
+
+  it('renders no assistant icon or name above the answer', () => {
+    let state = emptyTranscript()
+    state = applyEvent(state, { type: 'turn.started', turnId: 't1' }, 0)
+    state = applyEvent(
+      state,
+      { type: 'message.user', id: 'u1', content: 'Hi', timestamp: '2026-12-30T10:00:00Z' },
+      10
+    )
+    state = applyEvent(
+      state,
+      {
+        type: 'message.assistant',
+        id: 'a1',
+        content: 'Hello.',
+        reasoningContent: '',
+        toolCalls: [],
+        timestamp: '2026-12-30T10:00:02Z'
+      },
+      20
+    )
+    const html = render(state, { verbose: 'standard', focus: false })
+    expect(html).not.toContain('vc-assistant-signature')
+    expect(html).not.toContain('vc-assistant-mark')
+    expect(html).not.toContain('>VibeCode2<')
+  })
 })
