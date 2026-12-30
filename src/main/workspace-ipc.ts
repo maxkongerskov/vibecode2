@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { homedir } from 'node:os'
 import { promisify } from 'node:util'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { app, clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
@@ -868,14 +868,25 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     if (commandRoot(rawRoot) === null) return []
     const win = options.getWindow()
     const dialogOptions = {
-      title: 'Attach images',
+      title: 'Attach images or folders',
       buttonLabel: 'Attach',
-      properties: ['openFile', 'multiSelections'] as Array<'openFile' | 'multiSelections'>,
+      properties: ['openFile', 'openDirectory', 'multiSelections'] as Array<
+        'openFile' | 'openDirectory' | 'multiSelections'
+      >,
       filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'heif', 'bmp', 'tif', 'tiff'] }]
     }
     const result = win ? await dialog.showOpenDialog(win, dialogOptions) : await dialog.showOpenDialog(dialogOptions)
     if (result.canceled || result.filePaths.length === 0) return []
-    return result.filePaths.slice(0, 4).map((path) => ({ path, name: basename(path) }))
+    const picked: Array<{ path: string; name: string; kind: 'image' | 'folder' }> = []
+    for (const path of result.filePaths.slice(0, 4)) {
+      try {
+        const kind = statSync(path).isDirectory() ? 'folder' : 'image'
+        picked.push({ path, name: basename(path), kind })
+      } catch {
+        // Skip a path that disappeared between the picker closing and this read.
+      }
+    }
+    return picked
   })
 
   ipcMain.handle('workspace:folder-context', async (_event, rawPath: unknown) => {

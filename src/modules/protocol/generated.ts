@@ -7,6 +7,7 @@ export type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'max'
 export type ExecutionMode = 'plan' | 'build' | 'edit' | 'yolo' | 'ask' | 'approve' | 'auto' | 'full'
 export type ApprovalDecision = 'once' | 'always' | 'never' | 'deny'
 export type PatchDecision = 'acceptAll' | 'rejectAll'
+export type AttachmentKind = 'image' | 'folder' | 'file'
 export type TurnOutcome = 'completed' | 'cancelled' | 'max_turn_requests' | 'max_tokens' | 'error'
 export type RuleKind = 'deny' | 'ask' | 'allow'
 export type BackendKind = 'ollama' | 'unslothStudio' | 'lmStudio' | 'exo' | 'omlx' | 'custom' | 'openrouter' | 'openai' | 'anthropic' | 'groq' | 'deepseek' | 'xai' | 'mistral' | 'together' | 'fireworks' | 'google'
@@ -48,6 +49,12 @@ export interface ModelSpec {
   family?: string
   quantization?: string
   compatibility?: ProviderCompatibility
+}
+
+export interface UserAttachment {
+  kind: AttachmentKind
+  name: string
+  path?: string
 }
 
 export interface ToolCall {
@@ -250,6 +257,7 @@ export interface UserMessageRequest {
   text: string
   displayText?: string
   images?: string[]
+  attachments?: UserAttachment[]
 }
 
 export interface UserSteerRequest {
@@ -450,6 +458,7 @@ export interface MessageUserEvent {
   id: string
   content: string
   timestamp: string
+  attachments?: UserAttachment[]
 }
 
 export interface TextDeltaEvent {
@@ -738,6 +747,11 @@ export const PROTOCOL_SCHEMA = {
       "acceptAll",
       "rejectAll"
     ],
+    "AttachmentKind": [
+      "image",
+      "folder",
+      "file"
+    ],
     "TurnOutcome": [
       "completed",
       "cancelled",
@@ -835,6 +849,11 @@ export const PROTOCOL_SCHEMA = {
       "family?": "string",
       "quantization?": "string",
       "compatibility?": "ProviderCompatibility"
+    },
+    "UserAttachment": {
+      "kind": "AttachmentKind",
+      "name": "string",
+      "path?": "string"
     },
     "ToolCall": {
       "id": "string",
@@ -1007,12 +1026,13 @@ export const PROTOCOL_SCHEMA = {
       }
     },
     "user.message": {
-      "note": "Starts a turn. The turn.accepted reply precedes the first event. Optional displayText keeps the user's original draft (with @mentions/commands) in the transcript while text carries expanded context to the model.",
+      "note": "Starts a turn. The turn.accepted reply precedes the first event. Optional displayText keeps the user's original draft (with @mentions/commands) in the transcript while text carries expanded context to the model. Optional attachments carry display metadata for files/folders attached to the input card so the transcript renders the same card the model received context for.",
       "fields": {
         "sessionId": "string",
         "text": "string",
         "displayText?": "string",
-        "images?": "[string]"
+        "images?": "[string]",
+        "attachments?": "[UserAttachment]"
       }
     },
     "user.steer": {
@@ -1197,7 +1217,8 @@ export const PROTOCOL_SCHEMA = {
       "fields": {
         "id": "string",
         "content": "string",
-        "timestamp": "string"
+        "timestamp": "string",
+        "attachments?": "[UserAttachment]"
       }
     },
     "text.delta": {

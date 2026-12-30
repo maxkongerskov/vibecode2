@@ -10,6 +10,7 @@ import {
   decideApproval,
   effectiveVerbosity,
   emptyTranscript,
+  hydrateTranscript,
   formatDuration,
   formatTokens,
   highlight,
@@ -638,6 +639,60 @@ describe('Thread UI refinements', () => {
     expect(html).toContain('vc-turn-footer__time')
     expect(html).toMatch(/vc-turn-footer__time[^>]*dateTime="2026-12-30T10:00:02Z"/)
     expect(html).not.toContain('vc-answer-time')
+  })
+
+  it('renders folder attachment cards above the sent user message and keeps them across restore', () => {
+    let state = emptyTranscript()
+    state = applyEvent(state, { type: 'turn.started', turnId: 't1' }, 0)
+    state = applyEvent(
+      state,
+      {
+        type: 'message.user',
+        id: 'u1',
+        content: 'inspect this',
+        timestamp: '2026-12-30T10:00:00Z',
+        attachments: [
+          {
+            kind: 'folder',
+            name: 'Claude Desktop Demo',
+            path: '/Users/maxkongerskov/Desktop/Claude Desktop Demo'
+          }
+        ]
+      },
+      10
+    )
+    const html = render(state, { verbose: 'standard', focus: false })
+    expect(html).toContain('data-testid="user-attachments"')
+    expect(html).toContain('data-kind="folder"')
+    expect(html).toContain('Claude Desktop Demo')
+    expect(html).toContain('~/Desktop')
+    expect(html).toContain('inspect this')
+    // The card precedes the bubble inside the user row (attachment on top, draft below).
+    expect(html.indexOf('user-attachments')).toBeLessThan(html.indexOf('vc-user-bubble'))
+
+    // Persisted conversation blocks keep the attachment metadata through hydration.
+    const hydrated = hydrateTranscript(JSON.parse(JSON.stringify(state.blocks)) as unknown[])
+    const restored = render(hydrated, { verbose: 'standard', focus: false })
+    expect(restored).toContain('Claude Desktop Demo')
+    expect(restored).toContain('~/Desktop')
+
+    // Queued follow-ups carry the same cards.
+    const queued = renderToStaticMarkup(
+      createElement(Transcript, {
+        state,
+        view: { verbose: 'standard', focus: false },
+        pendingComments: [
+          {
+            id: 'queue',
+            content: 'also inspect this',
+            state: 'queued',
+            attachments: [{ kind: 'folder', name: 'Notes', path: '/Users/me/Desktop/Notes' }]
+          }
+        ]
+      })
+    )
+    expect(queued).toContain('Notes')
+    expect(queued).toContain('~/Desktop')
   })
 
   it('renders no assistant icon or name above the answer', () => {

@@ -30,6 +30,11 @@
       "acceptAll",
       "rejectAll"
     ],
+    "AttachmentKind": [
+      "image",
+      "folder",
+      "file"
+    ],
     "TurnOutcome": [
       "completed",
       "cancelled",
@@ -127,6 +132,11 @@
       "family?": "string",
       "quantization?": "string",
       "compatibility?": "ProviderCompatibility"
+    },
+    "UserAttachment": {
+      "kind": "AttachmentKind",
+      "name": "string",
+      "path?": "string"
     },
     "ToolCall": {
       "id": "string",
@@ -299,12 +309,13 @@
       }
     },
     "user.message": {
-      "note": "Starts a turn. The turn.accepted reply precedes the first event. Optional displayText keeps the user's original draft (with @mentions/commands) in the transcript while text carries expanded context to the model.",
+      "note": "Starts a turn. The turn.accepted reply precedes the first event. Optional displayText keeps the user's original draft (with @mentions/commands) in the transcript while text carries expanded context to the model. Optional attachments carry display metadata for files/folders attached to the input card so the transcript renders the same card the model received context for.",
       "fields": {
         "sessionId": "string",
         "text": "string",
         "displayText?": "string",
-        "images?": "[string]"
+        "images?": "[string]",
+        "attachments?": "[UserAttachment]"
       }
     },
     "user.steer": {
@@ -489,7 +500,8 @@
       "fields": {
         "id": "string",
         "content": "string",
-        "timestamp": "string"
+        "timestamp": "string",
+        "attachments?": "[UserAttachment]"
       }
     },
     "text.delta": {

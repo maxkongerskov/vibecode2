@@ -2,7 +2,7 @@
 // The reduction is structural-sharing: an event replaces at most the blocks it touches,
 // so earlier blocks keep their object identity and memoised renderers skip them. That is
 // what "stable append" means for the streaming prose below.
-import type { ApprovalDecision, EventMessage, PatchDecision } from '@modules/protocol'
+import type { ApprovalDecision, EventMessage, PatchDecision, UserAttachment } from '@modules/protocol'
 import { PLAN_TOOLS, parsePlanChecklist, type PlanStepStatus } from './plan'
 export type { PlanStepStatus } from './plan'
 
@@ -18,6 +18,8 @@ export interface UserBlock extends BlockBase {
   kind: 'user'
   content: string
   timestamp: string
+  /** Attachment cards that were attached to the input card when this draft was sent. */
+  attachments?: UserAttachment[]
 }
 
 export interface AssistantBlock extends BlockBase {
@@ -276,12 +278,17 @@ export function applyEvent(state: TranscriptState, event: EventMessage, nowMs?: 
     }
 
     case 'message.user': {
+      const attachments =
+        event.attachments && event.attachments.length > 0
+          ? event.attachments.map((entry) => ({ ...entry }))
+          : undefined
       const block: UserBlock = {
         kind: 'user',
         id: `user-${event.id}`,
         turnId: state.activeTurnId ?? state.turnKey,
         content: event.content,
-        timestamp: event.timestamp
+        timestamp: event.timestamp,
+        ...(attachments ? { attachments } : {})
       }
       return { ...state, blocks: [...state.blocks, block] }
     }

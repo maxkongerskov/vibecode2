@@ -48,6 +48,12 @@ public enum ProtocolV0 {
         case rejectAll = "rejectAll"
     }
 
+    public enum AttachmentKind: String, Codable, Sendable, Equatable, CaseIterable {
+        case image = "image"
+        case folder = "folder"
+        case file = "file"
+    }
+
     public enum TurnOutcome: String, Codable, Sendable, Equatable, CaseIterable {
         case completed = "completed"
         case cancelled = "cancelled"
@@ -186,6 +192,18 @@ public enum ProtocolV0 {
             self.family = family
             self.quantization = quantization
             self.compatibility = compatibility
+        }
+    }
+
+    public struct UserAttachment: Codable, Sendable, Equatable {
+        public var kind: AttachmentKind
+        public var name: String
+        public var path: String?
+
+        public init(kind: AttachmentKind, name: String, path: String? = nil) {
+            self.kind = kind
+            self.name = name
+            self.path = path
         }
     }
 
@@ -568,13 +586,15 @@ public enum ProtocolV0 {
         public var text: String
         public var displayText: String?
         public var images: [String]?
+        public var attachments: [UserAttachment]?
 
-        public init(id: Int? = nil, sessionId: String, text: String, displayText: String? = nil, images: [String]? = nil) {
+        public init(id: Int? = nil, sessionId: String, text: String, displayText: String? = nil, images: [String]? = nil, attachments: [UserAttachment]? = nil) {
             self.id = id
             self.sessionId = sessionId
             self.text = text
             self.displayText = displayText
             self.images = images
+            self.attachments = attachments
         }
     }
 
@@ -912,11 +932,13 @@ public enum ProtocolV0 {
         public var id: String
         public var content: String
         public var timestamp: String
+        public var attachments: [UserAttachment]?
 
-        public init(id: String, content: String, timestamp: String) {
+        public init(id: String, content: String, timestamp: String, attachments: [UserAttachment]? = nil) {
             self.id = id
             self.content = content
             self.timestamp = timestamp
+            self.attachments = attachments
         }
     }
 

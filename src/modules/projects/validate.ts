@@ -12,6 +12,7 @@ import {
   normalizedBrowserHost,
   type ProviderCompatibility,
   redactSecrets,
+  sanitizeUserAttachments,
   validateBackendURL
 } from '@modules/protocol'
 import {
@@ -244,12 +245,19 @@ export function sanitizeSessionRecord(raw: unknown): SessionRecord | null {
           images.push(safe)
         }
       }
+      let attachments: NonNullable<SessionRecord['queued']>[number]['attachments']
+      if (entry.attachments !== undefined) {
+        const parsed = sanitizeUserAttachments(entry.attachments)
+        if (!parsed) return null
+        if (parsed.length > 0) attachments = parsed
+      }
       items.push({
         id: qid,
         text,
         createdAt: entry.createdAt,
         ...(displayText ? { displayText } : {}),
-        ...(images && images.length > 0 ? { images } : {})
+        ...(images && images.length > 0 ? { images } : {}),
+        ...(attachments ? { attachments } : {})
       })
     }
     if (items.length > 0) queued = items

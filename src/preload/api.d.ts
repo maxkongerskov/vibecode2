@@ -17,7 +17,8 @@ import type {
   ProviderCompatibility,
   QueuedMessage,
   ServerMessage,
-  ThinkingEffort
+  ThinkingEffort,
+  UserAttachment
 } from '@modules/protocol'
 
 export interface EngineStartInputView {
@@ -44,7 +45,7 @@ export interface EngineStartResultView {
 }
 
 export type EngineCommandView = (
-  | { type: 'user.message'; text: string; displayText?: string; images?: string[] }
+  | { type: 'user.message'; text: string; displayText?: string; images?: string[]; attachments?: UserAttachment[] }
   | { type: 'user.steer'; text: string }
   | { type: 'mode.set'; permission?: ExecutionMode; effort?: ThinkingEffort }
   | { type: 'model.set'; model?: ModelSpec; backend?: BackendConfig }

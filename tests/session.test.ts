@@ -446,6 +446,43 @@ describe('DeskController turns', () => {
     controller.dispose()
   })
 
+  it('sends attachment cards with displayText and keeps them on queued follow-ups', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    const folder = { kind: 'folder' as const, name: 'Claude Desktop Demo', path: '/Users/max/Desktop/Claude Desktop Demo' }
+
+    expect(
+      await controller.send('inspect this\n\n--- Attached Folder ---\n@folder:Claude Desktop Demo:\nnotes.txt', {
+        displayText: 'inspect this',
+        attachments: [folder]
+      })
+    ).toEqual({ ok: true })
+    expect(bridge.ofType('user.message')[0]).toEqual({
+      type: 'user.message',
+      text: 'inspect this\n\n--- Attached Folder ---\n@folder:Claude Desktop Demo:\nnotes.txt',
+      displayText: 'inspect this',
+      attachments: [folder]
+    })
+
+    // The turn is active (instrument in sending), so the next send queues with its cards.
+    expect(await controller.send('queued inspect', { displayText: 'queued inspect', attachments: [folder] })).toEqual({
+      ok: true,
+      queued: true
+    })
+    expect(controller.getSnapshot().queue[0]?.attachments).toEqual([folder])
+
+    bridge.emit(event('turn.finished', { reason: 'stop' }))
+    await flush()
+    expect(bridge.ofType('user.message').at(-1)).toEqual({
+      type: 'user.message',
+      text: 'queued inspect',
+      displayText: 'queued inspect',
+      attachments: [folder]
+    })
+    controller.dispose()
+  })
+
   it('queues multiple follow-ups while busy, keeps ids, removes one, and drains in order', async () => {
     const bridge = new FakeBridge()
     const controller = makeController(bridge)

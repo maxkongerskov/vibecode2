@@ -21,7 +21,8 @@ import type {
   PermissionRule,
   ProviderCompatibility,
   ServerMessage,
-  ThinkingEffort
+  ThinkingEffort,
+  UserAttachment
 } from '@modules/protocol'
 import { kindOf } from '@modules/protocol'
 import {
@@ -803,17 +804,25 @@ export class DeskController {
 
   /* ── Turns ─────────────────────────────────────────────────────────────────── */
 
-  async send(text: string, options: { displayText?: string; images?: string[] } = {}): Promise<DeskSendResult> {
+  async send(
+    text: string,
+    options: { displayText?: string; images?: string[]; attachments?: UserAttachment[] } = {}
+  ): Promise<DeskSendResult> {
     const trimmed = text.trim()
     if (!trimmed) return { ok: false, error: 'Nothing to send' }
     if (!this.bridge || this.state.status !== 'ready') return { ok: false, error: 'No session is open' }
+    const attachments =
+      options.attachments && options.attachments.length > 0
+        ? options.attachments.map((entry) => ({ ...entry }))
+        : undefined
     if (isInstrumentActive(this.state.instrument)) {
       const item: QueuedMessage = {
         id: this.makeMessageId(),
         text: trimmed,
         createdAt: this.now(),
         ...(options.displayText ? { displayText: options.displayText } : {}),
-        ...(options.images && options.images.length > 0 ? { images: [...options.images] } : {})
+        ...(options.images && options.images.length > 0 ? { images: [...options.images] } : {}),
+        ...(attachments ? { attachments } : {})
       }
       const queue = [...this.state.queue, item]
       this.set({ queue, queued: queue[0]?.text ?? null })
@@ -825,7 +834,8 @@ export class DeskController {
       type: 'user.message',
       text: trimmed,
       ...(options.displayText ? { displayText: options.displayText } : {}),
-      ...(options.images && options.images.length > 0 ? { images: options.images } : {})
+      ...(options.images && options.images.length > 0 ? { images: options.images } : {}),
+      ...(attachments ? { attachments } : {})
     })
     if (!result.ok) {
       const message = result.message ?? result.code ?? 'Could not send the message'
@@ -844,7 +854,10 @@ export class DeskController {
    * loop or queueing for later. The sidecar does not interrupt/clear context — AgentCore
    * appends the steer to the live conversation plus a system reminder at its next checkpoint.
    */
-  async steer(text: string, options: { displayText?: string; images?: string[] } = {}): Promise<DeskSendResult> {
+  async steer(
+    text: string,
+    options: { displayText?: string; images?: string[]; attachments?: UserAttachment[] } = {}
+  ): Promise<DeskSendResult> {
     const trimmed = text.trim()
     if (!trimmed) return { ok: false, error: 'Nothing to send' }
     if (!this.bridge || this.state.status !== 'ready') return { ok: false, error: 'No session is open' }
@@ -854,7 +867,10 @@ export class DeskController {
       text: trimmed,
       createdAt: this.now(),
       ...(options.displayText ? { displayText: options.displayText } : {}),
-      ...(options.images && options.images.length > 0 ? { images: [...options.images] } : {})
+      ...(options.images && options.images.length > 0 ? { images: [...options.images] } : {}),
+      ...(options.attachments && options.attachments.length > 0
+        ? { attachments: options.attachments.map((entry) => ({ ...entry })) }
+        : {})
     }
     const previousSteers = this.state.pendingSteers
     const pendingSteers = [...previousSteers, item]
@@ -885,7 +901,8 @@ export class DeskController {
       this.set({ queue: rest, queued: rest[0]?.text ?? null })
       return this.send(item.text, {
         ...(item.displayText ? { displayText: item.displayText } : {}),
-        ...(item.images && item.images.length > 0 ? { images: item.images } : {})
+        ...(item.images && item.images.length > 0 ? { images: item.images } : {}),
+        ...(item.attachments && item.attachments.length > 0 ? { attachments: item.attachments } : {})
       })
     }
     if (this.state.interrupting) return { ok: true }
@@ -1184,7 +1201,8 @@ export class DeskController {
     this.set({ queue: rest, queued: rest[0]?.text ?? null })
     void this.send(next.text, {
       ...(next.displayText ? { displayText: next.displayText } : {}),
-      ...(next.images && next.images.length > 0 ? { images: next.images } : {})
+      ...(next.images && next.images.length > 0 ? { images: next.images } : {}),
+      ...(next.attachments && next.attachments.length > 0 ? { attachments: next.attachments } : {})
     }).then((result) => {
       if (!result.ok) {
         this.set({

@@ -142,6 +142,18 @@ describe('projects validation', () => {
     expect(sanitizeExportPath('relative.md')).toBeNull()
   })
 
+  it('keeps valid queued attachment cards and rejects malformed ones', () => {
+    const folder = { kind: 'folder' as const, name: 'Notes', path: '/Users/max/Desktop/Notes' }
+    const good = sampleSession({
+      queued: [{ id: 'q-1', text: 'inspect', createdAt: 1, displayText: 'inspect', attachments: [folder] }]
+    })
+    expect(sanitizeSessionPut({ record: good })?.record.queued?.[0]?.attachments).toEqual([folder])
+    const bad = sampleSession({
+      queued: [{ id: 'q-1', text: 'inspect', createdAt: 1, attachments: [{ kind: 'folder' as never, name: '' }] }]
+    })
+    expect(sanitizeSessionPut({ record: bad })).toBeNull()
+  })
+
   it('rejects conversations whose block shape or id does not match the session', () => {
     const base = { version: 1, id: 's-1', savedAt: 5, blocks: [{ id: 't1-u1', kind: 'user', turnId: 't1', content: 'hi' }] }
     expect(sanitizeConversation(base, 's-1')).not.toBeNull()

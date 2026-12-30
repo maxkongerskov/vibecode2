@@ -981,21 +981,22 @@
 }
 
 
-/* ── Image attachments: compact chips inside the composer card ─────────────── */
+/* ── Attachments inside the composer card ──────────────────────────────────── */
 
 .vc-attachments {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  padding: 0 2px 8px;
+  gap: 8px;
+  padding: 4px 2px 10px;
 }
 
 .vc-attachment {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   max-width: 220px;
-  height: 24px;
+  min-height: 26px;
   padding: 0 4px 0 8px;
   border: var(--vc-hairline-width) solid var(--vc-composer-border);
   border-radius: 999px;
@@ -1006,20 +1007,54 @@
 }
 
 .vc-attachment--folder {
-  border-color: var(--vc-accent-border, var(--vc-composer-border));
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 230px;
+  max-width: 320px;
+  min-height: 0;
+  padding: 14px 18px 14px 16px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--vc-composer-tile);
+  color: var(--vc-ink);
+  font-size: 13.5px;
 }
 
-.vc-attachment__tag {
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--vc-accent);
+.vc-attachment__icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--vc-muted);
+}
+
+.vc-attachment__body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
 }
 
 .vc-attachment__name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  line-height: 1.25;
+}
+
+.vc-attachment--folder .vc-attachment__name {
+  color: var(--vc-ink);
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+}
+
+.vc-attachment__location {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vc-muted);
+  font-size: 12px;
+  line-height: 1.25;
 }
 
 .vc-attachment__remove {
@@ -1034,6 +1069,24 @@
   background: transparent;
   color: var(--vc-muted);
   cursor: pointer;
+}
+
+.vc-attachment--folder .vc-attachment__remove {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  background: var(--vc-composer-bg);
+  opacity: 0;
+  transition:
+    opacity var(--vc-t-fast) var(--vc-ease),
+    color var(--vc-t-fast) var(--vc-ease);
+}
+
+.vc-attachment--folder:hover .vc-attachment__remove,
+.vc-attachment--folder:focus-within .vc-attachment__remove {
+  opacity: 1;
 }
 
 .vc-attachment__remove:hover {

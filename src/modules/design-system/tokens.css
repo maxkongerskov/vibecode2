@@ -48,8 +48,10 @@
   --vc-composer-border: light-dark(#E4E4E7, #3B3B3B);
   --vc-composer-border-hover: light-dark(#D4D4D8, #4C4C4C);
   --vc-composer-hover: light-dark(#F4F4F5, #343434);
+  --vc-composer-tile: light-dark(#F4F4F5, #303030);
   --vc-composer-send-disabled: light-dark(#A1A1AA, #6A6A6A);
   --vc-user-bubble: light-dark(#F0F0EF, #222021);
+  --vc-attachment-tile: light-dark(#F4F4F5, #1F1F1F);
   --vc-sidebar-bg: light-dark(#F4F4F5, #1C1C1C);
   --vc-sidebar-hover: light-dark(#ECECEE, #252525);
   --vc-sidebar-active: light-dark(#E4E4E7, #2C2C2C);

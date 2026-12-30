@@ -15,6 +15,7 @@ import {
   type ThinkingEffort,
   MAX_BROWSER_HOSTS,
   normalizedBrowserHost,
+  sanitizeUserAttachments,
   validateBackendURL
 } from '@modules/protocol'
 import type { EngineCommand, EngineStartInput } from './host'
@@ -462,11 +463,17 @@ function parseCommand(value: Record<string, unknown>): EngineCommand | null {
         if (cleaned.some((entry) => !entry || entry.length > 4000)) return null
         images = cleaned
       }
+      let attachments: ReturnType<typeof sanitizeUserAttachments> = null
+      if (value.attachments !== undefined) {
+        attachments = sanitizeUserAttachments(value.attachments)
+        if (attachments === null) return null
+      }
       return {
         type: 'user.message',
         text,
         ...(displayText !== undefined ? { displayText } : {}),
-        ...(images !== undefined ? { images } : {})
+        ...(images !== undefined ? { images } : {}),
+        ...(attachments && attachments.length > 0 ? { attachments } : {})
       }
     }
     case 'user.steer': {

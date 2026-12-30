@@ -644,6 +644,60 @@ describe('round-trip: TS client ↔ Swift sidecar ↔ mock backend', () => {
     expect(second.events).toEqual(first.events)
   })
 
+  it('keeps the draft and folder card metadata on message.user while the model gets expanded context', async () => {
+    const scenario = await startScenario([...textTurnScript(), ...textTurnScript()])
+    try {
+      scenario.client.send({
+        type: 'user.message',
+        id: 3,
+        sessionId: SESSION,
+        text: 'inspect this\n\n--- Attached Folder ---\n@folder:Claude Desktop Demo:\nnotes.txt',
+        displayText: 'inspect this',
+        attachments: [
+          {
+            kind: 'folder',
+            name: 'Claude Desktop Demo',
+            path: '/Users/max/Desktop/Claude Desktop Demo'
+          }
+        ]
+      })
+      const accepted = await scenario.client.next((m) => m.type === 'turn.accepted' && m.replyTo === 3)
+      expect(accepted.type).toBe('turn.accepted')
+      await scenario.client.next((m) => m.type === 'turn.finished')
+      const userEvent = scenario.client.transcript.find((m) => m.type === 'message.user')
+      expect(userEvent).toMatchObject({
+        type: 'message.user',
+        content: 'inspect this',
+        attachments: [
+          {
+            kind: 'folder',
+            name: 'Claude Desktop Demo',
+            path: '/Users/max/Desktop/Claude Desktop Demo'
+          }
+        ]
+      })
+      const body = scenario.mock.requests[0]?.body as { messages: Array<{ role: string; content: string }> }
+      expect(
+        body.messages.some(
+          (message) =>
+            message.role === 'user' &&
+            message.content.includes('--- Attached Folder ---') &&
+            message.content.includes('notes.txt')
+        )
+      ).toBe(true)
+      // The following model turn must not inherit the one-shot user attachment cards.
+      scenario.client.send({ type: 'user.message', id: 4, sessionId: SESSION, text: 'next' })
+      await scenario.client.next((m) => m.type === 'turn.accepted' && m.replyTo === 4)
+      await scenario.client.next((m) => m.type === 'turn.finished')
+      const userEvents = scenario.client.transcript.filter((m) => m.type === 'message.user')
+      expect(userEvents).toHaveLength(2)
+      expect(userEvents[1]).toMatchObject({ type: 'message.user', content: 'next' })
+      expect(userEvents[1] && 'attachments' in userEvents[1] ? userEvents[1].attachments : undefined).toBeUndefined()
+    } finally {
+      await scenario.finish()
+    }
+  })
+
   it('streams tool lifecycle for a tool call turn (list_directory)', async () => {
     const scenario = await startScenario([
       {

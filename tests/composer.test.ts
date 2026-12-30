@@ -57,14 +57,17 @@ describe('contextLabel / modelDescription', () => {
     ).toBe('LM Studio · Loaded · 32K context · Thinking')
   })
 
-  it('shows a visible folder attachment chip with its own kind', () => {
+  it('shows a folder attachment tile with its name, parent location and own kind', () => {
     const markup = html({
-      attachments: [{ path: '/Users/me/Notes', name: 'Notes', kind: 'folder' }],
+      attachments: [{ path: '/Users/me/Desktop/Notes', name: 'Notes', kind: 'folder' }],
       onRemoveAttachment: () => undefined
     })
     expect(markup).toContain('data-kind="folder"')
-    expect(markup).toContain('Folder')
+    expect(markup).toContain('vc-attachment--folder')
     expect(markup).toContain('Notes')
+    expect(markup).toContain('vc-attachment__location')
+    expect(markup).toContain('>Desktop<')
+    expect(markup).toContain('aria-label="Remove Notes"')
   })
 })
 

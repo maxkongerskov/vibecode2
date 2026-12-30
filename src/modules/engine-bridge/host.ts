@@ -16,7 +16,8 @@ import type {
   CheckpointInfo,
   SessionStartedReply,
   ThinkingEffort,
-  TurnAcceptedReply
+  TurnAcceptedReply,
+  UserAttachment
 } from '@modules/protocol'
 import { SidecarChannel } from './sidecar'
 import { probeModels, type ModelsProbe } from './models'
@@ -52,7 +53,7 @@ export interface EngineStartResult {
 }
 
 export type EngineCommand = (
-  | { type: 'user.message'; text: string; displayText?: string; images?: string[] }
+  | { type: 'user.message'; text: string; displayText?: string; images?: string[]; attachments?: UserAttachment[] }
   | { type: 'user.steer'; text: string }
   | { type: 'mode.set'; permission?: ExecutionMode; effort?: ThinkingEffort }
   | { type: 'model.set'; model?: ModelSpec; backend?: BackendConfig }
@@ -268,7 +269,10 @@ export class EngineHost {
           sessionId,
           text: command.text,
           ...(command.displayText !== undefined ? { displayText: command.displayText } : {}),
-          ...(command.images !== undefined ? { images: command.images } : {})
+          ...(command.images !== undefined ? { images: command.images } : {}),
+          ...(command.attachments !== undefined && command.attachments.length > 0
+            ? { attachments: command.attachments }
+            : {})
         }))
         if (!result.ok) return { ok: false, code: result.code, message: result.message }
         if (result.reply.type !== 'turn.accepted') {

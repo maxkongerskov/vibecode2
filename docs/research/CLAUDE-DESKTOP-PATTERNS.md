@@ -37,6 +37,20 @@ notes — visual/behavioural patterns only, no assets or code copied.
 - Streamed prose is calm; the only motion is the indicator, shimmer sweep, subtle cursor
   blink and gentle row entrances. No per-card bouncing or boxed shimmer surfaces.
 
+### Folder attachments into the input card → transcript
+Source: `~/Library/Application Support/CleanShot/media/media_XYXPddq5eD/CleanShot 2026-12-30 at 7.44.01 PM.mp4`
+(20.65 s, same 3044×2020 session).
+- A dropped folder becomes a large rounded **tile inside the composer**, above the draft
+  text: outline folder glyph on the left, folder name in ink, and its parent location as a
+  muted second line (`Claude Desktop Demo` / `Desktop`). The composer grows around it; the
+  tile has a lighter quiet surface than the input card (`#303030` on `#2A2A2A`).
+- On send, the **same tile is injected into the chat render** above the right-aligned user
+  bubble (`Claude Desktop Demo` / `~/Desktop` above the `inspect this` bubble). The
+  expanded folder listing is what the model receives; the transcript shows only the
+  friendly attachment card, not the raw injected context.
+- The tile belongs to the turn's user block, so it survives transcript persistence and
+  queued follow-ups carry their own cards.
+
 ### Stream / scroll
 - New messages enter with little to no translate; the transcript stays anchored to the
   bottom while the reader follows. Tool/task/file cards appear and collapse in place.
@@ -51,6 +65,11 @@ notes — visual/behavioural patterns only, no assets or code copied.
 - Composer: coral filled Send square; neutral filled Stop square with solid glyph.
 - Streaming dots recoloured to the warm send accent; state line re-ordered to
   `dots · timer · tokens · state` and hides zero-token noise.
+- Folder attachments: composer renders a Claude-style rounded folder tile (folder icon,
+  name, compact parent location); `user.message` accepts optional `attachments` display
+  metadata and echoes it on `message.user`; `UserBlock.attachments` drives the same card
+  above the sent user bubble (home-relative location like `~/Desktop`) and pending queued
+  rows. `expandDroppedFolder` content still travels only in the model-facing prompt text.
 
 ## Still open / later slices
 - Claude Desktop did not show a diff review modal in this recording (Bypass permissions

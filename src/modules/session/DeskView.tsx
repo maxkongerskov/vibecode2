@@ -6,7 +6,7 @@
 // transcript; the legacy #/desk gate route still builds its own controller.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import type { BackendConfig, BackendKind, EngineReport, EngineSettings, PermissionRule, ProviderCompatibility,
-  EventMessage, QueuedMessage
+  EventMessage, QueuedMessage, UserAttachment
 } from '@modules/protocol'
 import { Badge, Icon } from '@modules/design-system'
 import { Composer, expandContextRefs, type BackgroundJobView, type ComposerModel, type ComposerModelProvider, type SlashCommand } from '@modules/composer'
@@ -581,6 +581,11 @@ export function DeskView({
     const displayText = text
     const folders = attachments.filter((entry) => entry.kind === 'folder')
     const images = attachments.filter((entry) => entry.kind !== 'folder')
+    const outgoing: UserAttachment[] = attachments.map((entry) => ({
+      kind: entry.kind === 'folder' ? 'folder' : 'image',
+      name: entry.name,
+      ...(entry.path ? { path: entry.path } : {})
+    }))
     const expandFolders = async (input: string): Promise<{ text: string; attached: number }> => {
       const workspace = windowWorkspace()
       if (folders.length === 0 || !workspace?.expandDroppedFolder) return { text: input, attached: 0 }
@@ -601,13 +606,17 @@ export function DeskView({
     }
     const send = (modelText: string, attached: number): void => {
       const options = {
-        ...(attached > 0 ? { displayText } : {}),
-        ...(images.length > 0 ? { images: images.map((entry) => entry.path) } : {})
+        ...(attached > 0 || outgoing.length > 0 ? { displayText } : {}),
+        ...(images.length > 0 ? { images: images.map((entry) => entry.path) } : {}),
+        ...(outgoing.length > 0 ? { attachments: outgoing } : {})
       }
       void ctrl.send(modelText, options).then((result) => {
         if (result.ok) {
           setDraft((current) => (current.trim() === displayText.trim() ? '' : current))
-          if (!result.queued && attachments.length > 0) setAttachments([])
+          if (outgoing.length > 0) {
+            const sent = new Set(outgoing.map((entry) => entry.path ?? entry.name))
+            setAttachments((current) => current.filter((entry) => !sent.has(entry.path)))
+          }
           firstMessageRef.current?.(displayText)
         }
       })
@@ -706,7 +715,8 @@ export function DeskView({
     pendingComments.push({
       id: `steer-${item.id}`,
       content: item.displayText ?? item.text,
-      state: 'steered'
+      state: 'steered',
+      ...(item.attachments && item.attachments.length > 0 ? { attachments: item.attachments } : {})
     })
   }
   for (const item of state.queue) {
@@ -714,6 +724,7 @@ export function DeskView({
       id: `queue-${item.id}`,
       content: item.displayText ?? item.text,
       state: state.interrupting ? 'steering' : 'queued',
+      ...(item.attachments && item.attachments.length > 0 ? { attachments: item.attachments } : {}),
       ...(busy && !state.interrupting ? { onSteer: () => void ctrl.steerQueued(item.id) } : {}),
       ...(state.interrupting ? {} : { onDismiss: () => ctrl.removeQueued(item.id) })
     })
@@ -1032,7 +1043,12 @@ export function DeskView({
               void workspace.pickAttachments(root).then((picked) => {
                 setAttachments((current) => {
                   const seen = new Set(current.map((entry) => entry.path))
-                  return [...current, ...picked.filter((entry) => !seen.has(entry.path)).map((entry) => ({ ...entry, kind: 'image' as const }))].slice(0, 4)
+                  return [
+                    ...current,
+                    ...picked
+                      .filter((entry) => !seen.has(entry.path))
+                      .map((entry) => ({ ...entry, kind: entry.kind ?? ('image' as const) }))
+                  ].slice(0, 4)
                 })
               })
             }}

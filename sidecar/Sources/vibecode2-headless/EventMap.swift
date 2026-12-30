@@ -16,10 +16,15 @@ struct EventEmitter: Sendable {
     private let finish = FinishRecorder()
     private let display = DisplayOverride()
 
-    init(turnId: String, outbox: Outbox, displayText: String? = nil) {
+    init(
+        turnId: String,
+        outbox: Outbox,
+        displayText: String? = nil,
+        attachments: [ProtocolV0.UserAttachment]? = nil
+    ) {
         self.turnId = turnId
         self.outbox = outbox
-        display.set(displayText)
+        display.set(displayText, attachments: attachments)
     }
 
     /// The loop's terminal reason, if it reached `.finished`. The line itself is written by
@@ -43,10 +48,12 @@ struct EventEmitter: Sendable {
             emit(ProtocolV0.StepFinishedEvent(iteration: iteration, summary: summary))
 
         case .userMessage(let message):
+            let override = display.consume()
             emit(ProtocolV0.MessageUserEvent(
                 id: message.id.uuidString,
-                content: display.consume() ?? message.content,
-                timestamp: Self.iso8601(message.timestamp)))
+                content: override.text ?? message.content,
+                timestamp: Self.iso8601(message.timestamp),
+                attachments: override.attachments))
 
         case .contentDelta(let text):
             guard !text.isEmpty else { return }
@@ -183,22 +190,30 @@ final class FinishRecorder: @unchecked Sendable {
 }
 
 /// One-shot transcript display override: the first `message.user` event shows the
-/// user's draft while the model receives the expanded context text.
+/// user's draft and attachment cards while the model receives the expanded context text.
 final class DisplayOverride: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: String?
+    struct Override {
+        let text: String?
+        let attachments: [ProtocolV0.UserAttachment]?
+    }
 
-    func set(_ text: String?) {
+    private let lock = NSLock()
+    private var storedText: String?
+    private var storedAttachments: [ProtocolV0.UserAttachment]?
+
+    func set(_ text: String?, attachments: [ProtocolV0.UserAttachment]? = nil) {
         lock.lock()
-        stored = text
+        storedText = text
+        storedAttachments = attachments
         lock.unlock()
     }
 
-    func consume() -> String? {
+    func consume() -> Override {
         lock.lock()
         defer { lock.unlock() }
-        let value = stored
-        stored = nil
+        let value = Override(text: storedText, attachments: storedAttachments)
+        storedText = nil
+        storedAttachments = nil
         return value
     }
 }

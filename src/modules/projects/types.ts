@@ -13,7 +13,8 @@ import type {
   MemorySettings as ProtocolMemorySettings,
   PermissionRule as ProtocolPermissionRule,
   ProviderCompatibility,
-  RuleKind
+  RuleKind,
+  UserAttachment
   } from '@modules/protocol'
 
 export const WORKSPACE_MODES_THINK = ['off', 'low', 'medium', 'high', 'max'] as const
@@ -60,6 +61,7 @@ export interface QueuedMessage {
   createdAt: number
   displayText?: string
   images?: string[]
+  attachments?: UserAttachment[]
 }
 
 export interface SessionRecord {

@@ -430,7 +430,7 @@ actor Sidecar {
         outbox.send(ProtocolV0.TurnAcceptedReply(replyTo: replyTo ?? 0, turnId: turnId))
         activeTurnId = turnId
         let task = Task {
-            await self.runTurn(turnId: turnId, text: request.text, displayText: request.displayText, imagePaths: request.images ?? [], snapshot: live)
+            await self.runTurn(turnId: turnId, text: request.text, displayText: request.displayText, attachments: request.attachments, imagePaths: request.images ?? [], snapshot: live)
         }
         activeTask = task
     }
@@ -460,6 +460,7 @@ actor Sidecar {
                 turnId: turnId,
                 text: "",
                 displayText: nil,
+                attachments: nil,
                 imagePaths: [],
                 snapshot: updated,
                 resumeConversation: resumable.conversation)
@@ -1159,12 +1160,13 @@ actor Sidecar {
         turnId: String,
         text: String,
         displayText: String?,
+        attachments: [ProtocolV0.UserAttachment]?,
         imagePaths: [String],
         snapshot: LiveSession,
         resumeConversation: Conversation? = nil
     ) async {
         var liveSnapshot = snapshot
-        let emitter = EventEmitter(turnId: turnId, outbox: outbox, displayText: displayText)
+        let emitter = EventEmitter(turnId: turnId, outbox: outbox, displayText: displayText, attachments: attachments)
         let journal = TurnJournal(projectRoot: snapshot.projectRoot, turnId: turnId)
         AgentCancellationRegistry.shared.clear(conversationID: snapshot.conversation.id)
         journal.recordConversationBefore(snapshot.conversation, sessionId: snapshot.id)

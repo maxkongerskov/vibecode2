@@ -15,7 +15,8 @@ import type {
   PermissionRule,
   ProviderCompatibility,
   ServerMessage,
-  ThinkingEffort
+  ThinkingEffort,
+  UserAttachment
 } from '@modules/protocol'
 
 export interface DeskModelProfile {
@@ -99,7 +100,7 @@ export interface DeskStartResult {
 }
 
 export type DeskCommand = (
-  | { type: 'user.message'; text: string; displayText?: string; images?: string[] }
+  | { type: 'user.message'; text: string; displayText?: string; images?: string[]; attachments?: UserAttachment[] }
   | { type: 'user.steer'; text: string }
   | { type: 'mode.set'; permission?: ExecutionMode; effort?: ThinkingEffort }
   | { type: 'model.set'; model?: ModelSpec; backend?: BackendConfig }

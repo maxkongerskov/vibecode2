@@ -3,7 +3,8 @@
 // streaming prose; every earlier row is skipped by React.memo identity comparison.
 import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Badge, Button, Icon, type BadgeTone, type IconName } from '@modules/design-system'
-import type { ApprovalDecision, PatchDecision } from '@modules/protocol'
+import { attachmentLocationLabel } from '@modules/protocol'
+import type { ApprovalDecision, PatchDecision, UserAttachment } from '@modules/protocol'
 import { suggestionForApproval, suggestionLabel, type PermissionRule } from '@modules/permissions'
 import {
   type ApprovalBlock,
@@ -57,6 +58,7 @@ export interface PendingUserComment {
   id: string
   content: string
   state: 'queued' | 'steering' | 'steered'
+  attachments?: UserAttachment[]
   onSteer?(): void
   onDismiss?(): void
 }
@@ -141,10 +143,40 @@ function looksLikeDiff(text: string): boolean {
 
 /* ── Rows ───────────────────────────────────────────────────────────────────── */
 
+const UserAttachmentCards = memo(function UserAttachmentCards({ attachments }: { attachments: UserAttachment[] }) {
+  return (
+    <div className="vc-user-attachments" data-testid="user-attachments">
+      {attachments.map((attachment, index) => {
+        const folder = attachment.kind === 'folder'
+        const location = attachmentLocationLabel(attachment.path)
+        return (
+          <div
+            key={`${attachment.path ?? attachment.name}-${index}`}
+            className={`vc-user-attachment${folder ? ' vc-user-attachment--folder' : ''}`}
+            data-kind={attachment.kind}
+            title={attachment.path}
+          >
+            <span className="vc-user-attachment__icon" aria-hidden="true">
+              <Icon name={folder ? 'folder' : 'file'} size={folder ? 38 : 26} strokeWidth={folder ? 0.72 : 1.25} />
+            </span>
+            <span className="vc-user-attachment__body">
+              <span className="vc-user-attachment__name">{attachment.name}</span>
+              {location ? <span className="vc-user-attachment__location">{location}</span> : null}
+            </span>
+          </div>
+        )
+      })}
+    </div>
+  )
+})
+
 const UserRow = memo(function UserRow({ block }: { block: UserBlock }) {
   const clock = formatClock(block.timestamp)
   return (
     <div className="vc-block vc-block--user" data-block="user">
+      {block.attachments && block.attachments.length > 0 ? (
+        <UserAttachmentCards attachments={block.attachments} />
+      ) : null}
       <div className="vc-user-bubble">
         <div className="vc-user-text">{block.content}</div>
         {clock ? (
@@ -165,6 +197,9 @@ const PendingUserRow = memo(function PendingUserRow({ comment }: { comment: Pend
       data-pending={comment.state}
       data-testid="pending-comment"
     >
+      {comment.attachments && comment.attachments.length > 0 ? (
+        <UserAttachmentCards attachments={comment.attachments} />
+      ) : null}
       <div className="vc-user-bubble">
         <div className="vc-user-text">{comment.content}</div>
       </div>

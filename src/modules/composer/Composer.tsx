@@ -4,7 +4,7 @@
 // Verbose and Focus are presentation-only; Think and Permission reach the engine.
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { Chip, Icon, IconButton, type ChipItem, type IconName } from '@modules/design-system'
-import type { PermissionRule } from '@modules/protocol'
+import { composerAttachmentLocation, type PermissionRule } from '@modules/protocol'
 import type { ContextView } from '@modules/instrument'
 import { ContextButton } from './ContextButton'
 import { PermissionsMenu } from './PermissionsMenu'
@@ -59,7 +59,7 @@ export interface ConnectionView {
 export interface ComposerAttachment {
   path: string
   name: string
-  kind?: 'image' | 'folder'
+  kind?: 'image' | 'folder' | 'file'
 }
 
 export interface ComposerWorktree {
@@ -470,28 +470,40 @@ export function Composer({
       >
         {attachments.length > 0 ? (
           <div className="vc-attachments" data-testid="composer-attachments">
-            {attachments.map((attachment) => (
-              <span
-                className={`vc-attachment${attachment.kind === 'folder' ? ' vc-attachment--folder' : ''}`}
-                key={attachment.path}
-                title={attachment.path}
-                data-kind={attachment.kind ?? 'image'}
-              >
-                <Icon name={attachment.kind === 'folder' ? 'folder' : 'paperclip'} size={12} />
-                {attachment.kind === 'folder' ? <span className="vc-attachment__tag">Folder</span> : null}
-                <span className="vc-attachment__name">{attachment.name}</span>
-                {onRemoveAttachment ? (
-                  <button
-                    type="button"
-                    className="vc-attachment__remove"
-                    aria-label={`Remove ${attachment.name}`}
-                    onClick={() => onRemoveAttachment(attachment.path)}
-                  >
-                    <Icon name="close" size={11} />
-                  </button>
-                ) : null}
-              </span>
-            ))}
+            {attachments.map((attachment) => {
+              const folder = attachment.kind === 'folder'
+              const location = folder ? composerAttachmentLocation(attachment.path) : ''
+              return (
+                <span
+                  className={`vc-attachment${folder ? ' vc-attachment--folder' : ''}`}
+                  key={attachment.path}
+                  title={attachment.path}
+                  data-kind={attachment.kind ?? 'image'}
+                >
+                  {folder ? (
+                    <span className="vc-attachment__icon" aria-hidden="true">
+                      <Icon name="folder" size={38} strokeWidth={0.72} />
+                    </span>
+                  ) : (
+                    <Icon name={attachment.kind === 'file' ? 'file' : 'paperclip'} size={12} />
+                  )}
+                  <span className="vc-attachment__body">
+                    <span className="vc-attachment__name">{attachment.name}</span>
+                    {location ? <span className="vc-attachment__location">{location}</span> : null}
+                  </span>
+                  {onRemoveAttachment ? (
+                    <button
+                      type="button"
+                      className="vc-attachment__remove"
+                      aria-label={`Remove ${attachment.name}`}
+                      onClick={() => onRemoveAttachment(attachment.path)}
+                    >
+                      <Icon name="close" size={11} />
+                    </button>
+                  ) : null}
+                </span>
+              )
+            })}
           </div>
         ) : null}
         {slashItems.length > 0 ? (
@@ -560,7 +572,7 @@ export function Composer({
             onKeyDown={onKeyDown}
           />
           <div className="vc-composer__actions">
-            {onAttach ? <IconButton icon={attachAffordance} label="Attach a file" size="sm" onClick={onAttach} /> : null}
+            {onAttach ? <IconButton icon={attachAffordance} label="Attach images or folders" size="sm" onClick={onAttach} /> : null}
             {onMention ? <IconButton icon="at" label="Mention a file" size="sm" onClick={onMention} /> : null}
             {busy ? (
               <button

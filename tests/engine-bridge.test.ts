@@ -220,6 +220,22 @@ describe('sanitizeCommand', () => {
     ).toEqual({ type: 'user.message', text: 'look', images: ['/tmp/a.png', '/tmp/b.png'] })
     expect(sanitizeCommand({ type: 'user.message', text: 'look', images: ['a', 'b', 'c', 'd', 'e'] })).toBeNull()
     expect(sanitizeCommand({ type: 'user.message', text: 'look', images: [''] })).toBeNull()
+    expect(
+      sanitizeCommand({
+        type: 'user.message',
+        text: 'expanded',
+        displayText: 'inspect this',
+        attachments: [{ kind: 'folder', name: ' Notes ', path: ' /Users/me/Desktop/Notes ' }]
+      })
+    ).toEqual({
+      type: 'user.message',
+      text: 'expanded',
+      displayText: 'inspect this',
+      attachments: [{ kind: 'folder', name: 'Notes', path: '/Users/me/Desktop/Notes' }]
+    })
+    expect(sanitizeCommand({ type: 'user.message', text: 'look', attachments: 'folder' })).toBeNull()
+    expect(sanitizeCommand({ type: 'user.message', text: 'look', attachments: [{ kind: 'folder' }] })).toBeNull()
+    expect(sanitizeCommand({ type: 'user.message', text: 'look', attachments: [{ kind: 'archive', name: 'x' }] })).toBeNull()
     expect(sanitizeCommand({ type: 'mode.set', permission: 'plan' })).toEqual({ type: 'mode.set', permission: 'plan' })
     expect(sanitizeCommand({ type: 'mode.set', effort: 'max', permission: 'yolo' })).toEqual({
       type: 'mode.set',

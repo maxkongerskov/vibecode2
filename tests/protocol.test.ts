@@ -64,6 +64,24 @@ describe('validateMessage', () => {
   it('accepts well-formed client lines', () => {
     expect(validateMessage(hello)).toEqual([])
     expect(validateMessage({ type: 'user.message', sessionId: 's', text: 'hi' })).toEqual([])
+    expect(
+      validateMessage({
+        type: 'user.message',
+        sessionId: 's',
+        text: 'expanded',
+        displayText: 'inspect this',
+        attachments: [{ kind: 'folder', name: 'Claude Desktop Demo', path: '/Users/me/Desktop/Demo' }]
+      })
+    ).toEqual([])
+    expect(
+      validateMessage({
+        type: 'message.user',
+        id: 'u1',
+        content: 'inspect this',
+        timestamp: '2026-12-30T10:00:00Z',
+        attachments: [{ kind: 'folder', name: 'Claude Desktop Demo' }]
+      })
+    ).toEqual([])
   })
 
   it('accepts events with optional fields omitted', () => {

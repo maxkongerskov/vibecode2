@@ -9,6 +9,11 @@ export {
   MAX_ATTACHMENT_IMAGES,
   MAX_ATTACHMENT_CHARS,
   MAX_CLIPBOARD_BYTES,
+  MAX_USER_ATTACHMENTS,
+  attachmentLocationLabel,
+  composerAttachmentLocation,
+  sanitizeUserAttachments,
+  shortenHomePath,
   type AttachmentResult,
   type WorkspaceAttachment
 } from './attachments'
