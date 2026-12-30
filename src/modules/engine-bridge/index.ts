@@ -13,6 +13,7 @@ export {
   modelsEndpoint,
   normalizeBaseURL,
   parseModelsResponse,
+  parseParameterCountB,
   probeModels,
   resolveContextLength,
   type BackendDefaults,

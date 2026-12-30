@@ -33,6 +33,11 @@ export interface ProbedModel {
   contextLength?: number
   parameterCountB?: number
   supportsTools?: boolean
+  /** Model capabilities advertised by the native local runtime (Ollama / LM Studio). */
+  supportsThinking?: boolean
+  supportsVision?: boolean
+  family?: string
+  quantization?: string
 }
 
 export interface ModelsProbe {
@@ -161,6 +166,286 @@ export function parseModelsResponse(json: unknown): ProbedModel[] {
   return models.sort((a, b) => a.id.localeCompare(b.id))
 }
 
+/** Parse a human parameter label ("8.0B", "26B-A4B", "671B", "500M") into billions. */
+export function parseParameterCountB(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value
+  if (typeof value !== 'string') return undefined
+  const match = value.match(/(\d+(?:\.\d+)?)\s*([BM])/i)
+  if (!match) return undefined
+  const n = Number(match[1])
+  if (!Number.isFinite(n) || n <= 0) return undefined
+  return match[2].toUpperCase() === 'M' ? Number((n / 1000).toFixed(3)) : n
+}
+
+function nativeRoot(baseURL: string): string {
+  return baseURL.replace(/\/+$/, '').replace(/\/v1$/i, '')
+}
+
+function stringField(record: Record<string, unknown>, keys: string[]): string | undefined {
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value === 'string' && value.trim()) return value.trim()
+  }
+  return undefined
+}
+
+function quantizationLabel(value: unknown): string | undefined {
+  if (typeof value === 'string' && value.trim()) return value.trim()
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return stringField(value as Record<string, unknown>, ['name'])
+  }
+  return undefined
+}
+
+function mergeModel(target: ProbedModel, patch: Partial<ProbedModel>): void {
+  for (const key of Object.keys(patch) as Array<keyof ProbedModel>) {
+    const value = patch[key]
+    if (value !== undefined) (target as unknown as Record<string, unknown>)[key] = value
+  }
+}
+
+function upsertModel(
+  models: ProbedModel[],
+  byId: Map<string, ProbedModel>,
+  id: string,
+  patch: Partial<ProbedModel>
+): ProbedModel {
+  const key = id.toLowerCase()
+  const existing = byId.get(key)
+  if (existing) {
+    mergeModel(existing, patch)
+    return existing
+  }
+  const created: ProbedModel = { id }
+  mergeModel(created, patch)
+  models.push(created)
+  byId.set(key, created)
+  return created
+}
+
+async function fetchJson(
+  fetchImpl: typeof fetch,
+  url: string,
+  headers: Record<string, string>,
+  timeoutMs: number,
+  init: RequestInit = {}
+): Promise<unknown | null> {
+  try {
+    const response = await fetchImpl(url, {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+      redirect: 'error',
+      ...init
+    })
+    if (!response.ok) return null
+    return (await response.json()) as unknown
+  } catch {
+    return null
+  }
+}
+
+/** LM Studio `/api/v1/models` — rich capability/context/parameter metadata. */
+export function parseLmStudioV1Models(json: unknown): Array<{ id: string; patch: Partial<ProbedModel>; chat: boolean }> {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return []
+  const list = (json as { models?: unknown }).models
+  if (!Array.isArray(list)) return []
+  const out: Array<{ id: string; patch: Partial<ProbedModel>; chat: boolean }> = []
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue
+    const item = entry as Record<string, unknown>
+    const id = stringField(item, ['key', 'id'])
+    if (!id) continue
+    const type = typeof item['type'] === 'string' ? item['type'].toLowerCase() : ''
+    const chat = type === '' || type === 'llm' || type === 'vlm'
+    if (!chat) continue
+    const patch: Partial<ProbedModel> = {}
+    const displayName = stringField(item, ['display_name', 'displayName', 'name'])
+    if (displayName && displayName !== id) patch.displayName = displayName
+    const params = parseParameterCountB(item['params_string'] ?? item['paramsString'])
+    const maxContext = intField(item, ['max_context_length', 'maxContextLength'])
+    const loaded = Array.isArray(item['loaded_instances']) ? item['loaded_instances'][0] : undefined
+    const loadedConfig =
+      loaded && typeof loaded === 'object' && !Array.isArray(loaded)
+        ? (loaded as Record<string, unknown>)['config']
+        : undefined
+    const loadedContext =
+      loadedConfig && typeof loadedConfig === 'object' && !Array.isArray(loadedConfig)
+        ? intField(loadedConfig as Record<string, unknown>, ['context_length', 'contextLength'])
+        : undefined
+    const context = loadedContext ?? maxContext
+    if (context !== undefined) patch.contextLength = context
+    if (params !== undefined) patch.parameterCountB = params
+    const capabilities = item['capabilities']
+    if (capabilities && typeof capabilities === 'object' && !Array.isArray(capabilities)) {
+      const caps = capabilities as Record<string, unknown>
+      if (typeof caps['trained_for_tool_use'] === 'boolean') patch.supportsTools = caps['trained_for_tool_use']
+      if (typeof caps['vision'] === 'boolean') patch.supportsVision = caps['vision']
+      if (caps['reasoning'] && typeof caps['reasoning'] === 'object') patch.supportsThinking = true
+    }
+    const quantization = quantizationLabel(item['quantization'])
+    if (quantization) patch.quantization = quantization
+    const family = stringField(item, ['architecture', 'arch'])
+    if (family) patch.family = family
+    out.push({ id, patch, chat })
+  }
+  return out
+}
+
+/** LM Studio old `/api/v0/models` — context/quantization/architecture metadata. */
+export function parseLmStudioV0Models(json: unknown): Array<{ id: string; patch: Partial<ProbedModel> }> {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return []
+  const list = (json as { data?: unknown }).data
+  if (!Array.isArray(list)) return []
+  const out: Array<{ id: string; patch: Partial<ProbedModel> }> = []
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue
+    const item = entry as Record<string, unknown>
+    const id = stringField(item, ['id', 'key'])
+    if (!id) continue
+    const type = typeof item['type'] === 'string' ? item['type'].toLowerCase() : ''
+    if (type && type !== 'llm' && type !== 'vlm') continue
+    const patch: Partial<ProbedModel> = {}
+    const context = intField(item, ['max_context_length', 'maxContextLength'])
+    if (context !== undefined) patch.contextLength = context
+    const quantization = quantizationLabel(item['quantization'])
+    if (quantization) patch.quantization = quantization
+    const family = stringField(item, ['arch', 'architecture'])
+    if (family) patch.family = family
+    out.push({ id, patch })
+  }
+  return out
+}
+
+/** Ollama `/api/tags` — installed models and their details. */
+export function parseOllamaTags(json: unknown): Array<{ id: string; patch: Partial<ProbedModel> }> {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return []
+  const list = (json as { models?: unknown }).models
+  if (!Array.isArray(list)) return []
+  const out: Array<{ id: string; patch: Partial<ProbedModel> }> = []
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue
+    const item = entry as Record<string, unknown>
+    const id = stringField(item, ['name', 'model'])
+    if (!id) continue
+    const patch: Partial<ProbedModel> = {}
+    const details =
+      item['details'] && typeof item['details'] === 'object' && !Array.isArray(item['details'])
+        ? (item['details'] as Record<string, unknown>)
+        : undefined
+    if (details) {
+      const params = parseParameterCountB(details['parameter_size'])
+      if (params !== undefined) patch.parameterCountB = params
+      const quantization = stringField(details, ['quantization_level'])
+      if (quantization) patch.quantization = quantization
+      const family = stringField(details, ['family'])
+      if (family) patch.family = family
+    }
+    out.push({ id, patch })
+  }
+  return out
+}
+
+/** Ollama `/api/show` — context window and native capabilities (tools, vision, thinking). */
+export function parseOllamaShow(json: unknown): Partial<ProbedModel> {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return {}
+  const item = json as Record<string, unknown>
+  const patch: Partial<ProbedModel> = {}
+  const capabilities = item['capabilities']
+  if (Array.isArray(capabilities)) {
+    const caps = new Set(
+      capabilities.filter((value): value is string => typeof value === 'string').map((value) => value.toLowerCase())
+    )
+    if (caps.size > 0) {
+      patch.supportsTools = caps.has('tools')
+      patch.supportsVision = caps.has('vision')
+      patch.supportsThinking = caps.has('thinking')
+    }
+  }
+  const info = item['model_info']
+  if (info && typeof info === 'object' && !Array.isArray(info)) {
+    let context: number | undefined
+    for (const [key, value] of Object.entries(info as Record<string, unknown>)) {
+      if (!/(^|\.)context_length$/i.test(key)) continue
+      if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) continue
+      const n = Math.trunc(value)
+      context = context === undefined ? n : Math.max(context, n)
+    }
+    if (context !== undefined) patch.contextLength = context
+  }
+  const details =
+    item['details'] && typeof item['details'] === 'object' && !Array.isArray(item['details'])
+      ? (item['details'] as Record<string, unknown>)
+      : undefined
+  if (details) {
+    const params = parseParameterCountB(details['parameter_size'])
+    if (params !== undefined) patch.parameterCountB = params
+    const quantization = stringField(details, ['quantization_level'])
+    if (quantization) patch.quantization = quantization
+    const family = stringField(details, ['family'])
+    if (family) patch.family = family
+  }
+  return patch
+}
+
+async function enrichLmStudio(
+  baseURL: string,
+  models: ProbedModel[],
+  fetchImpl: typeof fetch,
+  headers: Record<string, string>,
+  timeoutMs: number
+): Promise<ProbedModel[]> {
+  const root = nativeRoot(baseURL)
+  const nativeTimeout = Math.min(timeoutMs, 4000)
+  const byId = new Map(models.map((model) => [model.id.toLowerCase(), model]))
+  let entries: Array<{ id: string; patch: Partial<ProbedModel> }> = []
+  const v1 = await fetchJson(fetchImpl, `${root}/api/v1/models`, headers, nativeTimeout)
+  if (v1 !== null) {
+    entries = parseLmStudioV1Models(v1)
+  } else {
+    const v0 = await fetchJson(fetchImpl, `${root}/api/v0/models`, headers, nativeTimeout)
+    if (v0 !== null) entries = parseLmStudioV0Models(v0)
+  }
+  for (const entry of entries) upsertModel(models, byId, entry.id, entry.patch)
+  return models.sort((a, b) => a.id.localeCompare(b.id))
+}
+
+async function enrichOllama(
+  baseURL: string,
+  models: ProbedModel[],
+  fetchImpl: typeof fetch,
+  headers: Record<string, string>,
+  timeoutMs: number
+): Promise<ProbedModel[]> {
+  const root = nativeRoot(baseURL)
+  const nativeTimeout = Math.min(timeoutMs, 4000)
+  const tags = await fetchJson(fetchImpl, `${root}/api/tags`, headers, nativeTimeout)
+  if (tags === null) return models
+  const byId = new Map(models.map((model) => [model.id.toLowerCase(), model]))
+  const tagged = parseOllamaTags(tags)
+  for (const entry of tagged) upsertModel(models, byId, entry.id, entry.patch)
+
+  // Fetch `/api/show` for each installed model (bounded, small concurrency) to get
+  // context length + tools/vision/thinking. A failed show never fails the probe.
+  const showTargets = tagged.slice(0, 32)
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const next = showTargets.shift()
+      if (!next) return
+      const json = await fetchJson(fetchImpl, `${root}/api/show`, headers, nativeTimeout, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: next.id, name: next.id })
+      })
+      if (json === null) continue
+      const target = byId.get(next.id.toLowerCase())
+      if (target) mergeModel(target, parseOllamaShow(json))
+    }
+  }
+  await Promise.all([worker(), worker(), worker(), worker()])
+  return models.sort((a, b) => a.id.localeCompare(b.id))
+}
+
 function describeError(error: unknown): string {
   if (error instanceof Error) {
     if (error.name === 'TimeoutError' || error.name === 'AbortError') return 'timed out'
@@ -234,7 +519,13 @@ export async function probeModels(rawBaseURL: string, options: ProbeOptions = {}
       }
     }
     const json = (await response.json()) as unknown
-    return { ok: true, baseURL, models: parseModelsResponse(json), latencyMs, probedAt }
+    let models = parseModelsResponse(json)
+    if (options.kind === 'lmStudio') {
+      models = await enrichLmStudio(baseURL, models, fetchImpl, headers, timeoutMs)
+    } else if (options.kind === 'ollama') {
+      models = await enrichOllama(baseURL, models, fetchImpl, headers, timeoutMs)
+    }
+    return { ok: true, baseURL, models, latencyMs, probedAt }
   } catch (error) {
     return { ok: false, baseURL, models: [], latencyMs: Date.now() - started, probedAt, error: describeError(error) }
   }

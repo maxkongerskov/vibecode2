@@ -23,6 +23,10 @@ export interface DeskProbedModel {
   contextLength?: number
   parameterCountB?: number
   supportsTools?: boolean
+  supportsThinking?: boolean
+  supportsVision?: boolean
+  family?: string
+  quantization?: string
 }
 
 export interface DeskProbe {

@@ -8,6 +8,7 @@ import {
   modelsEndpoint,
   normalizeBaseURL,
   parseModelsResponse,
+  parseParameterCountB,
   probeModels,
   resolveContextLength
 } from '@modules/engine-bridge'
@@ -219,5 +220,187 @@ describe('probeModels (connection test)', () => {
       }) as typeof fetch
     })
     expect(seen).toEqual([null])
+  })
+})
+
+
+describe('runtime-aware native discovery (OpenCode parity slice)', () => {
+  it('parses human parameter labels into billions', () => {
+    expect(parseParameterCountB('8.0B')).toBe(8)
+    expect(parseParameterCountB('26B-A4B')).toBe(26)
+    expect(parseParameterCountB('671B')).toBe(671)
+    expect(parseParameterCountB('500M')).toBe(0.5)
+    expect(parseParameterCountB('unknown')).toBeUndefined()
+    expect(parseParameterCountB(0)).toBeUndefined()
+  })
+
+  it('enriches LM Studio models from native /api/v1/models (capabilities, context, params, quant)', async () => {
+    const calls: string[] = []
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      calls.push(`${url} ${new Headers(init?.headers).get('authorization') ?? ''}`)
+      if (url.endsWith('/api/v1/models')) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              {
+                type: 'llm',
+                key: 'google/gemma-4-26b-a4b',
+                display_name: 'Gemma 4 26B A4B',
+                architecture: 'gemma4',
+                quantization: { name: 'Q4_K_M' },
+                params_string: '26B-A4B',
+                max_context_length: 262_144,
+                loaded_instances: [],
+                capabilities: {
+                  vision: true,
+                  trained_for_tool_use: true,
+                  reasoning: { allowed_options: ['off', 'on'], default: 'on' }
+                }
+              },
+              { type: 'embedding', key: 'text-embedding-nomic', display_name: 'Nomic Embed' }
+            ]
+          }),
+          { status: 200 }
+        )
+      }
+      if (url.endsWith('/v1/models')) {
+        return new Response(JSON.stringify({ data: [{ id: 'google/gemma-4-26b-a4b' }, { id: 'qwen3-8b', context_length: 8192 }] }), { status: 200 })
+      }
+      return new Response('{}', { status: 404 })
+    }) as typeof fetch
+    const probe = await probeModels('http://127.0.0.1:1234/v1', {
+      kind: 'lmStudio',
+      apiKey: 'lm-key',
+      fetchImpl
+    })
+    expect(probe.ok).toBe(true)
+    expect(probe.models).toEqual([
+      {
+        id: 'google/gemma-4-26b-a4b',
+        displayName: 'Gemma 4 26B A4B',
+        contextLength: 262_144,
+        parameterCountB: 26,
+        supportsTools: true,
+        supportsVision: true,
+        supportsThinking: true,
+        family: 'gemma4',
+        quantization: 'Q4_K_M'
+      },
+      { id: 'qwen3-8b', contextLength: 8192 }
+    ])
+    expect(calls).toContain('http://127.0.0.1:1234/api/v1/models Bearer lm-key')
+  })
+
+  it('falls back to LM Studio /api/v0/models when v1 is unavailable', async () => {
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/models')) return new Response('not found', { status: 404 })
+      if (url.endsWith('/v1/models')) {
+        return new Response(JSON.stringify({ data: [{ id: 'qwen2-vl-7b-instruct' }] }), { status: 200 })
+      }
+      if (url.endsWith('/api/v0/models')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'qwen2-vl-7b-instruct',
+                type: 'vlm',
+                arch: 'qwen2_vl',
+                quantization: '4bit',
+                max_context_length: 32_768
+              },
+              { id: 'embed', type: 'embeddings', max_context_length: 2048 }
+            ]
+          }),
+          { status: 200 }
+        )
+      }
+      return new Response('{}', { status: 404 })
+    }) as typeof fetch
+    const probe = await probeModels('http://127.0.0.1:1234/v1', { kind: 'lmStudio', fetchImpl })
+    expect(probe.models).toEqual([
+      {
+        id: 'qwen2-vl-7b-instruct',
+        contextLength: 32_768,
+        family: 'qwen2_vl',
+        quantization: '4bit'
+      }
+    ])
+  })
+
+  it('enriches Ollama models from /api/tags and /api/show and keeps metadata when show fails', async () => {
+    const showBodies: string[] = []
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith('/v1/models')) {
+        return new Response(JSON.stringify({ data: [{ id: 'qwen3:8b' }] }), { status: 200 })
+      }
+      if (url.endsWith('/api/tags')) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              {
+                name: 'qwen3:8b',
+                model: 'qwen3:8b',
+                details: { family: 'qwen3', parameter_size: '8.0B', quantization_level: 'Q4_K_M' }
+              },
+              {
+                name: 'llama3.2:3b',
+                details: { family: 'llama', parameter_size: '3.2B', quantization_level: 'Q4_0' }
+              }
+            ]
+          }),
+          { status: 200 }
+        )
+      }
+      if (url.endsWith('/api/show')) {
+        showBodies.push(String(init?.body ?? ''))
+        if (String(init?.body).includes('qwen3:8b')) {
+          return new Response(
+            JSON.stringify({
+              capabilities: ['completion', 'tools', 'thinking'],
+              model_info: { 'qwen3.context_length': 40_960, 'general.architecture': 'qwen3' }
+            }),
+            { status: 200 }
+          )
+        }
+        return new Response('boom', { status: 500 })
+      }
+      return new Response('{}', { status: 404 })
+    }) as typeof fetch
+    const probe = await probeModels('http://127.0.0.1:11434/v1', { kind: 'ollama', fetchImpl })
+    expect(probe.ok).toBe(true)
+    expect(probe.models).toEqual([
+      {
+        id: 'llama3.2:3b',
+        parameterCountB: 3.2,
+        family: 'llama',
+        quantization: 'Q4_0'
+      },
+      {
+        id: 'qwen3:8b',
+        contextLength: 40_960,
+        parameterCountB: 8,
+        supportsTools: true,
+        supportsVision: false,
+        supportsThinking: true,
+        family: 'qwen3',
+        quantization: 'Q4_K_M'
+      }
+    ])
+    expect(showBodies).toHaveLength(2)
+    expect(showBodies.some((body) => body.includes('qwen3:8b'))).toBe(true)
+  })
+
+  it('does not call native endpoints for other provider kinds', async () => {
+    const calls: string[] = []
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      calls.push(String(input))
+      return new Response(JSON.stringify({ data: [{ id: 'm' }] }), { status: 200 })
+    }) as typeof fetch
+    const probe = await probeModels('http://127.0.0.1:8888/v1', { kind: 'unslothStudio', fetchImpl })
+    expect(probe.ok).toBe(true)
+    expect(calls).toEqual(['http://127.0.0.1:8888/v1/models'])
   })
 })

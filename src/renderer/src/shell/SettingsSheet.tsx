@@ -293,6 +293,10 @@ export function SettingsSheet({
         contextLength?: number
         parameterCountB?: number
         supportsTools?: boolean
+        supportsThinking?: boolean
+        supportsVision?: boolean
+        family?: string
+        quantization?: string
       }
     >()
     for (const model of probe?.models ?? []) {
@@ -301,7 +305,11 @@ export function SettingsSheet({
         label: model.displayName ?? model.id,
         contextLength: model.contextLength,
         parameterCountB: model.parameterCountB,
-        supportsTools: model.supportsTools
+        supportsTools: model.supportsTools,
+        supportsThinking: model.supportsThinking,
+        supportsVision: model.supportsVision,
+        family: model.family,
+        quantization: model.quantization
       })
     }
     // Models you already vouched for a window for stay listed even before a probe.
@@ -533,6 +541,10 @@ export function SettingsSheet({
                       {model.parameterCountB
                         ? ` · ${model.parameterCountB}B`
                         : ''}
+                      {model.quantization ? ` · ${model.quantization}` : ''}
+                      {model.family ? ` · ${model.family}` : ''}
+                      {model.supportsThinking ? ' · reasoning' : ''}
+                      {model.supportsVision ? ' · vision' : ''}
                       {model.supportsTools === false
                         ? ' · no tool calling'
                         : ''}
