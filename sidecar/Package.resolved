@@ -1,12 +1,12 @@
 {
-  "originHash" : "88424b562cbb053efb15747779a90f04650d00878abaea7d90c4bb34dbad9ade",
+  "originHash" : "bac00723c392970cdfe980b3313077a28e5711ea7175d6f711c1e042cdb1c3e9",
   "pins" : [
     {
       "identity" : "vibecoder",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/maxkongerskov/VibeCoder.git",
       "state" : {
-        "revision" : "3415e64a497a20033e78530f122e5898df649e2e"
+        "revision" : "62f165a2f4b88b9db4d4c8ea37ae9f1124ded977"
       }
     }
   ],

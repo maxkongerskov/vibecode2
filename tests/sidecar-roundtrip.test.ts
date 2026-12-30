@@ -1922,6 +1922,9 @@ describe('sidecar execute_code runner', () => {
     const script: MockReply[] = [
       { chunks: [{ toolCall: { id: 'call_exec', name: 'execute_code', arguments: JSON.stringify({ language: 'javascript', code }) } }, { finish: 'tool_calls' }] },
       { chunks: [{ content: 'Script finished.' }, { finish: 'stop' }] },
+      // Verification gate asks for evidence after execute_code's nested write.
+      { chunks: [{ toolCall: { id: 'verify_exec', name: 'read_file', arguments: JSON.stringify({ path: 'exec-note.md' }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Script finished.' }, { finish: 'stop' }] },
       { chunks: [{ toolCall: { id: 'call_py', name: 'execute_code', arguments: JSON.stringify({ language: 'python', code: 'print("PY:" + str(6 * 7))' }) } }, { finish: 'tool_calls' }] },
       { chunks: [{ content: 'Python finished.' }, { finish: 'stop' }] }
     ]
