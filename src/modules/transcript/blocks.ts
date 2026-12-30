@@ -81,6 +81,7 @@ export interface CompactionBlock extends BlockBase {
 
 export interface QuestionBlock extends BlockBase {
   kind: 'question'
+  expired?: boolean
   questionId: string
   question: string
   options: string[]
@@ -89,6 +90,7 @@ export interface QuestionBlock extends BlockBase {
 
 export interface ApprovalBlock extends BlockBase {
   kind: 'approval'
+  expired?: boolean
   requestId: string
   toolName: string
   command?: string
@@ -101,6 +103,7 @@ export interface ApprovalBlock extends BlockBase {
 /** Ask-mode host patch review: one unified-diff preview awaiting Accept / Reject. */
 export interface PatchBlock extends BlockBase {
   kind: 'patch'
+  expired?: boolean
   requestId: string
   path: string
   diff: string
@@ -226,9 +229,22 @@ function findLast<T extends TranscriptBlock>(
   return undefined
 }
 
-/** Close any open streaming blocks (assistant prose, thinking) at a turn boundary. */
+// A provider can reuse a call id in a later turn, including after a restart.
+function toolBlockId(state: TranscriptState, callId: string): string {
+  const id = `tool-${callId}`
+  return state.blocks.some(b => b.id === id && b.turnId !== (state.activeTurnId ?? state.turnKey))
+    ? `${state.turnKey}-${id}` : id
+}
+
+/** Close open streams and controls. Losing a waiter confirms neither a decision nor a tool outcome. */
 function sealStreaming(state: TranscriptState, blocks: TranscriptBlock[], nowMs?: number): TranscriptBlock[] {
   return blocks.map((block) => {
+    if (((block.kind === 'patch' || block.kind === 'approval') && !block.decision) ||
+        (block.kind === 'question' && block.answer === undefined)) return { ...block, expired: true }
+    if (block.kind === 'tool' && block.state === 'running') {
+      return { kind: 'info', id: block.id, turnId: block.turnId, tone: 'notice',
+        message: `Interrupted: ${block.label || block.name} No result was confirmed.`, detail: block.output }
+    }
     if (block.kind === 'assistant' && block.streaming) {
       return { ...block, streaming: false }
     }
@@ -401,11 +417,12 @@ export function applyEvent(state: TranscriptState, event: EventMessage, nowMs?: 
     }
 
     case 'tool.started': {
-      const existing = state.blocks.find((b) => b.kind === 'tool' && b.id === `tool-${event.id}`)
+      const id = toolBlockId(state, event.id)
+      const existing = state.blocks.find((b) => b.kind === 'tool' && b.id === id)
       if (existing) return state
       const block: ToolBlock = {
         kind: 'tool',
-        id: `tool-${event.id}`,
+        id,
         turnId: state.activeTurnId ?? state.turnKey,
         callId: event.id,
         name: event.name,
@@ -419,7 +436,7 @@ export function applyEvent(state: TranscriptState, event: EventMessage, nowMs?: 
     case 'tool.updated': {
       return {
         ...state,
-        blocks: patch<ToolBlock>(state.blocks, `tool-${event.id}`, (b) => ({
+        blocks: patch<ToolBlock>(state.blocks, toolBlockId(state, event.id), (b) => ({
           ...b,
           output: (b.output ?? '') + event.output
         }))
@@ -429,7 +446,7 @@ export function applyEvent(state: TranscriptState, event: EventMessage, nowMs?: 
     case 'tool.finished': {
       return {
         ...state,
-        blocks: patch<ToolBlock>(state.blocks, `tool-${event.id}`, (b) => ({
+        blocks: patch<ToolBlock>(state.blocks, toolBlockId(state, event.id), (b) => ({
           ...b,
           // A refusal that already landed stays red: AgentCore's completion event reports
           // the execution outcome, and a call the gate refused never executed.
@@ -443,7 +460,7 @@ export function applyEvent(state: TranscriptState, event: EventMessage, nowMs?: 
 
     case 'tool.result': {
       const callId = event.invocation.id
-      const id = `tool-${callId}`
+      const id = toolBlockId(state, callId)
       const exists = state.blocks.some((b) => b.id === id)
       let blocks: TranscriptBlock[]
       if (exists) {
@@ -476,7 +493,7 @@ export function applyEvent(state: TranscriptState, event: EventMessage, nowMs?: 
       }
       // ask_user: the answer comes back as the tool result — settle the question card.
       if (event.invocation.name === 'ask_user' && !event.result.isError) {
-        const open = findLast<QuestionBlock>(blocks, (b) => b.kind === 'question' && b.answer === undefined)
+        const open = findLast<QuestionBlock>(blocks, (b) => b.kind === 'question' && !b.expired && b.answer === undefined)
         if (open) {
           blocks = patch<QuestionBlock>(blocks, open.id, (b) => ({ ...b, answer: event.result.content }))
         }
@@ -809,7 +826,15 @@ export function hydrateTranscript(raw: unknown[]): TranscriptState {
       blocks.push(source)
     }
   }
-  return { ...base, blocks, turnKey: `t${maxTurn}`, running: false }
+  const last = blocks.at(-1)
+  // A saved user request without its terminal footer survived a process loss.
+  // Only the sidecar can decide whether it has a matching recovery point.
+  if (last && blocks.some(b => b.turnId === last.turnId && b.kind === 'user') &&
+      !blocks.some(b => b.turnId === last.turnId && b.kind === 'footer')) {
+    blocks.push({ kind: 'footer', id: `interrupted-${last.turnId}`, turnId: last.turnId,
+      reason: 'interrupted', promptTokens: 0, completionTokens: 0 })
+  }
+  return { ...base, blocks: sealStreaming(base, blocks), turnKey: `t${maxTurn}`, running: false }
 }
 
 /* ── Client-side updates (the user acted before the engine echoed) ────────── */

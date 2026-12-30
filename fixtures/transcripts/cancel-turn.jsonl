@@ -4,7 +4,7 @@
 {"iteration":1,"type":"step.started"}
 {"text":"Partial thought…","type":"text.delta"}
 {"content":"Partial thought…","id":"<uuid:3>","timestamp":"<timestamp>","toolCalls":[],"type":"message.assistant"}
-{"messages":"[{\"content\":\"Think forever\",\"id\":\"<uuid:2>\",\"images\":[],\"role\":\"user\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[]},{\"content\":\"Partial thought…\",\"id\":\"<uuid:3>\",\"images\":[],\"role\":\"assistant\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[]}]","type":"session.history"}
+{"messages":"[{\"content\":\"Think forever\",\"id\":\"<uuid:2>\",\"images\":[],\"role\":\"user\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[]},{\"content\":\"Partial thought…\",\"id\":\"<uuid:3>\",\"images\":[],\"role\":\"assistant\",\"timestamp\":\"<timestamp>\",\"toolCalls\":[],\"verification\":{\"completionStatus\":\"interrupted\",\"evidence\":[],\"pendingFiles\":[],\"revisions\":{}}}]","type":"session.history"}
 {"outcome":"cancelled","reason":"cancelled","type":"turn.finished"}
 {"turnId":"<uuid:4>","type":"turn.started"}
 {"content":"Are you there?","id":"<uuid:5>","timestamp":"<timestamp>","type":"message.user"}

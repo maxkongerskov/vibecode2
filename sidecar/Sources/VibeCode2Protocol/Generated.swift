@@ -223,11 +223,13 @@ public enum ProtocolV0 {
         public var content: String
         public var isError: Bool
         public var mutatedPaths: [String]
+        public var shellExitCode: Int?
 
-        public init(content: String, isError: Bool, mutatedPaths: [String]) {
+        public init(content: String, isError: Bool, mutatedPaths: [String], shellExitCode: Int? = nil) {
             self.content = content
             self.isError = isError
             self.mutatedPaths = mutatedPaths
+            self.shellExitCode = shellExitCode
         }
     }
 
@@ -815,11 +817,13 @@ public enum ProtocolV0 {
         public var replyTo: Int
         public var sessionId: String
         public var thinkingSupported: Bool
+        public var resumableTurnId: String?
 
-        public init(replyTo: Int, sessionId: String, thinkingSupported: Bool) {
+        public init(replyTo: Int, sessionId: String, thinkingSupported: Bool, resumableTurnId: String? = nil) {
             self.replyTo = replyTo
             self.sessionId = sessionId
             self.thinkingSupported = thinkingSupported
+            self.resumableTurnId = resumableTurnId
         }
     }
 

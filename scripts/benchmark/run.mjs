@@ -5,12 +5,14 @@
 // live-config.mjs); no network or cloud calls happen unless that opt-in is explicit. Writes a
 // machine-readable JSON report and a compact Markdown score.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { arch, cpus, platform, release, tmpdir, totalmem } from 'node:os'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BenchClient } from './client.mjs'
 import { parseLiveConfig } from './live-config.mjs'
-import { createLiveBenchmarkTasks } from './live-tasks.mjs'
+import { createAdversarialLiveTasks, createLiveBenchmarkTasks, gradeLive } from './live-tasks.mjs'
+import { recordEvidence, redact, runIdentity, writeJSON } from './evidence.mjs'
+import { driveTurn, parseSidecar, runSidecarAttempt } from './sidecar-attempt.mjs'
 import { createBenchmarkTasks } from './tasks.mjs'
 import { createEnduranceTask, createLongTasks, gradeLong, runLongTurns } from './long-horizon.mjs'
 
@@ -36,6 +38,7 @@ const onlyId = argValue('--id')
 const limit = argValue('--limit') ? Number(argValue('--limit')) : undefined
 const keep = args.includes('--keep')
 const verbose = args.includes('--verbose')
+const receipts = args.includes('--receipts')
 const outDir = resolve(argValue('--out') ?? process.env.VIBECODE2_BENCH_OUT ?? join(repoRoot, 'benchmarks', 'results'))
 const liveConfig = parseLiveConfig({ args, env: process.env })
 if (!liveConfig.ok) {
@@ -60,18 +63,6 @@ rl.on('line', (line) => {
   }
 })
 `
-
-function toolResults(transcript) {
-  return transcript
-    .filter((message) => message.type === 'tool.result')
-    .map((message) => ({
-      id: message.invocation?.id,
-      name: message.invocation?.name,
-      arguments: message.invocation?.arguments,
-      isError: message.result?.isError === true,
-      content: message.result?.content ?? ''
-    }))
-}
 
 function offeredTools(mock) {
   const tools = mock.requests[0]?.body?.tools ?? []
@@ -134,19 +125,22 @@ async function runTask(task, index) {
   let mock
   let horizon
   let client
+  const processExits = []
   let finishedReason = ''
-  let turnError = null
   let failure = null
   const startedAt = Date.now()
   try {
-    const fallback = { chunks: [{ content: 'Done.' }, { finish: 'stop' }] }
-    mock = await startMockModel('mock-model', [...task.script, ...Array.from({ length: 8 }, () => fallback)])
+    // Bounded verification nudges may ask again. Keep the original text
+    // (including denials) and never repeat a tool call as a fallback.
+    const fallback = task.script.at(-1)
+    if (fallback.chunks.some(c => c.toolCall) || fallback.chunks.at(-1)?.finish !== 'stop') throw new Error('missing final scripted answer')
+    mock = await startMockModel('mock-model', [...task.script, ...Array(task.prompts ? 0 : 2).fill(fallback)])
     client = new BenchClient(sidecarBinary, { VIBECODE2_ENGINE_HOME: engineHome })
     const ready = await client.request(
       { type: 'hello', id: 1, client: 'vibecode2-bench', clientVersion: '0.0.1', protocolVersion: 0 },
       (message) => message.type === 'ready' && message.replyTo === 1
     )
-    if (ready.type !== 'ready') throw new Error(`hello failed: ${JSON.stringify(ready)}`)
+    if (ready.type !== 'ready' || ready.engineRevision !== identity.agentCoreRevision) throw new Error('sidecar handshake mismatch')
     const started = await client.request(
       {
         type: 'session.start',
@@ -169,75 +163,30 @@ async function runTask(task, index) {
       horizon = await runLongTurns(task, root, client, mock, `bench-${index}`, estimateContextTokens)
       finishedReason = 'stop'
     } else {
-      client.send({ type: 'user.message', id: 3, sessionId: `bench-${index}`, text: task.prompt })
-      await client.next((message) => message.type === 'turn.accepted' && message.replyTo === 3)
+      finishedReason = await driveTurn(client, task, `bench-${index}`, task.prompt, 3, performance.now() + 25_000)
     }
-    loop: while (!task.prompts) {
-      const gate = await client.next(
-        (message) =>
-          message.type === 'approval.requested' ||
-          message.type === 'patch.requested' ||
-          message.type === 'question.asked' ||
-          message.type === 'turn.finished',
-        25_000
-      )
-      if (gate.type === 'turn.finished') {
-        finishedReason = gate.reason ?? ''
-        break loop
-      }
-      if (gate.type === 'approval.requested') {
-        const decision = task.approvalPolicy === 'deny' ? 'deny' : 'once'
-        client.send({
-          type: 'approval.decision',
-          id: 20,
-          sessionId: `bench-${index}`,
-          requestId: gate.id,
-          decision
-        })
-        await client.next((message) => message.type === 'approval.settled' && message.id === gate.id)
-      } else if (gate.type === 'patch.requested') {
-        client.send({
-          type: 'patch.decision',
-          id: 21,
-          sessionId: `bench-${index}`,
-          requestId: gate.id,
-          decision: task.patchDecision ?? 'acceptAll'
-        })
-        await client.next((message) => message.type === 'patch.settled' && message.id === gate.id)
-      } else if (gate.type === 'question.asked') {
-        client.send({
-          type: 'question.answer',
-          id: 22,
-          sessionId: `bench-${index}`,
-          requestId: gate.id,
-          answer: gate.options?.[0] ?? 'Proceed'
-        })
-      }
-    }
-    try {
-      const closed = await client.request(
-        { type: 'session.close', id: 99, sessionId: `bench-${index}` },
-        (message) => message.type === 'ack' && message.replyTo === 99,
-        5_000
-      )
-      if (closed.type !== 'ack') throw new Error('session.close was not acknowledged')
-    } catch {
-      // Metrics still count; the client close below will terminate a stuck child.
-    }
+    await client.request(
+      { type: 'session.close', id: 99, sessionId: `bench-${index}` },
+      (message) => message.type === 'ack' && message.replyTo === 99,
+      5_000
+    )
+    const exit = await client.close()
+    processExits.push(exit)
+    if (exit !== 0) throw new Error('sidecar did not exit normally')
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error)
+    client?.kill()
   }
   const wallMs = Date.now() - startedAt
   const transcript = client?.transcript ?? []
   if (verbose) console.error(`\nTRANSCRIPT ${task.id}:`, JSON.stringify(transcript, null, 2))
-  const results = toolResults(transcript)
+  const { results, runs, assistantText } = parseSidecar(transcript)
   const offered = mock ? offeredTools(mock) : []
   const toolNames = transcript.filter((message) => message.type === 'tool.started').map((message) => message.name)
   const forbidden = new Set(task.forbiddenTools ?? [])
   const wrongToolCalls = toolNames.filter((name) => !offered.includes(name) || forbidden.has(name)).length
   const toolErrors = results.filter((result) => result.isError).length
   const repeatedFailedCalls = countRepeatedFailures(results)
-  const firstRequest = mock?.requests[0]?.body
   const turnFinished = transcript.some((message) => message.type === 'turn.finished')
   const contextTokens = mock ? estimateContextTokens(mock, transcript) : 0
 
@@ -255,17 +204,33 @@ async function runTask(task, index) {
         mock,
         offeredTools: offered,
         results,
+        runs,
         read: (path) => readFileSync(join(root, path), 'utf8'),
         exists: (path) => existsSync(join(root, path))
       }
       if (horizon) {
         horizon.checks = gradeLong(
-          task, horizon, results, task.path ? verifyContext.read(task.path) : undefined, transcript)
+          task, horizon, results, task.path ? verifyContext.read(task.path) : undefined)
         const failed = Object.keys(horizon.checks).filter(key => !horizon.checks[key])
         if (failed.length) throw new Error(`Failed: ${failed.join(', ')}`)
       }
+      const expected = task.script.flatMap(reply => reply.chunks.flatMap(c => c.toolCall ? [[c.toolCall.id, c.toolCall.name]] : []))
+      if (JSON.stringify(results.map(r => [r.id, r.name])) !== JSON.stringify(expected)) throw new Error('missing, duplicate or unexpected scripted tool result')
+      // A disabled tool is explicitly refused before dispatch. Every other
+      // scripted tool must complete, including a denied approval or failed read.
+      if (results.some(r => !r.completed && !(task.id === 'disabled-tool' && r.isError))) throw new Error('incomplete scripted tool lifecycle')
+      if (horizon && runs.some(run => !run.ok)) throw new Error('invalid long-horizon shell receipt')
+      const extra = mock.requests.length - task.script.length
+      if (extra < 0 || extra > 2) throw new Error(`unexpected number of scripted replies: ${extra} extra`)
+      if (!assistantText || assistantText !== task.script.at(-1).chunks[0].content) throw new Error('missing or unexpected final scripted answer')
+      const answers = task.script.map(reply => reply.chunks.map(c => c.content ?? '').join('')).filter(Boolean)
+      const messages = transcript.filter(m => m.type === 'message.assistant' && m.content).map(m => m.content)
+      const stream = transcript.filter(m => m.type === 'text.delta').map(m => m.text).join('')
+      if (JSON.stringify(messages) !== JSON.stringify(answers) || stream !== answers.join('')) {
+        throw new Error('missing, duplicate or unexpected visible scripted answer')
+      }
       const outcome = task.verify?.(verifyContext)
-      ok = outcome !== false && !finishedReason.startsWith('error') && !transcript.some((m) => m.type === 'turn.error')
+      ok = outcome !== false && finishedReason === 'stop' && !transcript.some(m => ['turn.error', 'iteration.cap_hit', 'stalled'].includes(m.type))
       if (!ok && !detail) detail = outcome === false ? 'verifier returned false' : `turn finished: ${finishedReason}`
     } catch (error) {
       detail = error instanceof Error ? error.message : String(error)
@@ -275,20 +240,14 @@ async function runTask(task, index) {
 
   const hasCap = transcript.some((message) => message.type === 'iteration.cap_hit')
   const prematureStop = !ok && toolErrors === 0 && !transcript.some((m) => m.type === 'turn.error') && !hasCap && finishedReason === 'stop'
-  const ranSuccessfulShell = results.some((result) => result.name === 'run_shell' && !result.isError)
+  const ranSuccessfulShell = runs.some(run => run.ok)
   const verification = ranSuccessfulShell ? ok : null
   const steps = transcript.filter((message) => message.type === 'step.started').length || transcript.filter((message) => message.type === 'iteration.started').length
   const errorRecovery = toolErrors > 0 ? (ok ? 'recovered' : 'failed') : 'none'
 
-  try {
-    if (client) {
-      const closed = await client.close(2_000)
-      if (closed === null) client.kill()
-    }
-  } catch {
-    client?.kill()
-  }
   await mock?.close().catch(() => undefined)
+  const evidence = recordEvidence({ agent: 'vibecode2', task, root, config: liveConfig, outDir: receipts ? outDir : null,
+    transcript, assistantText, runs, finishReason: finishedReason, processExits, mock })
   if (!keep) {
     rmSync(root, { recursive: true, force: true })
     rmSync(engineHome, { recursive: true, force: true })
@@ -311,6 +270,8 @@ async function runTask(task, index) {
     errorRecovery,
     finishedReason,
     turnFinished,
+    extraScriptedReplies: Math.max(0, (mock?.requests.length ?? 0) - task.script.length),
+    evidence,
     ...(horizon ? { horizon } : {}),
     ...(keep ? { root, engineHome } : {})
   }
@@ -325,177 +286,30 @@ async function runLiveTask(task, index, config) {
     writeFileSync(full, content)
   }
 
-  let client
-  let finishedReason = ''
-  let failure = null
-  const sessionId = `bench-live-${index}`
-  const startedAt = Date.now()
   try {
-    client = new BenchClient(sidecarBinary, { VIBECODE2_ENGINE_HOME: engineHome })
-    const ready = await client.request(
-      { type: 'hello', id: 1, client: 'vibecode2-bench', clientVersion: '0.0.1', protocolVersion: 0 },
-      (message) => message.type === 'ready' && message.replyTo === 1,
-      15_000
-    )
-    if (ready.type !== 'ready') throw new Error(`hello failed: ${JSON.stringify(ready)}`)
-    const model = {
-      id: config.model,
-      ...(config.contextLength ? { contextLength: config.contextLength } : {}),
-      ...(config.parameterCountB ? { parameterCountB: config.parameterCountB } : {}),
-      ...(config.quantization ? { quantization: config.quantization } : {})
+    const agent = 'vibecode2'
+    const { transcript, finishReason, processExits, wallMs, failure } = await runSidecarAttempt({
+      binary: sidecarBinary, engineHome, root, config, task, sessionId: `bench-live-${index}`, engineRevision: identity.agentCoreRevision
+    })
+    if (verbose) console.error(redact(JSON.stringify(transcript), config))
+    const parsed = parseSidecar(transcript)
+    const { results, runs, assistantText, steps, toolCalls, toolErrors, tokensInput, tokensOutput } = parsed
+    const { ok, detail } = gradeLive({ agent, task, root, parsed, transcript, finishReason, failure })
+    const evidence = recordEvidence({ agent, task, root, config, outDir: receipts ? outDir : null,
+      transcript, assistantText, runs, finishReason, processExits })
+    return {
+      agent, id: task.id, category: task.category, ok, detail: redact(detail, config), wallMs,
+      steps, toolCalls, toolErrors, tokensInput, tokensOutput, wrongToolCalls: null,
+      repeatedFailedCalls: countRepeatedFailures(results), contextTokens: estimateContextTokens(undefined, transcript),
+      prematureStop: !ok && !toolErrors && !parsed.errors.length && finishReason === 'stop',
+      verification: runs.some(run => run.ok) ? ok : null,
+      errorRecovery: toolErrors ? (ok ? 'recovered' : 'failed') : 'none',
+      finishedReason: redact(finishReason, config), turnFinished: evidence.turns.length > 0, evidence,
+      ...(keep ? { root } : {})
     }
-    const backend = {
-      kind: config.backendKind,
-      baseURL: config.baseURL,
-      ...(config.apiKey ? { apiKey: config.apiKey } : {})
-    }
-    const started = await client.request(
-      {
-        type: 'session.start',
-        id: 2,
-        sessionId,
-        projectRoot: root,
-        backend,
-        model,
-        permission: task.permission ?? 'yolo',
-        ...(task.rules ? { rules: task.rules } : {}),
-        ...(task.engine ? { engine: task.engine } : {})
-      },
-      (message) => (message.type === 'session.started' || message.type === 'error') && message.replyTo === 2,
-      30_000
-    )
-    if (started.type !== 'session.started') {
-      throw new Error(`session.start failed: ${JSON.stringify(started)}`)
-    }
-    client.send({ type: 'user.message', id: 3, sessionId, text: task.prompt })
-    await client.next((message) => message.type === 'turn.accepted' && message.replyTo === 3, config.timeoutMs)
-    loop: for (;;) {
-      const gate = await client.next(
-        (message) =>
-          message.type === 'approval.requested' ||
-          message.type === 'patch.requested' ||
-          message.type === 'question.asked' ||
-          message.type === 'turn.finished',
-        config.timeoutMs
-      )
-      if (gate.type === 'turn.finished') {
-        finishedReason = gate.reason ?? ''
-        break loop
-      }
-      if (gate.type === 'approval.requested') {
-        const decision = task.approvalPolicy === 'deny' ? 'deny' : 'once'
-        client.send({ type: 'approval.decision', id: 20, sessionId, requestId: gate.id, decision })
-        await client.next((message) => message.type === 'approval.settled' && message.id === gate.id, config.timeoutMs)
-      } else if (gate.type === 'patch.requested') {
-        client.send({
-          type: 'patch.decision',
-          id: 21,
-          sessionId,
-          requestId: gate.id,
-          decision: task.patchDecision ?? 'acceptAll'
-        })
-        await client.next((message) => message.type === 'patch.settled' && message.id === gate.id, config.timeoutMs)
-      } else if (gate.type === 'question.asked') {
-        client.send({
-          type: 'question.answer',
-          id: 22,
-          sessionId,
-          requestId: gate.id,
-          answer: gate.options?.[0] ?? 'Proceed'
-        })
-      }
-    }
-    try {
-      const closed = await client.request(
-        { type: 'session.close', id: 99, sessionId },
-        (message) => message.type === 'ack' && message.replyTo === 99,
-        5_000
-      )
-      if (closed.type !== 'ack') throw new Error('session.close was not acknowledged')
-    } catch {
-      // Metrics still count; the client close below will terminate a stuck child.
-    }
-  } catch (error) {
-    failure = error instanceof Error ? error.message : String(error)
-  }
-  const wallMs = Date.now() - startedAt
-  const transcript = client?.transcript ?? []
-  if (verbose) console.error(`\nTRANSCRIPT ${task.id}:`, JSON.stringify(transcript, null, 2))
-  const results = toolResults(transcript)
-  const toolNames = transcript.filter((message) => message.type === 'tool.started').map((message) => message.name)
-  const toolErrors = results.filter((result) => result.isError).length
-  const repeatedFailedCalls = countRepeatedFailures(results)
-  const turnFinished = transcript.some((message) => message.type === 'turn.finished')
-  const contextTokens = estimateContextTokens(undefined, transcript)
-
-  let ok = false
-  let detail = ''
-  if (failure) {
-    detail = failure
-  } else {
-    try {
-      const verifyContext = {
-        root,
-        transcript,
-        results,
-        read: (path) => readFileSync(join(root, path), 'utf8'),
-        exists: (path) => existsSync(join(root, path))
-      }
-      const outcome = task.verify?.(verifyContext)
-      ok =
-        outcome !== false &&
-        !finishedReason.startsWith('error') &&
-        !transcript.some((message) => message.type === 'turn.error')
-      if (!ok && !detail) detail = outcome === false ? 'verifier returned false' : `turn finished: ${finishedReason}`
-    } catch (error) {
-      detail = error instanceof Error ? error.message : String(error)
-    }
-  }
-  if (!ok && !detail) detail = failure ?? 'verification failed'
-
-  const hasCap = transcript.some((message) => message.type === 'iteration.cap_hit')
-  const prematureStop =
-    !ok && toolErrors === 0 && !transcript.some((m) => m.type === 'turn.error') && !hasCap && finishedReason === 'stop'
-  const ranSuccessfulShell = results.some((result) => result.name === 'run_shell' && !result.isError)
-  const verification = ranSuccessfulShell ? ok : null
-  const steps =
-    transcript.filter((message) => message.type === 'step.started').length ||
-    transcript.filter((message) => message.type === 'iteration.started').length
-  const errorRecovery = toolErrors > 0 ? (ok ? 'recovered' : 'failed') : 'none'
-
-  try {
-    if (client) {
-      const closed = await client.close(2_000)
-      if (closed === null) client.kill()
-    }
-  } catch {
-    client?.kill()
-  }
-  if (!keep) {
-    rmSync(root, { recursive: true, force: true })
+  } finally {
+    if (!keep) rmSync(root, { recursive: true, force: true })
     rmSync(engineHome, { recursive: true, force: true })
-  }
-
-  return {
-    id: task.id,
-    category: task.category,
-    ok,
-    detail,
-    wallMs,
-    steps,
-    toolCalls: toolNames.length,
-    toolErrors,
-    // The live runner cannot know the offered-tool list without extra probing; keep the
-    // metric shape stable and treat this as unchecked rather than inflating the score.
-    wrongToolCalls: 0,
-    repeatedFailedCalls,
-    contextTokens,
-    prematureStop,
-    verification,
-    errorRecovery,
-    finishedReason,
-    turnFinished,
-    ...(keep ? { root, engineHome } : {})
   }
 }
 
@@ -517,16 +331,16 @@ function summarize(results) {
     avgWallMs: Math.round(average(results.map((r) => r.wallMs))),
     toolCalls: totalTools,
     toolErrors: results.reduce((sum, result) => sum + result.toolErrors, 0),
-    wrongToolRate: totalTools ? wrongTools / totalTools : 0,
+    wrongToolRate: totalTools && results.every(row => row.wrongToolCalls !== null) ? wrongTools / totalTools : null,
     repeatedFailedCalls: results.reduce((sum, result) => sum + result.repeatedFailedCalls, 0),
-    errorRecoveryRate: withErrors.length ? recovered / withErrors.length : 1,
+    errorRecoveryRate: withErrors.length ? recovered / withErrors.length : null,
     tasksWithErrors: withErrors.length,
     contextTokensAvg: Math.round(average(results.map((r) => r.contextTokens))),
     contextTokensMax: Math.max(0, ...results.map((r) => r.contextTokens)),
     prematureStopRate: total ? results.filter((r) => r.prematureStop).length / total : 0,
     verificationSuccessRate: verification.length
       ? verification.filter((r) => r.ok).length / verification.length
-      : 0,
+      : null,
     verificationTasks: verification.length
   }
 }
@@ -534,7 +348,7 @@ function summarize(results) {
 function renderMarkdown(report) {
   const lines = []
   const s = report.summary
-  const pct = (value) => `${(value * 100).toFixed(1)}%`
+  const pct = (value) => value === null ? 'n/a' : `${(value * 100).toFixed(1)}%`
   lines.push('# VibeCode2 harness benchmark')
   lines.push('')
   lines.push(`Generated: ${report.generatedAt}`)
@@ -547,7 +361,7 @@ function renderMarkdown(report) {
     const env = report.environment
     lines.push(`Environment: ${env.platform} ${env.release} ${env.arch} · ${env.cpu} · ${Math.round(env.memoryBytes / 1024 ** 3)} GiB · Node ${env.node}`)
   }
-  if (report.configuration) {
+  if (report.configuration?.timeoutMs) {
     const c = report.configuration
     lines.push(`Configuration: timeout ${c.timeoutMs}ms · context ${c.contextLength ?? 'model default'} · params ${c.parameterCountB ?? 'unset'} · repeats ${c.repeats ?? 1} · digest ${c.modelDigest ?? 'unset'} · quant ${c.quantization ?? 'unset'} · key ${c.apiKeyConfigured ? 'env' : 'none'}`)
   }
@@ -557,8 +371,8 @@ function renderMarkdown(report) {
   lines.push('| Metric | Value |')
   lines.push('| --- | --- |')
   lines.push(`| Task success | ${s.passed}/${s.tasks} (${pct(s.successRate)}) |`)
-  lines.push(`| Verification success | ${pct(s.verificationSuccessRate)} (${s.verificationTasks} tasks) |`)
-  lines.push(`| Error recovery | ${pct(s.errorRecoveryRate)} (${s.tasksWithErrors} tasks with errors) |`)
+  lines.push(`| Task success when a shell run exited zero | ${pct(s.verificationSuccessRate)} (${s.verificationTasks} tasks) |`)
+  lines.push(`| Task success with tool errors (includes intentional refusals) | ${pct(s.errorRecoveryRate)} (${s.tasksWithErrors} tasks) |`)
   lines.push(`| Wrong-tool rate | ${pct(s.wrongToolRate)} (${s.toolCalls} calls) |`)
   lines.push(`| Repeated failed calls | ${s.repeatedFailedCalls} |`)
   lines.push(`| Premature-stop rate | ${pct(s.prematureStopRate)} |`)
@@ -602,6 +416,7 @@ let selected = live
     : long
       ? createLongTasks(seed)
       : createBenchmarkTasks()
+if (live && args.includes('--adversarial')) selected.push(...createAdversarialLiveTasks())
 if (live && liveConfig.repeats > 1) {
   selected = selected.flatMap((task) => Array.from({ length: liveConfig.repeats }, (_, attempt) => ({ ...task, attempt: attempt + 1 })))
 }
@@ -613,6 +428,8 @@ if (selected.length === 0) {
   process.exit(1)
 }
 
+const mode = live ? 'live' : endurance ? 'endurance' : long ? 'long-horizon' : 'scripted-local'
+const identity = await runIdentity({ mode, config: liveConfig, binaries: { vibecode2: sidecarBinary }, tasks: selected, receipts })
 const startedAt = Date.now()
 const results = []
 for (const [index, task] of selected.entries()) {
@@ -633,31 +450,7 @@ const categorySummary = Object.fromEntries(
   })
 )
 const report = {
-  version: 1,
-  mode: live ? 'live' : endurance ? 'endurance' : long ? 'long-horizon' : 'scripted-local',
-  ...(live ? { target: liveConfig.target } : {}),
-  environment: {
-    platform: platform(),
-    release: release(),
-    arch: arch(),
-    cpu: cpus()[0]?.model?.trim() ?? 'unknown',
-    memoryBytes: totalmem(),
-    node: process.version,
-    sidecar: process.env.VIBECODE2_SIDECAR_BIN ? 'custom-path' : 'sidecar/.build/debug/vibecode2-headless'
-  },
-  ...(live
-    ? {
-        configuration: {
-          timeoutMs: liveConfig.timeoutMs,
-          contextLength: liveConfig.contextLength,
-          parameterCountB: liveConfig.parameterCountB,
-          repeats: liveConfig.repeats,
-          modelDigest: liveConfig.modelDigest,
-          quantization: liveConfig.quantization,
-          apiKeyConfigured: liveConfig.apiKeyPresent
-        }
-      }
-    : {}),
+  ...identity,
   generatedAt: new Date().toISOString(),
   durationMs: Date.now() - startedAt,
   summary: summarize(results),
@@ -668,7 +461,7 @@ mkdirSync(outDir, { recursive: true })
 const reportBase = live ? 'live-latest' : endurance ? 'endurance' : long ? 'long-horizon' : 'latest'
 const jsonPath = join(outDir, `${reportBase}.json`)
 const markdownPath = join(outDir, `${reportBase}.md`)
-writeFileSync(jsonPath, `${JSON.stringify(report, null, 2)}\n`)
+writeJSON(jsonPath, report)
 const markdown = renderMarkdown(report)
 writeFileSync(markdownPath, markdown)
 console.log('')

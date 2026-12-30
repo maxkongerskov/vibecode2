@@ -1,7 +1,6 @@
 // Deterministic fixture + scoring helpers for the Phase 6 compaction benchmark.
-// Compares old extractive/full-replace truncation, the sidecar's held background-summary
-// strategy, and an OpenCode-like reference summarizer on critical-fact retention, token
-// reduction and context-window compliance. Pure: no network or model dependency.
+// Compares four deterministic proxies. Neither the production sidecar nor an
+// external agent runs here. The answer key is used only by the scorer.
 
 export const COMPACTION_METHODS = ['full-replace-truncate', 'extractive-old', 'background-summary', 'opencode-like-reference']
 
@@ -47,21 +46,6 @@ function extractFacts(messages, facts) {
   return facts.filter((fact) => haystack.includes(fact))
 }
 
-function formatFactSummary(foundFacts, extra = '') {
-  const buckets = { FILE: [], DECISION: [], ERROR: [], PENDING: [], VERIFY: [], NEXT: [] }
-  for (const fact of foundFacts) {
-    const key = fact.split(':')[0]
-    if (buckets[key]) buckets[key].push(fact.slice(key.length + 1).trim())
-  }
-  const lines = []
-  for (const key of Object.keys(buckets)) {
-    if (buckets[key].length === 0) continue
-    lines.push(`${key}: ${buckets[key].join('; ')}`)
-  }
-  if (extra) lines.push(extra)
-  return lines.join('\n')
-}
-
 function recentSuffix(messages, keepRecentTokens) {
   const kept = []
   let tokens = 0
@@ -80,26 +64,27 @@ export function compactWithMethod(method, messages, { facts, windowTokens, reten
   const retention = Math.min(retentionTokens, Math.max(256, Math.floor(windowTokens / 3)))
   const inputTokens = conversationTokens(messages)
   const { recent, dropped } = recentSuffix(messages, retention)
-  const recentTokens = conversationTokens(recent)
   let summary = ''
   let summaryTokens = 0
 
   if (method === 'full-replace-truncate') {
     summary = ''
   } else if (method === 'extractive-old') {
-    // Older extractive fallback: first and last 400 chars of each dropped message, no fact index.
+    // First 180 characters of the first three dropped messages.
     summary = dropped
       .slice(0, 3)
       .map((message) => `${message.role}: ${String(message.content).slice(0, 180)}`)
       .join('\n')
     summaryTokens = estimateTokens(summary)
   } else if (method === 'background-summary') {
-    const found = extractFacts(dropped, facts)
-    summary = formatFactSummary(found, '[vibecode2-compaction-summary] 1. Primary Request and Intent; 8. Current Work')
+    // A tagged-line extractor, deliberately independent of the scoring list.
+    summary = dropped.flatMap(message => String(message.content).split('\n'))
+      .filter(line => /\b[A-Z]{2,}: /.test(line)).map(line => line.slice(0, 240)).join('\n').slice(-2400)
     summaryTokens = estimateTokens(summary)
   } else if (method === 'opencode-like-reference') {
-    const found = extractFacts(dropped, facts)
-    summary = formatFactSummary(found, 'Session summary: continue recent work; preserve file paths and verification.')
+    // A second proxy using short, complete lines from the older conversation.
+    summary = dropped.flatMap(message => String(message.content).split('\n'))
+      .filter(line => line.length > 0 && line.length <= 160).join('\n').slice(-2400)
     summaryTokens = estimateTokens(summary)
   } else {
     throw new Error(`unknown compaction method: ${method}`)
@@ -114,8 +99,8 @@ export function compactWithMethod(method, messages, { facts, windowTokens, reten
   }
   const retainedTokens = summaryTokens + conversationTokens(keptRecent)
   const summaryAndRecentText = `${summary}\n${keptRecent.map((message) => message.content).join('\n')}`
-  const factsRetained = facts.filter((fact) => summaryAndRecentText.includes(fact))
   const originalFacts = extractFacts(messages, facts)
+  const factsRetained = originalFacts.filter((fact) => summaryAndRecentText.includes(fact))
   return {
     method,
     inputTokens,
@@ -169,8 +154,8 @@ export function runCompactionBenchmark({ turns = 28, filler = 4000, windows = [4
     }
   }
   return {
-    version: 1,
-    mode: 'offline-fixture',
+    version: 2,
+    mode: 'offline-fixture-proxies',
     fixture: { turns, filler, factCount: fixture.facts.length, inputTokens: conversationTokens(fixture.messages) },
     windows,
     summary: { byMethod },
@@ -199,6 +184,6 @@ export function renderCompactionMarkdown(report) {
       `| ${row.windowTokens} | ${row.method} | ${row.factsRetained}/${row.factsTotal} | ${(row.reductionRatio * 100).toFixed(1)}% | ${row.retainedTokens} | ${row.windowCompliant ? 'yes' : 'no'} | ${row.missingFacts.join('; ') || '—'} |`
     )
   }
-  lines.push('', 'Notes: `background-summary` matches the sidecar policy (~15k or one-third window retained verbatim, summary critical facts); `opencode-like-reference` is a deterministic proxy, not a vendored implementation.')
+  lines.push('', 'All methods are deterministic simulations. The summary proxies retain tagged lines or short lines. This measures the fixture and retention policy only. Production summary quality, latency, provider caching and competitor performance require separate runs.')
   return `${lines.join('\n')}\n`
 }

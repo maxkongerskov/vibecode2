@@ -94,8 +94,10 @@ private final class DiagnosticSession {
 
     func close() {
         try? input.fileHandleForWriting.close()
+        // The normal shutdown already had a bounded grace period. Foundation
+        // reaps the task; waitUntilExit can park a Swift worker's run loop
+        // indefinitely when the child exits between the check and the wait.
         if child.isRunning { kill(child.processIdentifier, SIGKILL) }
-        child.waitUntilExit()
         try? output.fileHandleForReading.close()
     }
 

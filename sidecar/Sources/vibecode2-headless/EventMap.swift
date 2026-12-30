@@ -85,7 +85,8 @@ struct EventEmitter: Sendable {
                 result: ProtocolV0.ToolResult(
                     content: result.content,
                     isError: result.isError,
-                    mutatedPaths: result.mutatedPaths)))
+                    mutatedPaths: result.mutatedPaths,
+                    shellExitCode: DeskShell.exitCode(for: invocation, result: result))))
 
         case .buildPassed:
             emit(ProtocolV0.BuildPassedEvent())

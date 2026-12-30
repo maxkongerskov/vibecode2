@@ -6,10 +6,11 @@ import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { homedir } from 'node:os'
 import { promisify } from 'node:util'
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { app, clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
+import { resolveSidecarBinary } from '@modules/engine-bridge'
 import {
   WorkspaceStore,
   createWorktree,
@@ -45,6 +46,7 @@ import {
   readProjectDoc,
   listProjectPlugins,
   runProjectDiagnostics,
+  prepareAttachment,
   saveImageAttachment,
   searchConversations,
   writeProjectDoc,
@@ -60,6 +62,8 @@ import {
 } from '@modules/projects'
 import {
   automationDue,
+  MAX_USER_ATTACHMENTS,
+  type AttachmentResult,
   sanitizeAutomations,
   type Automation,
   type AutomationRun
@@ -77,6 +81,8 @@ export interface WorkspaceIpcOptions {
   defaultExportDir?: string
   /** Smoke hook: answer the folder picker without a native dialog (never set in the app). */
   pickFolder?: () => string | null | Promise<string | null>
+  /** Smoke fixture selection, in place of the native file dialog. */
+  pickAttachments?: () => string[]
 }
 
 export interface WorkspaceIpc {
@@ -120,6 +126,7 @@ const CHANNELS = [
   'workspace:context',
   'workspace:folder-context',
   'workspace:pick-attachments',
+  'workspace:dropped-attachment',
   'workspace:doc:read',
   'workspace:doc:write',
   'workspace:search',
@@ -869,28 +876,38 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
   })
 
   ipcMain.handle('workspace:pick-attachments', async (_event, rawRoot: unknown) => {
-    if (commandRoot(rawRoot) === null) return []
+    const root = commandRoot(rawRoot)
+    if (!root) return [{ error: 'Open a chat before attaching files.' }]
     const win = options.getWindow()
     const dialogOptions = {
-      title: 'Attach images or folders',
+      title: 'Attach files or folders',
       buttonLabel: 'Attach',
       properties: ['openFile', 'openDirectory', 'multiSelections'] as Array<
         'openFile' | 'openDirectory' | 'multiSelections'
-      >,
-      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'heif', 'bmp', 'tif', 'tiff'] }]
+      >
     }
-    const result = win ? await dialog.showOpenDialog(win, dialogOptions) : await dialog.showOpenDialog(dialogOptions)
+    const result = options.pickAttachments
+      ? { canceled: false, filePaths: options.pickAttachments() }
+      : win ? await dialog.showOpenDialog(win, dialogOptions) : await dialog.showOpenDialog(dialogOptions)
     if (result.canceled || result.filePaths.length === 0) return []
-    const picked: Array<{ path: string; name: string; kind: 'image' | 'folder' }> = []
-    for (const path of result.filePaths.slice(0, 4)) {
-      try {
-        const kind = statSync(path).isDirectory() ? 'folder' : 'image'
-        picked.push({ path, name: basename(path), kind })
-      } catch {
-        // Skip a path that disappeared between the picker closing and this read.
-      }
+    const picked: AttachmentResult[] = []
+    for (const path of result.filePaths.slice(0, MAX_USER_ATTACHMENTS)) {
+      picked.push(await prepareAttachment(path, root, store.storePath, resolveSidecarBinary(app.getAppPath())))
     }
+    if (result.filePaths.length > MAX_USER_ATTACHMENTS) picked.push({ error: `Attach up to ${MAX_USER_ATTACHMENTS} items at once.` })
     return picked
+  })
+
+  ipcMain.handle('workspace:dropped-attachment', async (_event, rawRoot: unknown, source: unknown) => {
+    const root = commandRoot(rawRoot)
+    if (!root) return { error: 'Open a chat before attaching files.' }
+    const binary = resolveSidecarBinary(app.getAppPath())
+    if (typeof source === 'string') return prepareAttachment(source, root, store.storePath, binary)
+    if (source && typeof source === 'object' && 'name' in source && typeof source.name === 'string' &&
+        'bytes' in source && source.bytes instanceof Uint8Array) {
+      return prepareAttachment({ name: source.name, bytes: source.bytes }, root, store.storePath, binary)
+    }
+    return { error: 'Invalid attachment.' }
   })
 
   ipcMain.handle('workspace:folder-context', async (_event, rawPath: unknown) => {

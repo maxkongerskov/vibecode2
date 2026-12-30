@@ -47,6 +47,7 @@ export interface DeskProbedModel {
   id: string
   displayName?: string
   contextLength?: number
+  contextFromCatalog?: boolean
   parameterCountB?: number
   supportsTools?: boolean
   supportsThinking?: boolean
@@ -95,6 +96,7 @@ export interface DeskStartResult {
   ok: boolean
   sessionId?: string
   thinkingSupported?: boolean
+  resumableTurnId?: string
   code?: string
   message?: string
 }
@@ -102,6 +104,7 @@ export interface DeskStartResult {
 export type DeskCommand = (
   | { type: 'user.message'; text: string; displayText?: string; images?: string[]; attachments?: UserAttachment[] }
   | { type: 'user.steer'; text: string }
+  | { type: 'turn.resume'; turnId: string }
   | { type: 'mode.set'; permission?: ExecutionMode; effort?: ThinkingEffort }
   | { type: 'model.set'; model?: ModelSpec; backend?: BackendConfig }
   | { type: 'approval.decision'; requestId: string; decision: ApprovalDecision }

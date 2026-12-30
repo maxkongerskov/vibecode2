@@ -23,8 +23,8 @@ only):
 
 - with family guidance: **59/60 (98.3%)**, 28 tool errors
 - without family guidance (`VIBECODE2_DISABLE_FAMILY_GUIDANCE=1`): **60/60 (100.0%)**, 25 tool errors
-- decision: **neutral** — +1.7 points without guidance is inside the 5-point noise band;
-  no tasks flipped, so the guidance line is not removed on this evidence.
+- decision under the original grading: **neutral** — +1.7 points without guidance is inside the 5-point decision band.
+- Audit correction: `live-create-and-run` attempt 2 changed from failure to pass. The archived comparison overwrote earlier repeats. `live-edit-greeting` attempt 1 with guidance also ended at `length` and received credit under the original rule. The two archives do not record the state of the guidance switch. The current comparator checks unique attempt keys and recorded configuration before making a decision.
 
 Artifacts: `docs/evidence/prompt-ab-latest.json`, `docs/evidence/prompt-ab-latest.md`,
 `benchmarks/results/qualification/ab-hosted-deepseek-with/`, and

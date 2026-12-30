@@ -443,11 +443,17 @@ export function sanitizeCommand(value: unknown): EngineCommand | null {
   }
   const parsed = parseCommand(value)
   if (!parsed) return null
+  if (parsed.type === 'turn.resume' && !chatKey) return null
   return chatKey ? ({ ...parsed, chatKey } as EngineCommand) : parsed
 }
 
 function parseCommand(value: Record<string, unknown>): EngineCommand | null {
   switch (value.type) {
+    case 'turn.resume': {
+      const turnId = value.turnId
+      return typeof turnId === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(turnId)
+        ? { type: 'turn.resume', turnId } : null
+    }
     case 'user.message': {
       const text = nonEmptyString(value.text, 200_000)
       if (!text) return null

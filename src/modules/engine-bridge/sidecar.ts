@@ -70,23 +70,31 @@ export class SidecarChannel {
       ...(this.options.env ? { env: this.options.env } : {})
     })
     this.child = child
+    child.stdin.on('error', () => {
+      if (!this.closed && this.child === child) this.fail('The engine stopped accepting requests.')
+    })
     child.stdout.setEncoding('utf8')
     child.stderr.setEncoding('utf8')
     child.stdout.on('data', (chunk: string) => {
-      for (const line of this.decoder.push(chunk)) this.handleLine(line)
+      if (this.child !== child || this.closed) return
+      for (const line of this.decoder.push(chunk)) {
+        if (this.child !== child || this.closed) break
+        this.handleLine(line)
+      }
     })
     child.stderr.on('data', (chunk: string) => {
-      this.stderrText += chunk
+      if (this.child === child) this.stderrText += chunk
     })
     child.on('error', (error) => {
-      this.fail(`sidecar spawn failed: ${error.message}`)
+      if (this.child === child && !this.closed) this.fail(`sidecar spawn failed: ${error.message}`)
     })
     child.on('exit', (code, signal) => {
+      if (this.child !== child) return
       const wasClosed = this.closed
       this.exited = true
       this.child = null
       if (!wasClosed) {
-        this.fail(`sidecar exited (code ${code ?? 'null'}, signal ${signal ?? 'null'})${this.stderrText ? `: ${this.stderrText.trim()}` : ''}`, false)
+        this.rejectWaiters('transport', `sidecar exited (code ${code ?? 'null'}, signal ${signal ?? 'null'})`)
         this.options.onExit?.({ code, signal, stderr: this.stderrText })
       }
     })
@@ -140,18 +148,29 @@ export class SidecarChannel {
   async close(timeoutMs = 1500): Promise<void> {
     const child = this.child
     this.closed = true
+    this.rejectWaiters('transport', 'sidecar was closed')
     if (!child) return
     try {
       child.stdin.end()
     } catch {
       // already closed
     }
-    const exited = await Promise.race([
-      new Promise<boolean>((resolveExit) => child.once('exit', () => resolveExit(true))),
-      new Promise<false>((resolveTimeout) => setTimeout(() => resolveTimeout(false), timeoutMs))
-    ])
-    if (!exited) child.kill('SIGKILL')
-    this.child = null
+    await new Promise<void>((resolveExit) => {
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL')
+        resolveExit()
+      }, timeoutMs)
+      child.once('exit', () => {
+        clearTimeout(timer)
+        resolveExit()
+      })
+    })
+    if (this.child === child) this.child = null
+  }
+
+  /** Exercise the ordinary exit path, including outstanding requests, in a mock session. */
+  interruptForTest(): void {
+    this.child?.kill('SIGKILL')
   }
 
   kill(): void {
@@ -202,8 +221,8 @@ export class SidecarChannel {
     }
   }
 
-  private fail(reason: string, reject = true): void {
-    if (reject) this.rejectWaiters('transport', reason)
+  private fail(reason: string): void {
+    this.rejectWaiters('transport', reason)
     const child = this.child
     if (child) {
       this.closed = true

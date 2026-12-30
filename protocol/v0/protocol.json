@@ -146,7 +146,8 @@
     "ToolResult": {
       "content": "string",
       "isError": "bool",
-      "mutatedPaths": "[string]"
+      "mutatedPaths": "[string]",
+      "shellExitCode?": "int"
     },
     "PermissionRule": {
       "kind": "RuleKind",
@@ -434,7 +435,8 @@
       "fields": {
         "replyTo": "int",
         "sessionId": "string",
-        "thinkingSupported": "bool"
+        "thinkingSupported": "bool",
+        "resumableTurnId?": "string"
       }
     },
     "turn.accepted": {

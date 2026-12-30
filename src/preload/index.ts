@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
-import type { ServerMessage } from '@modules/protocol'
+import { MAX_CLIPBOARD_BYTES, type ServerMessage } from '@modules/protocol'
 import type { EngineBridge, EngineExitInfo, McpTaskView, VibeBridge, WorkspaceBridge } from './api'
 
 // The bridge surface. Nothing in the renderer spawns a process or touches the
@@ -73,6 +73,19 @@ const workspace: WorkspaceBridge = {
   expandContext: (root, ref) => ipcRenderer.invoke('workspace:context', root, ref),
   expandDroppedFolder: (path) => ipcRenderer.invoke('workspace:folder-context', path),
   pickAttachments: (root) => ipcRenderer.invoke('workspace:pick-attachments', root),
+  // Require a native File object. The renderer cannot supply an arbitrary path
+  // for an out-of-workspace file read through this API.
+  attachFile: async (root, file) => {
+    try {
+      const path = webUtils.getPathForFile(file)
+      if (path) return ipcRenderer.invoke('workspace:dropped-attachment', root, path)
+      if (file.size > MAX_CLIPBOARD_BYTES) return { error: 'Clipboard file exceeds 12 MB.' }
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      return ipcRenderer.invoke('workspace:dropped-attachment', root, { name: file.name, bytes })
+    } catch {
+      return { error: 'Could not read the dropped or pasted file.' }
+    }
+  },
   readDoc: (root, kind) => ipcRenderer.invoke('workspace:doc:read', root, kind),
   writeDoc: (root, kind, content) => ipcRenderer.invoke('workspace:doc:write', root, kind, content),
   search: (query) => ipcRenderer.invoke('workspace:search', query),

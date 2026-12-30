@@ -532,9 +532,23 @@ actor DeskToolPolicy {
     }
 }
 
-/// Foreground/background shell execution on the sandboxed sidecar. Mirrors RunShellTool's
+/// Foreground/background shell execution on the sidecar. Mirrors RunShellTool's
 /// result format while using AgentCore's public ShellRunner and BackgroundJobManager only.
 enum DeskShell {
+    /// A hook can replace a command. Never attach the replacement's exit status
+    /// to the original invocation or to a request that started a background job.
+    static func exitCode(for invocation: ToolCallInvocation, result: ToolResult) -> Int? {
+        guard invocation.name == "run_shell", let args = try? ToolArguments(json: invocation.arguments),
+              !args.bool("background"), let command = args.stringOptional("command"),
+              result.extras["shell_command"] == command else { return nil }
+        return result.extras["shell_exit_code"].flatMap(Int.init)
+    }
+
+    private static var seatbelt: String {
+        if ProcessInfo.processInfo.environment["VIBECODE2_SESSION_SANDBOX"] == "1" { return "session" }
+        return PolicyGuard.sandboxDisabled ? "off" : "unconfirmed"
+    }
+
     static func run(arguments: ToolArguments, context: ToolContext) async throws -> ToolResult {
         let command = try arguments.string("command")
         if let refusal = PolicyGuard.cuaCliRefusal(command) {
@@ -555,7 +569,7 @@ enum DeskShell {
                 timeout: timeout,
                 conversationID: context.conversationID)
             return ToolResult(
-                content: "Background job started.\ntask_id: \(id.uuidString)\ncommand: \(command)\nUse get_task_output / wait_tasks / kill_task.\n[seatbelt: session]",
+                content: "Background job started.\ntask_id: \(id.uuidString)\ncommand: \(command)\nUse get_task_output / wait_tasks / kill_task.\n[seatbelt: \(seatbelt)]",
                 isError: false)
         }
 
@@ -580,11 +594,12 @@ enum DeskShell {
             combined += "\n--- note ---\nThe sandbox blocked a filesystem write outside the workspace. Tell the user to switch Permission to Full access or bind the destination folder as a project."
         }
         combined = OutputBudget.trim(combined, maxBytes: maxBytes)
-        var body = "$ \(command)\n[seatbelt: session]\n[exit \(result.exitCode)]\n" + combined
+        var body = "$ \(command)\n[seatbelt: \(seatbelt)]\n[exit \(result.exitCode)]\n" + combined
         if GitHubPRStatusPolicy.shouldAnnotateShellCommand(command) {
             body = GitHubPRStatusPolicy.decorateIfMerged(body)
         }
         let cancelled = result.exitCode == 130 || AgentCancellation.shellNoteContainsCancelled(combined)
-        return ToolResult(content: body, isError: result.exitCode != 0 || cancelled)
+        return ToolResult(content: body, isError: result.exitCode != 0 || cancelled,
+                          extras: ["shell_exit_code": String(result.exitCode), "shell_command": command])
     }
 }

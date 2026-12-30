@@ -11,6 +11,10 @@ build/
 .env
 .env.*
 
+# Private benchmark transcripts and in-progress runs
+/benchmarks/results/**/receipts/
+/benchmarks/results/**/cross-agent-progress.json
+
 # Swift sidecar build products
 sidecar/.build/
 sidecar/.swiftpm/

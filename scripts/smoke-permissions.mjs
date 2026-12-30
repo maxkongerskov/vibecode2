@@ -15,6 +15,7 @@ import { startMockModel } from '../tests/helpers/mock-model.ts'
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 const keep = process.env.VIBECODE2_SMOKE_KEEP === '1'
+const bundle = process.env.VIBECODE2_PACKAGED_APP
 
 const base = mkdtempSync(join(tmpdir(), 'vibecode2-permissions-smoke-'))
 const storeDir = join(base, 'store')
@@ -88,11 +89,14 @@ writeFileSync(
 )
 
 const { code, signal } = await new Promise((resolve) => {
-  const child = spawn(electronPath, ['.'], {
+  const child = spawn(bundle ? join(bundle, 'Contents', 'MacOS', 'Electron') : electronPath, [
+    ...bundle ? [] : ['.'], `--user-data-dir=${join(base, 'chromium')}`, '--disable-background-networking'
+  ], {
     cwd: repoRoot,
     stdio: 'inherit',
     env: {
       ...process.env,
+      ...(bundle ? { VIBECODE2_SIDECAR_BIN: '' } : {}),
       VIBECODE2_SMOKE: 'permissions',
       VIBECODE2_SMOKE_URL: mock.url,
       VIBECODE2_SMOKE_PICK: projectDir,
@@ -112,5 +116,5 @@ await mock.close().catch(() => undefined)
 if (!keep) rmSync(base, { recursive: true, force: true })
 else console.log(`VIBECODE2_SMOKE permissions kept ${base}`)
 if (!ok) console.error(`VIBECODE2_SMOKE permissions failed (code ${code}, signal ${signal})`)
-console.log(`VIBECODE2_SMOKE permissions ${ok ? 'PASS' : 'FAIL'} docs/evidence/phase-7-*.png`)
+console.log(`VIBECODE2_SMOKE permissions ${ok ? 'PASS' : 'FAIL'} ${process.env.VIBECODE2_SMOKE_OUT ?? 'docs/evidence'}/phase-7-*.png`)
 process.exit(ok ? 0 : 1)

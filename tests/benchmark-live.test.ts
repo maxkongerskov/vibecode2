@@ -44,7 +44,7 @@ describe('live benchmark config (pure helpers, no network)', () => {
       args: [
         '--live',
         '--base-url',
-        'http://user:supersecret@127.0.0.1:1234/v1?token=also-secret',
+        'http://127.0.0.1:1234/v1',
         '--model',
         'qwen3-8b',
         '--api-key-env',
@@ -110,6 +110,9 @@ describe('live benchmark config (pure helpers, no network)', () => {
   })
 
   it('rejects incomplete or malformed live configs without leaking key material', () => {
+    const unsafe = parseLiveConfig({ args: ['--live', '--base-url', 'http://user:supersecret@127.0.0.1:1234/v1?token=also-secret', '--model', 'm'] })
+    expect(unsafe.ok).toBe(false)
+    expect(JSON.stringify(unsafe)).not.toContain('secret')
     expect(parseLiveConfig({ args: ['--live', '--model', 'm'], env: {} })).toMatchObject({ ok: false })
     expect(parseLiveConfig({ args: ['--live', '--base-url', 'http://127.0.0.1:1/v1'], env: {} })).toMatchObject({ ok: false })
     expect(

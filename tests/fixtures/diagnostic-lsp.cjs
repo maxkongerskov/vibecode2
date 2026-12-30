@@ -3,13 +3,18 @@
 const fs = require('node:fs')
 let buffer = Buffer.alloc(0)
 let original
+let ignoreExit = false
 function frame(message) {
   const body = Buffer.from(JSON.stringify({ jsonrpc: '2.0', ...message }))
   return Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body])
 }
 function handle({ method, params, id }) {
   fs.appendFileSync('lsp.log', method + '\n')
-  if (method === 'exit') process.exit(0)
+  if (method === 'exit') {
+    if (!ignoreExit) process.exit(0)
+    fs.writeFileSync('slow-exit.pid', String(process.pid))
+    return setTimeout(() => process.exit(0), 5000)
+  }
   if (method === 'initialize' || method === 'shutdown') {
     const data = frame({ id, result: method === 'initialize' ? { capabilities: { textDocumentSync: 1 } } : null })
     process.stdout.write(data.subarray(0, 7))
@@ -20,6 +25,7 @@ function handle({ method, params, id }) {
   if (version === 1) original = text
   const source = version === 1 ? original : params.contentChanges[0].text
   if (version === 2 && source === 'crash') process.exit(1)
+  if (version === 2 && source === 'ignore-exit') ignoreExit = true
   function publish(messages, v = version) {
     const diagnostics = messages.map((message, line) => ({
       range: { start: { line, character: 0 }, end: { line, character: 1 } }, message

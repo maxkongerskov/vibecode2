@@ -20,10 +20,11 @@ actor InteractionDesk {
     }
 
     func waitForApproval(_ id: UUID) async -> ShellApprovalDecision {
+        expectedApprovals.remove(id)
         if let early = earlyDecisions.removeValue(forKey: id) {
-            expectedApprovals.remove(id)
             return early
         }
+        guard !Task.isCancelled else { return .deny }
         return await withCheckedContinuation { (continuation: CheckedContinuation<ShellApprovalDecision, Never>) in
             approvals[id] = continuation
         }
@@ -40,9 +41,11 @@ actor InteractionDesk {
         return true
     }
 
-    func waitForAnswer(_ id: UUID) async -> String {
-        await withCheckedContinuation { (continuation: CheckedContinuation<String, Never>) in
+    func waitForAnswer(_ id: UUID, announce: @Sendable () -> Void) async -> String {
+        guard !Task.isCancelled else { return "" }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<String, Never>) in
             questions[id] = continuation
+            announce()
         }
     }
 
@@ -53,9 +56,11 @@ actor InteractionDesk {
         return true
     }
 
-    func waitForPatch(_ id: UUID) async -> PatchDecision {
-        await withCheckedContinuation { (continuation: CheckedContinuation<PatchDecision, Never>) in
+    func waitForPatch(_ id: UUID, announce: @Sendable () -> Void) async -> PatchDecision {
+        guard !Task.isCancelled else { return .rejectAll }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<PatchDecision, Never>) in
             patches[id] = continuation
+            announce()
         }
     }
 

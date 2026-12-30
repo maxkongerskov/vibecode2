@@ -232,6 +232,8 @@ export class WorkspaceStore {
     const file = this.conversationFile(id)
     if (!file) return
     rmSync(file, { force: true })
+    // TurnJournal.swift keeps recovery snapshots under the same chat identity.
+    rmSync(join(this.dir, `recovery-${createHash('sha256').update(id).digest('hex')}`), { recursive: true, force: true })
   }
 
   copyConversation(fromId: string, toId: string): boolean {

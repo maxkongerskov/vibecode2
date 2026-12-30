@@ -12,7 +12,6 @@ interface Repair {
 export function createLongTasks(seed?: number): Repair[]
 export function createEnduranceTask(seed?: number, turns?: number): Repair & { endurance: true; sentinel: string; turns: number; script: unknown[] }
 export function gradeLong(task: Repair,
-  metrics: { context: number[]; dropped: number[]; changed: string[]; untracked: string },
-  results: { id: string; isError: boolean; content: string }[], actual?: string,
-  transcript?: Array<{ type?: string; content?: string }>
+  metrics: { context: number[]; dropped: number[]; changed: string[]; untracked: string; missingFactTurns?: number[] },
+  results: { id: string; name: string; arguments?: string; shellExitCode?: number; isError: boolean; content: string }[], actual?: string
 ): Record<string, boolean>

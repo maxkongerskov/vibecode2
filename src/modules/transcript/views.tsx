@@ -1,7 +1,7 @@
 // Transcript renderer — one component per block kind, memoised on the block object.
 // Structural sharing in blocks.ts means an arriving text.delta re-renders only the
 // streaming prose; every earlier row is skipped by React.memo identity comparison.
-import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Badge, Button, Icon, type BadgeTone, type IconName } from '@modules/design-system'
 import { attachmentLocationLabel } from '@modules/protocol'
 import type { ApprovalDecision, PatchDecision, UserAttachment } from '@modules/protocol'
@@ -60,6 +60,7 @@ export interface PendingUserComment {
   state: 'queued' | 'steering' | 'steered'
   attachments?: UserAttachment[]
   onSteer?(): void
+  onSend?(): void
   onDismiss?(): void
 }
 
@@ -74,6 +75,8 @@ export interface TranscriptProps extends TranscriptActions {
   empty?: ReactNode
   /** Live desk: follow new blocks at the bottom unless the reader scrolled up. */
   follow?: boolean
+  /** Measured padding below the last row, including any notices above the composer. */
+  bottomInset?: number
   /** Follow-ups typed while a turn is running, shown beneath the transcript. */
   pendingComments?: PendingUserComment[]
 }
@@ -207,15 +210,15 @@ const PendingUserRow = memo(function PendingUserRow({ comment }: { comment: Pend
         {comment.state === 'queued' ? (
           <>
             <span className="vc-user-pending-label">Queued</span>
-            {comment.onSteer ? (
+            {comment.onSteer || comment.onSend ? (
               <button
                 type="button"
                 className="vc-user-steer"
-                data-testid="pending-comment-steer"
-                title="Stop the current turn and send this comment now"
-                onClick={comment.onSteer}
+                data-testid={comment.onSteer ? 'pending-comment-steer' : 'pending-comment-send'}
+                title={comment.onSteer ? 'Stop the current turn and send this comment now' : 'Send this queued message'}
+                onClick={comment.onSteer ?? comment.onSend}
               >
-                Steer
+                {comment.onSteer ? 'Steer' : 'Send now'}
               </button>
             ) : null}
             {comment.onDismiss ? (
@@ -755,7 +758,7 @@ const InfoRowView = memo(function InfoRowView({ block, verbosity }: { block: Inf
 
 function reasonMeta(reason: string): { label: string; tone: BadgeTone } {
   if (reason === 'stop' || reason === 'completed' || reason === 'done') return { label: 'Done', tone: 'ok' }
-  if (reason === 'cancelled') return { label: 'Interrupted', tone: 'warn' }
+  if (reason === 'cancelled' || reason === 'interrupted') return { label: 'Interrupted', tone: 'warn' }
   if (reason.startsWith('error:')) return { label: 'Turn failed', tone: 'err' }
   if (reason.includes('cap')) return { label: 'Step cap reached', tone: 'warn' }
   return { label: reason, tone: 'neutral' }
@@ -1087,8 +1090,10 @@ function renderBlock(
     case 'compaction':
       return <CompactionView key={block.id} block={block} verbosity={verbosity} />
     case 'question':
+      if (block.expired) return <div className="vc-approval-receipt" key={block.id}>Question closed: {block.question}</div>
       return <QuestionView key={block.id} block={block} onAnswer={actions.onAnswer} />
     case 'approval':
+      if (block.expired) return <div className="vc-approval-receipt" key={block.id}>Approval closed: {block.command ?? block.toolName}</div>
       return (
         <ApprovalView
           key={block.id}
@@ -1099,6 +1104,7 @@ function renderBlock(
         />
       )
     case 'patch':
+      if (block.expired) return <div className="vc-approval-receipt" key={block.id}>Review closed: {block.path}</div>
       return <PatchView key={block.id} block={block} verbosity={verbosity} onDecide={actions.onDecidePatch} />
     case 'plan':
       return <PlanCardView key={block.id} block={block} />
@@ -1139,6 +1145,7 @@ export function Transcript({
   onForkTurn,
   onUndoEdit,
   follow = false,
+  bottomInset,
   pendingComments = [],
   scrollTarget
 }: TranscriptProps) {
@@ -1149,12 +1156,13 @@ export function Transcript({
   const stuckRef = useRef(true)
   const pendingKey = pendingComments.map((comment) => `${comment.id}:${comment.state}:${comment.content}`).join('|')
 
-  // Live desk: stay at the bottom while content grows, unless the reader scrolled up.
-  useEffect(() => {
+  // The dock can grow a frame after a failed send restores the queue. Follow
+  // the new inset before paint, unless the reader already scrolled away.
+  useLayoutEffect(() => {
     const node = scrollerRef.current
     if (!follow || !node || !stuckRef.current) return
     pinToBottom(node)
-  }, [follow, state.blocks, state.running, view.focus, view.verbose, pendingKey])
+  }, [follow, state.blocks, state.running, view.focus, view.verbose, pendingKey, bottomInset])
 
   // Search-result jump: scroll the matching turn into view once its blocks are rendered.
   useEffect(() => {

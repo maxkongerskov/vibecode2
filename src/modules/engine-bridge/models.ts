@@ -38,6 +38,8 @@ export interface ProbedModel {
   displayName?: string
   /** Resolved context window: API-advertised metadata first, then the catalog table, else absent. */
   contextLength?: number
+  /** A bundled fallback can be overridden; a server-advertised limit takes precedence. */
+  contextFromCatalog?: boolean
   parameterCountB?: number
   supportsTools?: boolean
   /** Model capabilities advertised by the native local runtime (Ollama / LM Studio). */
@@ -148,6 +150,7 @@ function applyCatalogDefaults(model: ProbedModel): void {
   if (!catalog && !advertised) return
   if (model.contextLength === undefined && catalog?.contextLength !== undefined) {
     model.contextLength = catalog.contextLength
+    model.contextFromCatalog = true
   }
   if (model.parameterCountB === undefined && catalog?.parameterCountB !== undefined) {
     model.parameterCountB = catalog.parameterCountB
@@ -286,7 +289,7 @@ export function parseModelsResponse(json: unknown): ProbedModel[] {
     if (!id || seen.has(id) || isEmbeddingModelId(id)) continue
     seen.add(id)
     const name = item['name'] ?? item['display_name'] ?? item['displayName']
-    const contextLength = resolveContextLength(id, advertisedContextLength(item))
+    const contextLength = advertisedContextLength(item)
     const params = intField(item, ['parameter_count_b', 'parameterCountB', 'params_b'])
     const capabilities = parseCapabilityMetadata(item)
     const tools = capabilities.tools
@@ -353,6 +356,7 @@ function quantizationLabel(value: unknown): string | undefined {
 }
 
 function mergeModel(target: ProbedModel, patch: Partial<ProbedModel>): void {
+  if (patch.contextLength !== undefined) delete target.contextFromCatalog
   for (const key of Object.keys(patch) as Array<keyof ProbedModel>) {
     const value = patch[key]
     if (value !== undefined) (target as unknown as Record<string, unknown>)[key] = value

@@ -10,7 +10,7 @@ export const DEFAULT_AGENTS = ['vibecode2', 'opencode']
 export const KNOWN_AGENTS = ['vibecode2', 'opencode', 'codex', 'claude']
 export const OPENCODE_PROVIDER_ID = 'vibecode2bench'
 
-/** Parse `--agents a,b` / VIBECODE2_CROSS_AGENTS; default is all known agents. */
+/** Parse `--agents a,b` / VIBECODE2_CROSS_AGENTS; default is VibeCode2 and OpenCode. */
 export function parseAgentList(raw) {
   const tokens = String(raw ?? '')
     .split(',')
@@ -25,7 +25,7 @@ export function parseAgentList(raw) {
 }
 
 /**
- * OpenCode project config pointing at the exact same OpenAI-compatible endpoint/model.
+ * OpenCode user config in a disposable home outside the task workspace.
  * Uses an isolated provider ID so the run never collides with user-wide OpenCode config.
  */
 export function opencodeProviderConfig(config) {
@@ -54,7 +54,7 @@ export function opencodeArgs({ config, task }) {
     '--standalone',
     '--format',
     'json',
-    '--auto',
+    ...(task.approvalPolicy === 'deny' || task.permission === 'plan' ? [] : ['--auto']),
     '--title',
     `cross-agent-${task.id}`,
     ...(task.permission === 'plan' ? ['--agent', 'plan'] : []),
@@ -67,6 +67,7 @@ export function opencodeArgs({ config, task }) {
 /** Parse OpenCode `--format json` NDJSON into text/steps/tool metrics. */
 export function parseOpencodeJson(stdout) {
   let assistantText = ''
+  const assistantMessages = []
   let steps = 0
   let toolCalls = 0
   let toolErrors = 0
@@ -74,6 +75,7 @@ export function parseOpencodeJson(stdout) {
   let tokensInput = 0
   let tokensOutput = 0
   const toolResults = []
+  const runs = []
   const errors = []
   for (const line of String(stdout ?? '').split('\n')) {
     const trimmed = line.trim()
@@ -89,6 +91,9 @@ export function parseOpencodeJson(stdout) {
       assistantText += part.text
     } else if (event.type === 'step_start') {
       steps += 1
+      if (assistantText) assistantMessages.push(assistantText)
+      assistantText = ''
+      finishReason = ''
     } else if (event.type === 'step_finish') {
       if (typeof part.reason === 'string' && part.reason) finishReason = part.reason
       if (part.tokens && typeof part.tokens === 'object') {
@@ -98,8 +103,20 @@ export function parseOpencodeJson(stdout) {
     } else if (event.type === 'tool_use' || part.type === 'tool') {
       const state = part.state ?? {}
       const output = state.output ?? state.error ?? state.content ?? ''
+      if (assistantText) assistantMessages.push(assistantText)
+      assistantText = ''
       toolCalls += 1
-      if (state.status === 'error' || state.error) toolErrors += 1
+      const exitCode = state.metadata?.exit ?? state.metadata?.exitCode
+      const failed = state.status === 'error' || state.error || (exitCode != null && exitCode !== 0)
+      if (failed) toolErrors += 1
+      if (!failed && ['edit', 'write', 'apply_patch', 'multiedit'].includes(part.tool)) {
+        for (const run of runs) run.superseded = true
+      }
+      if (part.tool === 'bash' && typeof state.input?.command === 'string') {
+        const foreground = !state.input.background && !state.metadata?.background && !state.metadata?.backgroundTaskId
+        runs.push({ command: state.input.command, output: String(output), exitCode,
+          ok: foreground && state.status === 'completed' && !failed && exitCode === 0 })
+      }
       if (typeof output === 'string' && output) toolResults.push(output)
     } else if (event.type === 'error' || event.error) {
       errors.push(typeof event.error === 'string' ? event.error : event.error?.message ?? 'error')
@@ -107,10 +124,12 @@ export function parseOpencodeJson(stdout) {
   }
   return {
     assistantText: assistantText.trim(),
+    assistantMessages,
     steps,
     toolCalls,
     toolErrors,
     toolResults,
+    runs,
     finishReason,
     tokensInput,
     tokensOutput,
@@ -208,10 +227,13 @@ export function claudeArgs({ config, task }) {
 /** Parse Codex `exec --json` NDJSON into the shared agent-metrics shape. */
 export function parseCodexJson(stdout) {
   let assistantText = ''
+  const assistantMessages = []
   let steps = 0
   let toolCalls = 0
   let toolErrors = 0
   const toolResults = []
+  const runs = []
+  const commands = new Map()
   const errors = []
   let finishReason = ''
   let tokensInput = 0
@@ -226,18 +248,32 @@ export function parseCodexJson(stdout) {
       continue
     }
     const item = event.item ?? event.msg ?? {}
-    if (event.type === 'item.started') steps += 1
+    if (event.type === 'item.started') {
+      steps += 1
+      if (item.type === 'command_execution' && item.id) commands.set(item.id, item)
+    }
     if (event.type === 'item.completed') {
       const itemType = item.type ?? item.item_type ?? ''
       if (itemType === 'agent_message' || itemType === 'assistant_message') {
         const text = item.text ?? item.content ?? ''
-        if (typeof text === 'string' && text) assistantText += (assistantText ? '\n' : '') + text
+        assistantText = typeof text === 'string' ? text : ''
+        if (assistantText) assistantMessages.push(assistantText)
       } else if (itemType === 'command_execution' || itemType === 'mcp_tool_call' || itemType === 'file_change') {
+        assistantText = ''
         toolCalls += 1
         const output = item.aggregated_output ?? item.output ?? item.result ?? ''
         if (typeof output === 'string' && output) toolResults.push(output)
         const failed = item.status === 'failed' || item.is_error === true || (typeof item.exit_code === 'number' && item.exit_code !== 0)
         if (failed) toolErrors += 1
+        if (!failed && itemType === 'file_change') for (const run of runs) run.superseded = true
+        const started = commands.get(item.id)
+        commands.delete(item.id)
+        const command = item.command ?? started?.command
+        if (itemType === 'command_execution' && typeof command === 'string') {
+          const foreground = !started?.background && !item.background && !item.interrupted
+          runs.push({ command, output: String(output), exitCode: item.exit_code,
+            ok: foreground && item.status === 'completed' && item.exit_code === 0 && !failed })
+        }
       }
     }
     if (event.type === 'turn.completed') {
@@ -251,16 +287,20 @@ export function parseCodexJson(stdout) {
       finishReason = 'error'
     }
   }
-  return { assistantText: assistantText.trim(), steps, toolCalls, toolErrors, toolResults, finishReason, tokensInput, tokensOutput, errors }
+  return { assistantText: assistantText.trim(), assistantMessages, steps, toolCalls, toolErrors, toolResults, runs, finishReason, tokensInput, tokensOutput, errors }
 }
 
 /** Parse Claude Code `--output-format stream-json` NDJSON into the shared metrics shape. */
 export function parseClaudeJson(stdout) {
   let assistantText = ''
+  const assistantMessages = []
   let steps = 0
   let toolCalls = 0
   let toolErrors = 0
   const toolResults = []
+  const runs = []
+  const commands = new Map()
+  const edits = new Set()
   const errors = []
   let finishReason = ''
   let tokensInput = 0
@@ -276,6 +316,7 @@ export function parseClaudeJson(stdout) {
     }
     if (event.type === 'assistant') {
       steps += 1
+      assistantText = ''
       const content = event.message?.content ?? []
       if (Array.isArray(content)) {
         for (const block of content) {
@@ -283,9 +324,14 @@ export function parseClaudeJson(stdout) {
             assistantText += (assistantText ? '\n' : '') + block.text
           } else if (block?.type === 'tool_use') {
             toolCalls += 1
+            if (block.name === 'Bash' && block.id && typeof block.input?.command === 'string') {
+              commands.set(block.id, block.input)
+            }
+            if (block.id && ['Write', 'Edit', 'MultiEdit'].includes(block.name)) edits.add(block.id)
           }
         }
       }
+      if (assistantText) assistantMessages.push(assistantText)
       const usage = event.message?.usage ?? {}
       tokensInput += Number(usage.input_tokens) || 0
       tokensOutput += Number(usage.output_tokens) || 0
@@ -294,27 +340,37 @@ export function parseClaudeJson(stdout) {
       if (Array.isArray(content)) {
         for (const block of content) {
           if (block?.type === 'tool_result') {
+            assistantText = ''
             const value = typeof block.content === 'string' ? block.content : JSON.stringify(block.content ?? '')
             if (value) toolResults.push(value)
             if (block.is_error === true) toolErrors += 1
+            if (edits.delete(block.tool_use_id) && !block.is_error) for (const run of runs) run.superseded = true
+            const input = commands.get(block.tool_use_id)
+            if (input) {
+              const result = event.tool_use_result
+              const exitCode = result?.exitCode ?? result?.exit_code
+              const ok = block.is_error !== true && !input.run_in_background && !result?.interrupted && !result?.backgroundTaskId && exitCode === 0
+              runs.push({ command: input.command, output: String(result?.stdout ?? value), exitCode, ok })
+              commands.delete(block.tool_use_id)
+            }
           }
         }
       }
     } else if (event.type === 'result') {
-      if (typeof event.result === 'string' && event.result && !assistantText.includes(event.result)) {
-        assistantText += (assistantText ? '\n' : '') + event.result
-      }
-      finishReason = event.is_error ? 'error' : (event.subtype ?? 'stop')
+      if (typeof event.result === 'string') assistantText = event.result
+      finishReason = event.is_error ? 'error' : (event.subtype ?? '')
+      if (event.stop_reason && event.stop_reason !== 'end_turn' && event.stop_reason !== 'stop_sequence') finishReason = event.stop_reason
       if (event.is_error) errors.push(typeof event.result === 'string' ? event.result : 'claude error')
       const usage = event.usage ?? {}
-      tokensInput += Number(usage.input_tokens) || 0
-      tokensOutput += Number(usage.output_tokens) || 0
+      // The result's usage is cumulative across assistant messages.
+      tokensInput = Number(usage.input_tokens ?? tokensInput)
+      tokensOutput = Number(usage.output_tokens ?? tokensOutput)
     } else if (event.type === 'error') {
       errors.push(event.error?.message ?? event.message ?? 'claude error')
       finishReason = 'error'
     }
   }
-  return { assistantText: assistantText.trim(), steps, toolCalls, toolErrors, toolResults, finishReason, tokensInput, tokensOutput, errors }
+  return { assistantText: assistantText.trim(), assistantMessages, steps, toolCalls, toolErrors, toolResults, runs, finishReason, tokensInput, tokensOutput, errors }
 }
 
 export function summarizeAgentResults(results) {
@@ -343,8 +399,10 @@ export function headToHead(results, agents) {
   const second = agents[1]
   const keys = new Map()
   for (const result of results) {
+    if (![first, second].includes(result.agent)) continue
     const key = `${result.id}#${result.attempt ?? 1}`
     const entry = keys.get(key) ?? {}
+    if (entry[result.agent] !== undefined || typeof result.ok !== 'boolean') throw new Error(`duplicate or invalid attempt: ${key}`)
     entry[result.agent] = result.ok
     keys.set(key, entry)
   }
@@ -354,7 +412,7 @@ export function headToHead(results, agents) {
   let onlySecond = 0
   let bothFailed = 0
   for (const entry of keys.values()) {
-    if (entry[first] === undefined || entry[second] === undefined) continue
+    if (entry[first] === undefined || entry[second] === undefined) throw new Error('missing matched attempt')
     tasksCompared += 1
     if (entry[first] && entry[second]) bothPassed += 1
     else if (entry[first]) onlyFirst += 1
@@ -369,9 +427,10 @@ export function renderCrossAgentMarkdown(report) {
     '# VibeCode2 cross-agent benchmark',
     '',
     `Mode: ${report.mode}`,
-    `Revisions: VibeCode2 ${report.codeRevision ?? 'unknown'} · AgentCore ${report.agentCoreRevision ?? 'unknown'}`,
+    `Revisions: VibeCode2 ${report.codeRevision ?? 'unknown'} · declared AgentCore ${report.agentCoreRevision ?? 'n/a'}`,
     `Target: ${report.target.backendKind} · ${report.target.baseURL} · model ${report.target.model}`,
     `Agents: ${report.agents.join(' vs ')}`,
+    `Concurrency: ${report.configuration.concurrency ?? 'unknown'} · Family guidance enabled: ${report.configuration.familyGuidanceEnabled ?? 'unknown'} · Receipts: ${report.configuration.receipts ? 'saved' : 'summary only'}`,
     `Configuration: timeout ${report.configuration.timeoutMs}ms · context ${report.configuration.contextLength ?? 'model default'} · params ${report.configuration.parameterCountB ?? 'unset'} · repeats ${report.configuration.repeats ?? 1} · digest ${report.configuration.modelDigest ?? 'unset'} · quant ${report.configuration.quantization ?? 'unset'} · key ${report.configuration.apiKeyConfigured ? 'env' : 'none'}`,
     `Environment: ${report.environment.platform} ${report.environment.release} (${report.environment.arch}) · ${report.environment.cpu} · memory ${Math.round(report.environment.memoryBytes / (1024 ** 3))} GB`,
     '',
@@ -394,7 +453,7 @@ export function renderCrossAgentMarkdown(report) {
     lines.push(
       `Compared ${h2h.tasksCompared} matched attempt(s): both passed ${h2h.bothPassed} · only ${h2h.first} ${h2h.onlyFirst} · only ${h2h.second} ${h2h.onlySecond} · both failed ${h2h.bothFailed}.`,
       '',
-      'Same endpoint, model, task fixtures, prompt, verifier, timeout and repeat count for every agent.'
+      'The same fixture, task prompt, model request and attempt deadline apply. Protocols, permission modes and token accounting vary by adapter. Only VibeCode2 and OpenCode request the configured context window.'
     )
   }
   lines.push('', '## Results', '')

@@ -5,11 +5,12 @@
 // persist to VibeCode2's store), a session-title node, the worktree chip and a restored
 // transcript; the legacy #/desk gate route still builds its own controller.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import { MAX_USER_ATTACHMENTS, type AttachmentResult, type WorkspaceAttachment } from '@modules/protocol'
 import type { BackendConfig, BackendKind, EngineReport, EngineSettings, PermissionRule, ProviderCompatibility,
-  EventMessage, QueuedMessage, UserAttachment
+  EventMessage, QueuedMessage
 } from '@modules/protocol'
 import { Badge, Icon } from '@modules/design-system'
-import { Composer, expandContextRefs, type BackgroundJobView, type ComposerModel, type ComposerModelProvider, type SlashCommand } from '@modules/composer'
+import { attachmentInput, attachmentTiles, Composer, expandContextRefs, type BackgroundJobView, type ComposerModel, type ComposerModelProvider, type SlashCommand } from '@modules/composer'
 import { HudPill, StateLine, contextView, isInstrumentActive } from '@modules/instrument'
 import {
   THINK_EFFORTS,
@@ -29,7 +30,7 @@ import { DeskController, activeModel, capabilityOf, enrichModels, modelLabel, ty
 import { backendLabel, defaultBaseURL } from './defaults'
 import { windowBridge, type DeskProbedModel } from './bridge'
 import { discoverLocalProviderModels, providerKey, type LocalProviderModel } from './local-providers'
-import { windowWorkspace, type DiagnosticsReport, type WorkspaceAttachment } from './workspace-bridge'
+import { windowWorkspace, type DiagnosticsReport } from './workspace-bridge'
 import { CheckpointsPanel } from './CheckpointsPanel'
 
 export interface DeskWorktreeView {
@@ -168,6 +169,9 @@ export function DeskView({
   const [customCommands, setCustomCommands] = useState<SlashCommand[]>([])
   const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([])
   const [attachments, setAttachments] = useState<WorkspaceAttachment[]>([])
+  const [attachmentNotice, setAttachmentNotice] = useState('')
+  const [preparingAttachments, setPreparingAttachments] = useState(false)
+  const loadingAttachments = useRef(false)
   const [jobs, setJobs] = useState<BackgroundJobView[]>([])
   const [activityOpen, setActivityOpen] = useState(false)
   const activityRef = useRef<HTMLDivElement>(null)
@@ -295,28 +299,43 @@ export function DeskView({
     }
     void ctrl.chooseModel(id)
   }
-  const attachFolder = (path: string, name?: string): void => {
+  const attach = async (files?: File[]): Promise<void> => {
+    if (loadingAttachments.current) return
+    const generation = ctrl.connectionGeneration
     const workspace = windowWorkspace()
-    const fallback = name || path.split('/').filter(Boolean).pop() || 'Folder'
-    const add = (label: string): void => {
-      setAttachments((current) => {
-        if (current.some((entry) => entry.path === path)) return current
-        return [...current, { path, name: label, kind: 'folder' as const }].slice(0, 4)
-      })
+    const root = mainCheckout ?? projectRoot
+    loadingAttachments.current = true
+    setPreparingAttachments(true)
+    setAttachmentNotice('')
+    try {
+      const picked: AttachmentResult[] = []
+      if (files && workspace?.attachFile) {
+        for (const file of files.slice(0, MAX_USER_ATTACHMENTS)) picked.push(await workspace.attachFile(root, file))
+        if (files.length > MAX_USER_ATTACHMENTS) picked.push({ error: `Attach up to ${MAX_USER_ATTACHMENTS} items at once.` })
+      } else if (!files && workspace?.pickAttachments) {
+        picked.push(...await workspace.pickAttachments(root))
+      } else {
+        throw new Error('Attachments are unavailable in this window.')
+      }
+      if (ctrl.connectionGeneration !== generation || ctrl.getSnapshot().sessionId !== state.sessionId) return
+      const added: WorkspaceAttachment[] = []
+      const errors: string[] = []
+      const paths = new Set(attachments.map(entry => entry.path))
+      for (const entry of picked) {
+        if ('error' in entry) { errors.push(entry.error); continue }
+        if (paths.has(entry.path)) continue
+        if (paths.size >= MAX_USER_ATTACHMENTS) { errors.push(`Attach up to ${MAX_USER_ATTACHMENTS} items at once.`); break }
+        paths.add(entry.path)
+        added.push(entry)
+      }
+      setAttachments(current => [...current, ...added])
+      setAttachmentNotice(errors.join(' '))
+    } catch (error) {
+      setAttachmentNotice(error instanceof Error ? error.message : 'Could not attach the file.')
+    } finally {
+      loadingAttachments.current = false
+      setPreparingAttachments(false)
     }
-    if (!workspace?.expandDroppedFolder) {
-      add(fallback)
-      return
-    }
-    void workspace
-      .expandDroppedFolder(path)
-      .then((result) => {
-        if (!result.ok) return
-        add(name || result.label.replace(/^@folder:/, '') || fallback)
-      })
-      .catch(() => {
-        // An unreadable dropped path is ignored rather than shown as a valid attachment.
-      })
   }
 
   useEffect(() => {
@@ -325,6 +344,10 @@ export function DeskView({
     const backendKey = `${backend.kind}\0${backend.baseURL ?? ''}`
     const changedBackend = backendRef.current !== backendKey
     const changedModel = modelRef.current !== modelId
+    if (changedRoot || changedBackend) {
+      setAttachments([])
+      setAttachmentNotice('')
+    }
     const changedOverrides = overridesRef.current !== overridesKey
     const changedSandbox = sandboxRef.current !== sandbox
     modelRef.current = modelId
@@ -573,6 +596,15 @@ export function DeskView({
     return paths.size
   }, [state.transcript.blocks])
   const ready = state.status === 'ready'
+  const lastBlock = state.transcript.blocks.at(-1)
+  const interrupted = lastBlock?.kind === 'footer' && lastBlock.reason === 'interrupted'
+  const reconnect = (): void => {
+    void ctrl.connect({
+      projectRoot, modesKey, backend, modelId: state.activeModelId ?? modelId, mainCheckout,
+      modes: state.modes, preserveTranscript: true, restoreQueue: state.queue,
+      rules, engine, modelContext, modelCompatibility, sandbox
+    })
+  }
   const view = viewOptions(state.modes)
   const { lastPromptTokens, contextLength, lastCompactedAtMs } = state.instrument
   const context = useMemo(
@@ -581,62 +613,30 @@ export function DeskView({
   )
 
   const dispatch = (text: string): void => {
+    if (loadingAttachments.current) return
+    const generation = ctrl.connectionGeneration
     const displayText = text
-    const folders = attachments.filter((entry) => entry.kind === 'folder')
-    const images = attachments.filter((entry) => entry.kind !== 'folder')
-    const outgoing: UserAttachment[] = attachments.map((entry) => ({
-      kind: entry.kind === 'folder' ? 'folder' : 'image',
-      name: entry.name,
-      ...(entry.path ? { path: entry.path } : {})
-    }))
-    const expandFolders = async (input: string): Promise<{ text: string; attached: number }> => {
-      const workspace = windowWorkspace()
-      if (folders.length === 0 || !workspace?.expandDroppedFolder) return { text: input, attached: 0 }
-      const sections: string[] = []
-      for (const folder of folders) {
-        try {
-          const result = await workspace.expandDroppedFolder(folder.path)
-          if (result.ok && result.content !== undefined) {
-            // Include the absolute folder root so the model can read the listed files
-            // directly instead of searching the home directory for the folder's name.
-            sections.push(`${result.label} — ${folder.path}\n${result.content}`)
-          }
-        } catch {
-          // Ignore an unreadable folder; keep any other attachments.
-        }
-      }
-      if (sections.length === 0) return { text: input, attached: 0 }
-      return {
-        text: `${input.trimEnd()}\n\n--- Attached Folder ---\n${sections.join('\n\n')}`,
-        attached: sections.length
-      }
-    }
-    const send = (modelText: string, attached: number): void => {
-      const options = {
-        ...(attached > 0 || outgoing.length > 0 ? { displayText } : {}),
-        ...(images.length > 0 ? { images: images.map((entry) => entry.path) } : {}),
-        ...(outgoing.length > 0 ? { attachments: outgoing } : {})
-      }
-      void ctrl.send(modelText, options).then((result) => {
-        if (result.ok) {
-          setDraft((current) => (current.trim() === displayText.trim() ? '' : current))
-          if (outgoing.length > 0) {
-            const sent = new Set(outgoing.map((entry) => entry.path ?? entry.name))
-            setAttachments((current) => current.filter((entry) => !sent.has(entry.path)))
-          }
-          firstMessageRef.current?.(displayText)
-        }
-      })
-    }
     const workspace = windowWorkspace()
     const root = mainCheckout ?? projectRoot
     const refs = workspace?.expandContext && text.includes('@')
       ? expandContextRefs(text, (ref) => workspace.expandContext!(root, ref))
       : Promise.resolve({ text, attached: 0 })
     void refs
-      .then(({ text: expanded, attached }) => expandFolders(expanded).then((folded) => send(folded.text, attached + folded.attached)))
-      .catch(() => {
-        void expandFolders(text).then((folded) => send(folded.text, folded.attached))
+      .then(async ({ text: expanded, attached }) => {
+        const current = ctrl.getSnapshot()
+        if (ctrl.connectionGeneration !== generation || current.sessionId !== state.sessionId || current.activeModelId !== state.activeModelId) return
+        const { text: input, ...options } = attachmentInput(expanded, attachments, model)
+        const result = await ctrl.send(input, {
+          ...options, ...(attached || attachments.length ? { displayText } : {})
+        })
+        if (!result.ok) { setAttachmentNotice(result.error ?? 'Could not send the message.'); return }
+        setAttachmentNotice('')
+        setDraft(current => current.trim() === displayText.trim() ? '' : current)
+        setAttachments(current => current.filter(entry => !attachments.includes(entry)))
+        firstMessageRef.current?.(displayText)
+      })
+      .catch(error => {
+        setAttachmentNotice(error instanceof Error ? error.message : 'Could not prepare this message.')
       })
   }
   const submit = (text: string): void => dispatch(text)
@@ -733,6 +733,7 @@ export function DeskView({
       state: state.interrupting ? 'steering' : 'queued',
       ...(item.attachments && item.attachments.length > 0 ? { attachments: item.attachments } : {}),
       ...(busy && !state.interrupting ? { onSteer: () => void ctrl.steerQueued(item.id) } : {}),
+      ...(!busy && ready && !state.interrupting ? { onSend: () => void ctrl.steerQueued(item.id) } : {}),
       ...(state.interrupting ? {} : { onDismiss: () => ctrl.removeQueued(item.id) })
     })
   }
@@ -924,8 +925,19 @@ export function DeskView({
         }
       >
         {state.status === 'error' ? (
-          <div className="vc-desk__error" data-testid="desk-error" role="alert">
-            {state.error ?? 'The session could not be opened.'}
+          <div className="vc-desk__error vc-desk__recovery" data-testid="desk-error" role="alert">
+            <span>{state.error ?? 'The session could not be opened.'}</span>
+            <button type="button" onClick={reconnect}>Reconnect</button>
+          </div>
+        ) : ready && interrupted && !busy ? (
+          <div className="vc-desk__notice vc-desk__recovery" data-testid="desk-interrupted" role="status">
+            {state.resumableTurnId ? (
+              <>
+                <span>Work stopped. Review any changes before continuing with {displayModel ?? 'the local model'}.</span>
+                <button type="button" data-testid="desk-resume" disabled={state.contextCompacting}
+                  onClick={() => void ctrl.resumeInterrupted()}>Resume from checkpoint</button>
+              </>
+            ) : <span>Work stopped without a usable checkpoint. Check any changed files before sending a new message.</span>}
           </div>
         ) : null}
         <Transcript
@@ -933,6 +945,7 @@ export function DeskView({
           state={state.transcript}
           view={view}
           follow
+          bottomInset={dockHeight}
           pendingComments={pendingComments}
           modelName={displayModel}
           empty={
@@ -992,9 +1005,9 @@ export function DeskView({
               ) : null}
             </div>
           ) : null}
-          {state.lastError ? (
+          {state.lastError || attachmentNotice || preparingAttachments ? (
             <div className="vc-desk__notice" data-testid="desk-notice" role="status">
-              {state.lastError}
+              {preparingAttachments ? 'Preparing attachments…' : attachmentNotice || state.lastError}
             </div>
           ) : null}
           <StateLine state={state.instrument} nowMs={nowMs} />
@@ -1034,8 +1047,11 @@ export function DeskView({
             }}
             commands={customCommands}
             files={workspaceFiles}
-            attachments={attachments}
-            onRemoveAttachment={(path) => setAttachments((current) => current.filter((entry) => entry.path !== path))}
+            attachments={attachmentTiles(draft, attachments, model?.contextLength)}
+            onRemoveAttachment={(path) => {
+              setAttachments((current) => current.filter((entry) => entry.path !== path))
+              setAttachmentNotice('')
+            }}
             jobs={jobs}
             onKillJob={(taskId) => {
               void ctrl.killJob(taskId).then((ok) => {
@@ -1043,35 +1059,9 @@ export function DeskView({
                 void ctrl.listJobs().then(setJobs)
               })
             }}
-            onAttach={() => {
-              const workspace = windowWorkspace()
-              const root = mainCheckout ?? projectRoot
-              if (!workspace?.pickAttachments) return
-              void workspace.pickAttachments(root).then((picked) => {
-                setAttachments((current) => {
-                  const seen = new Set(current.map((entry) => entry.path))
-                  return [
-                    ...current,
-                    ...picked
-                      .filter((entry) => !seen.has(entry.path))
-                      .map((entry) => ({ ...entry, kind: entry.kind ?? ('image' as const) }))
-                  ].slice(0, 4)
-                })
-              })
-            }}
-            onAttachImage={(dataUrl, name) => {
-              const workspace = windowWorkspace()
-              const root = mainCheckout ?? projectRoot
-              if (!workspace?.saveAttachment) return
-              void workspace.saveAttachment(root, dataUrl, name).then((saved) => {
-                if (!saved.ok || !saved.path) return
-                const entry: WorkspaceAttachment = { path: saved.path, name: saved.name ?? name, kind: 'image' }
-                setAttachments((current) =>
-                  current.some((existing) => existing.path === entry.path) ? current : [...current, entry].slice(0, 4)
-                )
-              })
-            }}
-            onAttachFolder={attachFolder}
+            onAttach={() => void attach()}
+            onAttachFiles={files => void attach(files)}
+            preparingAttachments={preparingAttachments}
             onCommand={runCommand}
             onMention={() => {
               setDraft((current) => `${current}${current && !/\s$/.test(current) ? ' ' : ''}@`)

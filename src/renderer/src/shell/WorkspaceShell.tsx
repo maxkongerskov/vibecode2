@@ -769,7 +769,7 @@ export function WorkspaceShell() {
       }
       for (const desk of desksRef.current.values()) {
         for (const block of desk.getSnapshot().transcript.blocks) {
-          if (block.kind === 'approval' && block.requestId === approvalRequestId && block.decision === undefined) {
+          if (block.kind === 'approval' && !block.expired && block.requestId === approvalRequestId && block.decision === undefined) {
             const decision = approvalDecisionFromRemote(payload.decision)
             if (!decision) {
               reply({ ok: false, error: 'Invalid approval decision.' })
@@ -780,7 +780,7 @@ export function WorkspaceShell() {
             })
             return
           }
-          if (block.kind === 'patch' && block.requestId === approvalRequestId && block.decision === undefined) {
+          if (block.kind === 'patch' && !block.expired && block.requestId === approvalRequestId && block.decision === undefined) {
             const decision = patchDecisionFromRemote(payload.decision)
             if (!decision) {
               reply({ ok: false, error: 'Invalid patch decision.' })

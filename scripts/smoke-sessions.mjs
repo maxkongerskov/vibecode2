@@ -14,6 +14,7 @@ import { startMockModel } from '../tests/helpers/mock-model.ts'
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 const keep = process.env.VIBECODE2_SMOKE_KEEP === '1'
+const bundle = process.env.VIBECODE2_PACKAGED_APP
 
 const base = mkdtempSync(join(tmpdir(), 'vibecode2-sessions-smoke-'))
 const storeDir = join(base, 'store')
@@ -86,11 +87,14 @@ writeFileSync(
 
 function runPhase(phase) {
   return new Promise((resolve) => {
-    const child = spawn(electronPath, ['.'], {
+    const child = spawn(bundle ? join(bundle, 'Contents', 'MacOS', 'Electron') : electronPath, [
+      ...bundle ? [] : ['.'], `--user-data-dir=${join(base, 'chromium')}`, '--disable-background-networking'
+    ], {
       cwd: repoRoot,
       stdio: 'inherit',
       env: {
         ...process.env,
+        ...(bundle ? { VIBECODE2_SIDECAR_BIN: '' } : {}),
         VIBECODE2_SMOKE: 'sessions',
         VIBECODE2_SMOKE_PHASE: phase,
         VIBECODE2_SMOKE_URL: mock.url,
@@ -128,5 +132,5 @@ try {
   else console.log(`VIBECODE2_SMOKE sessions kept ${base}`)
 }
 
-console.log(`VIBECODE2_SMOKE sessions ${ok ? 'PASS' : 'FAIL'} docs/evidence/phase-6-*.png`)
+console.log(`VIBECODE2_SMOKE sessions ${ok ? 'PASS' : 'FAIL'} ${process.env.VIBECODE2_SMOKE_OUT ?? 'docs/evidence'}/phase-6-*.png`)
 process.exit(ok ? 0 : 1)

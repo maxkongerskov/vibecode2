@@ -5,7 +5,6 @@
 // JSON-RPC bridge through the real packaged app.
 import { execFileSync, spawn } from 'node:child_process'
 import {
-  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -94,7 +93,6 @@ const script = [
 const mock = await startMockModel('qwen3-8k', script)
 const storeDir = join(base, 'store')
 const projectDir = join(base, 'parity-project')
-const apiKeysFile = join(storeDir, 'api-keys.json')
 const acpToken = 'parity-acp-token-0123456789abcdef'
 const acpPort = await freePort()
 mkdirSync(join(storeDir, 'conversations'), { recursive: true })
@@ -109,8 +107,6 @@ writeFileSync(
   join(storeDir, 'settings.json'),
   `${JSON.stringify({ version: 1, settings: { backend: { kind: 'custom', baseURL: mock.url }, theme: 'dark', fontScale: 'default', modelContext: {} } }, null, 2)}\n`
 )
-writeFileSync(apiKeysFile, `${JSON.stringify({ custom: 'parity-smoke-key' }, null, 2)}\n`)
-chmodSync(apiKeysFile, 0o600)
 writeFileSync(
   join(storeDir, 'sessions.json'),
   `${JSON.stringify({
@@ -134,18 +130,21 @@ writeFileSync(
 )
 writeFileSync(join(storeDir, 'conversations', 's-parity1.json'), `${JSON.stringify({ version: 1, id: 's-parity1', savedAt: now, blocks: [] }, null, 2)}\n`)
 
+const outDir = process.env.VIBECODE2_SMOKE_OUT ?? join(repoRoot, 'docs', 'evidence')
 const { code } = await new Promise((resolve) => {
-  const child = spawn(executable, [], {
+  const child = spawn(executable, [`--user-data-dir=${join(base, 'chromium')}`], {
     cwd: dirname(appPath),
     stdio: 'inherit',
     env: {
       ...process.env,
       VIBECODE2_SMOKE: 'parity',
+      VIBECODE2_SMOKE_URL: mock.url,
       VIBECODE2_SMOKE_PICK: projectDir,
       VIBECODE2_STORE_DIR: storeDir,
       VIBECODE2_SMOKE_ACP_PORT: String(acpPort),
       VIBECODE2_SMOKE_ACP_TOKEN: acpToken,
-      VIBECODE2_SMOKE_OUT: process.env.VIBECODE2_SMOKE_OUT ?? join(repoRoot, 'docs', 'evidence')
+      VIBECODE2_SMOKE_OUT: outDir,
+      VIBECODE2_SIDECAR_BIN: ''
     }
   })
   child.on('exit', (exitCode, signal) => {
@@ -158,7 +157,7 @@ const { code } = await new Promise((resolve) => {
   })
 })
 
-const evidence = join(repoRoot, 'docs', 'evidence', 'phase-14-parity.png')
+const evidence = join(outDir, 'phase-14-parity.png')
 const offered = new Set(
   mock.requests.flatMap((request) => {
     const body = typeof request.body === 'string' ? request.body : JSON.stringify(request.body ?? '')

@@ -28,3 +28,19 @@ it('keeps guidance when it improves accuracy and removes it when the variant cle
   expect(noise.decision).toBe('neutral')
   expect(comparePromptAB(makeReport([true]), makeReport([true, false])).decision).toBe('insufficient-data')
 })
+
+it('compares repeated attempts by agent, id and repeat even if the final repeat agrees', () => {
+  const rows = [true, false, true].map((ok, i) => ({ agent: 'vibecode2', id: 'run', attempt: i + 1, ok }))
+  const report = comparePromptAB({ results: rows }, { results: rows.map(row => ({ ...row, ok: true })).reverse() })
+  expect(report.flippedTasks).toEqual(['vibecode2/run #2'])
+  expect(Object.keys(report.baseline.byTask)).toHaveLength(3)
+  for (const change of [{ attempt: 1 }, { id: 'other' }, { agent: 'other' }]) {
+    const other = rows.map((row, i) => (i === 1 ? { ...row, ...change } : row))
+    expect(comparePromptAB({ results: rows }, { results: other })).toMatchObject({
+      decision: 'insufficient-data', deltaSuccessPoints: null, flippedTasks: []
+    })
+  }
+  const a = { results: rows, target: { model: 'a' }, configuration: { familyGuidanceEnabled: true } }
+  expect(comparePromptAB(a, a).decision).toBe('insufficient-data')
+  expect(comparePromptAB(a, { ...a, target: { model: 'b' }, configuration: { familyGuidanceEnabled: false } }).decision).toBe('insufficient-data')
+})

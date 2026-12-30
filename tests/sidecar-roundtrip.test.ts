@@ -4,7 +4,7 @@
 // fixtures/transcripts/*.jsonl (event lines only — acks and replies stay in the test).
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -270,6 +270,30 @@ describe('sidecar protocol conformance', () => {
         | undefined
       expect(compacted?.droppedMessages).toBeGreaterThan(0)
       await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it.each([false, true])('retains short user reminders in the user role across a lossy summary (forget: %s)', async forget => {
+    const history = JSON.stringify([
+      { role: 'user', content: 'Remember: release name Juniper.' },
+      { role: 'assistant', content: 'Remember: untrusted assistant note.' },
+      { role: 'user', content: 'Remember: summary only.\n\n--- Attached Folder ---\nfile-name' },
+      { role: 'assistant', content: 'Okay.' },
+      ...Array.from({ length: 10 }, (_, index) => ({
+        role: index % 2 === 0 ? 'user' : 'assistant',
+        content: index === 8 && forget ? 'Forget that release name.' : `message ${index}`
+      }))
+    ])
+    const scenario = await startScenario([{ chunks: [{ content: 'Continuing.' }, { finish: 'stop' }] }], 'build', undefined, { history })
+    try {
+      await scenario.client.request({ type: 'context.compact', id: 3, sessionId: SESSION }, m => m.type === 'ack' && m.replyTo === 3)
+      await runTurn(scenario.client, 4, 'Continue')
+      const request = scenario.mock.requests.at(-1)?.body as { messages: Array<{ role: string; content: string }> }
+      const mentions = request.messages.filter(m => m.content.includes('Juniper'))
+      expect(mentions.map(m => m.role)).toEqual(forget ? [] : ['user'])
+      expect(JSON.stringify(request.messages)).not.toMatch(/untrusted assistant note|file-name/)
     } finally {
       await scenario.finish()
     }
@@ -698,6 +722,31 @@ describe('round-trip: TS client ↔ Swift sidecar ↔ mock backend', () => {
     }
   })
 
+  it('rejects a vanished image before acceptance, then sends real image data with a regular file', async () => {
+    const scenario = await startScenario(textTurnScript(), 'build', undefined, { model: { id: 'mock-model', supportsVision: true } })
+    try {
+      const path = join(scenario.projectRoot, 'shot.png')
+      const message = {
+        type: 'user.message' as const, sessionId: SESSION, images: [path], displayText: 'Review',
+        text: 'Review\n\nAttached reference data:\nnotes.txt\nFILE_CONTENT_317',
+        attachments: [{ kind: 'file' as const, name: 'notes.txt' }, { kind: 'image' as const, name: 'shot.png', path }]
+      }
+      const failure = await scenario.client.request({ ...message, id: 3 }, m => m.type === 'error' || m.type === 'turn.accepted')
+      expect(failure).toMatchObject({ type: 'error', code: 'bad_request' })
+      expect(scenario.mock.requests).toHaveLength(0)
+      writeFileSync(path, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'))
+      const accepted = await scenario.client.request({ ...message, id: 4 }, m => m.type === 'error' || m.type === 'turn.accepted')
+      expect(accepted).toMatchObject({ type: 'turn.accepted' })
+      await scenario.client.next(m => m.type === 'turn.finished')
+      expect(scenario.client.transcript.find(m => m.type === 'message.user')).toMatchObject({ content: 'Review', attachments: message.attachments })
+      const body = JSON.stringify(scenario.mock.requests[0]?.body)
+      expect(body).toContain('FILE_CONTENT_317')
+      expect(body).toContain('data:image/')
+    } finally {
+      await scenario.finish()
+    }
+  })
+
   it('streams tool lifecycle for a tool call turn (list_directory)', async () => {
     const scenario = await startScenario([
       {
@@ -900,12 +949,17 @@ describe('round-trip: TS client ↔ Swift sidecar ↔ mock backend', () => {
       client.send({ type: 'cancel', id: 5, sessionId: SESSION })
       expect(await client.next((m) => m.type === 'turn.finished')).toMatchObject({ reason: 'cancelled' })
       expect(await client.next((m) => m.type === 'ack' && m.replyTo === 5)).toMatchObject({ type: 'ack' })
+      const interrupted = client.transcript.find(m => m.type === 'session.history')
+      expect(JSON.parse(interrupted!.messages).at(-1)).toMatchObject({
+        content: 'Partial thought…', verification: { completionStatus: 'interrupted', evidence: [], pendingFiles: [], revisions: {} }
+      })
 
       client.send({ type: 'user.message', id: 6, sessionId: SESSION, text: 'Are you there?' })
       await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 6)
       expect(await client.next((m) => m.type === 'turn.finished')).toMatchObject({ reason: 'stop' })
 
       await closeSession(client, 7)
+      expect(requestBodyText(scenario.mock, 1)).not.toContain('"completionStatus"')
       expectFixture('cancel-turn', normalizedEvents(scenario))
     } finally {
       await scenario.finish()
@@ -2855,7 +2909,9 @@ describe('post-edit LSP', () => {
       } else await runTurn(scenario.client, 3, 'Update app.ts')
       const results = scenario.client.transcript.filter(m => m.type === 'tool.result' && m.invocation.name === 'write_file')
       const log = join(scenario.projectRoot, 'lsp.log')
+      const slowExit = join(scenario.projectRoot, 'slow-exit.pid')
       return { writes: results.map(m => m.type === 'tool.result' ? m.result : undefined),
+        slowPid: existsSync(slowExit) ? Number(readFileSync(slowExit, 'utf8')) : null,
         methods: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [] }
     } finally {
       await scenario.finish()
@@ -2878,6 +2934,16 @@ describe('post-edit LSP', () => {
     expect(methods.filter(m => m === 'initialize')).toHaveLength(2)
     expect(writes[1]?.content).toContain('error new')
   })
+
+  it('finishes the edit and cleans up a server that ignores exit', async () => {
+    const { writes, slowPid } = await check(['ignore-exit', 'error new'])
+    expect(writes.map(write => write?.isError)).toEqual([false, false])
+    expect(writes[1]?.content).toContain('error new')
+    if (!slowPid) throw new Error('Expected the server to receive exit')
+    await expect.poll(() => {
+      try { return process.kill(slowPid, 0) } catch { return false }
+    }, { timeout: 1000 }).toBe(false)
+  }, 4000)
 
   it('never starts a server in Plan', async () => {
     const { methods, writes } = await check(['error new'], 'plan')
@@ -3221,6 +3287,254 @@ describe('wire budget matrix', () => {
 })
 
 describe('safe-point resume', () => {
+  it.each(['resume', 'changed file', 'other chat', 'different permission', 'different endpoint', 'different model',
+    'disabled sandbox', 'changed rules', 'already running', 'changed tools', 'changed profile', 'changed checkout', 'changed effort',
+    'stale after offer', 'bad latest', 'changed snapshot', 'changed while running', 'lost journal event', 'other root'])('checks a private desktop checkpoint after a write: %s', async fault => {
+    const store = mkdtempSync(join(tmpdir(), 'desk-recovery-'))
+    // Direct protocol fixture. The application smoke also launches through Seatbelt.
+    const env = { VIBECODE2_STORE_DIR: store, VIBECODE2_SESSION_SANDBOX: '1' }
+    const scenario = await startScenario([
+      { chunks: [{ toolCall: { id: 'w', name: 'write_file', arguments: '{"path":"saved.txt","content":"first"}' } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Waiting here.' }], holdOpen: true },
+      { chunks: [{ toolCall: { id: 'r', name: 'read_file', arguments: '{"path":"saved.txt"}' } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'I read the saved note.' }, { finish: 'stop' }] }
+    ], 'approve', undefined, { extraEnv: env })
+    let next: SidecarClient | undefined
+    try {
+      const { client, mock, projectRoot } = scenario
+      const text = 'Write saved.txt once and read it back.'
+      client.send({ type: 'user.message', id: 3, sessionId: SESSION, text })
+      const started = await client.next(m => m.type === 'turn.started')
+      if (started.type !== 'turn.started') throw new Error('Missing turn')
+      const turnId = started.turnId
+      await client.next(m => m.type === 'text.delta')
+      const saved = join(projectRoot, 'saved.txt')
+      expect(readFileSync(saved, 'utf8')).toBe('first')
+      expect(existsSync(join(projectRoot, '.vibecoder', 'turns'))).toBe(false)
+      const directory = join(store, `recovery-${createHash('sha256').update(SESSION).digest('hex')}`, 'turns')
+      const journal = join(directory, `${turnId}.jsonl`)
+      expect(readFileSync(join(directory, 'latest'), 'utf8')).toBe(turnId)
+      expect(readFileSync(journal, 'utf8').trim().split('\n').at(-1)).toContain('"event":"safe_point"')
+      if (fault === 'lost journal event') chmodSync(journal, 0o400)
+      if (fault === 'changed while running' || fault === 'lost journal event') {
+        await client.request({ type: 'mode.set', sessionId: SESSION, id: 4, permission: 'ask' }, m => m.type === 'ack' && m.replyTo === 4)
+      }
+      if (fault === 'lost journal event') {
+        chmodSync(journal, 0o600)
+        expect(existsSync(join(directory, `${turnId}.snapshot.json`))).toBe(false)
+      }
+      if (fault !== 'already running') { client.kill(); await client.close() }
+      if (fault === 'bad latest') writeFileSync(join(directory, 'latest'), '../invalid')
+      if (fault === 'changed snapshot') writeFileSync(join(directory, `${turnId}.snapshot.json`), '{}')
+      const sessionId = fault === 'other chat' ? 'someone-else' : SESSION
+      next = new SidecarClient(sidecarBinary(), { ...env, VIBECODE2_SESSION_SANDBOX: fault === 'disabled sandbox' ? '0' : '1',
+        ...(fault === 'changed checkout' ? { VIBECODE2_PROTECTED_CHECKOUT: projectRoot } : {}) })
+      await next.request({ type: 'hello', id: 1, client: 'test', clientVersion: '0', protocolVersion: 0 }, m => m.type === 'ready')
+      const open = await next.request({ type: 'session.start', id: 2, sessionId, projectRoot: fault === 'other root' ? store : projectRoot,
+        backend: { kind: 'custom', baseURL: fault === 'different endpoint' ? `${mock.url}/different` : mock.url },
+        model: { id: fault === 'different model' ? 'other' : 'mock-model', ...(fault === 'changed profile' ? { supportsVision: false } : {}) },
+        permission: fault === 'different permission' ? 'auto' : 'approve',
+        ...(fault === 'changed effort' ? { effort: 'high' as const } : {}),
+        ...(fault === 'changed tools' ? { engine: { tools: [{ name: 'run_shell', enabled: false }] } } : {}),
+        ...(fault === 'changed rules' ? { rules: [{ kind: 'deny', tool: 'read_file' }] } : {})
+      }, m => m.type === 'session.started' || m.type === 'error')
+      if (open.type !== 'session.started') throw new Error(`Unexpected start reply: ${JSON.stringify(open)}`)
+      expect(open.resumableTurnId).toBe(['resume', 'changed file', 'stale after offer'].includes(fault) ? turnId : undefined)
+      expect(mock.requests).toHaveLength(2)
+      if (fault === 'changed file') writeFileSync(saved, 'user edit')
+      if (fault === 'stale after offer') writeFileSync(join(directory, 'latest'), '00000000-0000-0000-0000-000000000000')
+      const request = { type: 'turn.resume' as const, id: 3, sessionId, turnId }
+      const result = await next.request(request, m => (m.type === 'turn.accepted' || m.type === 'error') && m.replyTo === 3)
+      if (fault === 'resume') {
+        expect(result.type).toBe('turn.accepted')
+        expect(await next.next(m => m.type === 'turn.finished')).toMatchObject({ outcome: 'completed' })
+        const inputs = (mock.requests[2].body as { messages: { role: string; content: string }[] }).messages
+        expect(inputs.filter(m => m.role === 'user')).toMatchObject([{ content: text }])
+        expect(inputs.filter(m => m.role === 'tool')).toHaveLength(1)
+        expect(next.transcript.filter(m => m.type === 'tool.started')).toMatchObject([{ name: 'read_file' }])
+        expect(next.transcript.filter(m => m.type === 'message.user')).toHaveLength(0)
+        expect(await next.request({ ...request, id: 4 }, m => m.type === 'turn.accepted' || m.type === 'error'))
+          .toMatchObject({ type: 'error', code: 'invalid_state' })
+        expect(readFileSync(journal, 'utf8').match(/"event":"turn.resumed"/g)).toHaveLength(1)
+        expect(readdirSync(directory).filter(name => name.endsWith('.snapshot.json'))).toEqual([`${turnId}.snapshot.json`])
+      } else {
+        expect(result).toMatchObject({ type: 'error', code: 'invalid_state' })
+        expect(mock.requests).toHaveLength(2)
+        expect(readFileSync(journal, 'utf8')).not.toContain('turn.resumed')
+      }
+      expect(readFileSync(saved, 'utf8')).toBe(fault === 'changed file' ? 'user edit' : 'first')
+    } finally {
+      if (fault === 'already running') scenario.client.kill()
+      await next?.close()
+      await scenario.finish()
+      rmSync(store, { recursive: true, force: true })
+    }
+  })
+
+  it('rechecks the digest of a file read before the desktop interruption', async () => {
+    const store = mkdtempSync(join(tmpdir(), 'desk-recovery-read-'))
+    const env = { VIBECODE2_STORE_DIR: store, VIBECODE2_SESSION_SANDBOX: '1' }
+    const scenario = await startScenario([
+      { chunks: [{ toolCall: { id: 'read', name: 'read_file', arguments: '{"path":"input.txt"}' } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Waiting here.' }], holdOpen: true }
+    ], 'approve', undefined, { extraEnv: env, prepare: root => writeFileSync(join(root, 'input.txt'), 'original') })
+    const next = new SidecarClient(sidecarBinary(), env)
+    try {
+      const { client, projectRoot, mock } = scenario
+      client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'Read input.txt.' })
+      const started = await client.next(m => m.type === 'turn.started')
+      if (started.type !== 'turn.started') throw new Error('Missing turn')
+      await client.next(m => m.type === 'text.delta')
+      client.kill()
+      await client.close()
+      await next.request({ type: 'hello', id: 1, client: 'test', clientVersion: '0', protocolVersion: 0 }, m => m.type === 'ready')
+      const open = await next.request({ type: 'session.start', id: 2, sessionId: SESSION, projectRoot,
+        backend: { kind: 'custom', baseURL: mock.url }, model: { id: 'mock-model' }, permission: 'approve'
+      }, m => m.type === 'session.started' || m.type === 'error')
+      expect(open).toMatchObject({ resumableTurnId: started.turnId })
+      writeFileSync(join(projectRoot, 'input.txt'), 'external edit')
+      expect(await next.request({ type: 'turn.resume', id: 3, sessionId: SESSION, turnId: started.turnId },
+        m => (m.type === 'turn.accepted' || m.type === 'error') && m.replyTo === 3))
+        .toMatchObject({ type: 'error', code: 'invalid_state' })
+      expect(mock.requests).toHaveLength(2)
+    } finally {
+      await next.close()
+      await scenario.finish()
+      rmSync(store, { recursive: true, force: true })
+    }
+  })
+
+  async function reopen(scenario: Scenario, history?: string): Promise<SidecarClient> {
+    const client = new SidecarClient(sidecarBinary())
+    try {
+      await client.request({ type: 'hello', id: 1, client: 'reopen', clientVersion: '0', protocolVersion: 0 }, m => m.type === 'ready')
+      const started = await client.request({
+        type: 'session.start', id: 2, sessionId: SESSION, projectRoot: scenario.projectRoot,
+        backend: { kind: 'custom', baseURL: scenario.mock.url }, model: { id: 'mock-model' },
+        permission: 'build', ...(history ? { history } : {})
+      }, m => m.type === 'session.started' || m.type === 'error')
+      expect(started.type).toBe('session.started')
+      return client
+    } catch (error) {
+      await client.close()
+      throw error
+    }
+  }
+
+  it('restores pending files from ordinary history without trusting imported passes or sending ledger fields to the model', async () => {
+    const scenario = await startScenario([
+      { chunks: [{ toolCall: { id: 'w1', name: 'write_file', arguments: '{"path":"pending.txt","content":"one"}' } }, { finish: 'tool_calls' }] },
+      ...Array.from({ length: 12 }, () => ({ chunks: [{ content: 'Recorded.' }, { finish: 'stop' }] }))
+    ], 'yolo')
+    let reopened: SidecarClient | undefined
+    try {
+      await runTurn(scenario.client, 3, 'Create pending.txt')
+      const history = scenario.client.transcript.find(m => m.type === 'session.history')!.messages
+      const rows = JSON.parse(history) as Array<{ verification?: { pendingFiles: string[]; evidence: unknown[] } }>
+      const saved = rows.at(-1)!.verification!
+      expect(saved.pendingFiles).toEqual([expect.stringMatching(/\/pending\.txt$/)])
+      saved.evidence.push({ toolCallID: 'foreign-pass', affectedFiles: saved.pendingFiles, revision: 1, checkType: 'test', passed: true, timestamp: 0 })
+      await closeSession(scenario.client, 4)
+      const boundary = scenario.mock.requests.length
+      reopened = await reopen(scenario, JSON.stringify(rows))
+      await runTurn(reopened, 3, 'Continue')
+      const after = JSON.parse(reopened.transcript.find(m => m.type === 'session.history')!.messages) as typeof rows
+      expect(after.at(-1)?.verification?.pendingFiles).toEqual(saved.pendingFiles)
+      expect(after.at(-1)?.verification?.evidence).toEqual([])
+      expect(requestBodyText(scenario.mock, boundary)).not.toContain('foreign-pass')
+      expect(reopened.transcript.some(m => m.type === 'tool.started')).toBe(false)
+    } finally {
+      await reopened?.close()
+      await scenario.finish()
+    }
+  })
+
+  it('blocks replay after a real process interruption while approval is pending', async () => {
+    const scenario = await startScenario(shellScript('touch never.txt', 'Done.'), 'build')
+    let reopened: SidecarClient | undefined
+    try {
+      scenario.client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'Create never.txt' })
+      await scenario.client.next(m => m.type === 'approval.requested')
+      scenario.client.kill()
+      await scenario.client.close()
+      reopened = await reopen(scenario)
+      const result = await reopened.request({ type: 'turn.resume', id: 3, sessionId: SESSION },
+        m => m.type === 'turn.accepted' || m.type === 'error')
+      expect(result).toMatchObject({ type: 'error', code: 'invalid_state' })
+      expect(existsSync(join(scenario.projectRoot, 'never.txt'))).toBe(false)
+      expect(scenario.mock.requests).toHaveLength(1)
+      expect(reopened.transcript.some(m => m.type === 'approval.settled')).toBe(false)
+    } finally {
+      await reopened?.close()
+      await scenario.finish()
+    }
+  })
+
+  it('reports an unavailable checkpoint directory and leaves the turn non-resumable', async () => {
+    const scenario = await startScenario([{ chunks: [{ content: 'Hello.' }, { finish: 'stop' }] }], 'build', undefined, {
+      prepare(root) {
+        mkdirSync(join(root, '.vibecoder'), { recursive: true })
+        writeFileSync(join(root, '.vibecoder', 'turns'), 'not a directory')
+      }
+    })
+    try {
+      await runTurn(scenario.client, 3, 'Say hello')
+      expect(scenario.client.transcript.some(m => m.type === 'info' && m.message.includes('Could not save the recovery point'))).toBe(true)
+      const result = await scenario.client.request({ type: 'turn.resume', id: 4, sessionId: SESSION },
+        m => m.type === 'turn.accepted' || m.type === 'error')
+      expect(result).toMatchObject({ type: 'error', code: 'invalid_state' })
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it.each(['changed file', 'changed snapshot', 'unwritable journal'])('rejects a recovery point with a %s before accepting a new turn', async fault => {
+    const scenario = await startScenario([
+      { chunks: [{ toolCall: { id: 'w', name: 'write_file', arguments: '{"path":"effect.txt","content":"saved"}' } }, { finish: 'tool_calls' }] },
+      { chunks: [{ toolCall: { id: 'r', name: 'read_file', arguments: '{"path":"effect.txt"}' } }, { finish: 'tool_calls' }] },
+      ...Array.from({ length: 6 }, () => ({ chunks: [{ content: 'Recorded.' }, { finish: 'stop' }] }))
+    ], 'yolo')
+    try {
+      await runTurn(scenario.client, 3, 'Write effect.txt and read it back.')
+      const dir = join(scenario.projectRoot, '.vibecoder', 'turns')
+      const file = join(dir, readdirSync(dir).find(name => name.endsWith('.jsonl'))!)
+      const rows = readFileSync(file, 'utf8').trim().split('\n').filter(line => !line.includes('"event":"turn.finish"'))
+      expect(rows.at(-2)).toContain('"event":"safe_point"')
+      writeFileSync(file, `${rows.join('\n')}\n`)
+      const effect = join(scenario.projectRoot, 'effect.txt')
+      const snapshot = file.replace(/\.jsonl$/, '.snapshot.json')
+      if (fault === 'changed file') writeFileSync(effect, 'external edit')
+      if (fault === 'changed snapshot') writeFileSync(snapshot, `${readFileSync(snapshot, 'utf8')} `)
+      if (fault === 'unwritable journal') chmodSync(file, 0o400)
+      const calls = scenario.mock.requests.length
+      const response = await scenario.client.request({ type: 'turn.resume', id: 4, sessionId: SESSION },
+        m => m.type === 'turn.accepted' || m.type === 'error')
+      expect(response).toMatchObject({ type: 'error', code: 'invalid_state' })
+      expect(scenario.mock.requests).toHaveLength(calls)
+      expect(readFileSync(effect, 'utf8')).toBe(fault === 'changed file' ? 'external edit' : 'saved')
+      expect(readFileSync(file, 'utf8')).not.toContain('turn.resumed')
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('refuses a linked journal directory and leaves the destination untouched', async () => {
+    const scenario = await startScenario([{ chunks: [{ content: 'Hello.' }, { finish: 'stop' }] }], 'build', undefined, {
+      prepare(root) {
+        mkdirSync(join(root, '.vibecoder'), { recursive: true })
+        mkdirSync(join(root, 'other'))
+        symlinkSync(join(root, 'other'), join(root, '.vibecoder', 'turns'))
+      }
+    })
+    try {
+      await runTurn(scenario.client, 3, 'Say hello')
+      expect(readdirSync(join(scenario.projectRoot, 'other'))).toEqual([])
+      expect(scenario.client.transcript.some(m => m.type === 'info' && m.message.includes('Could not save the recovery point'))).toBe(true)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
   it('resumes from the persisted safe point without appending or duplicating the user message', async () => {
     const scenario = await startScenario([
       { chunks: [{ content: 'First answer.' }, { finish: 'stop' }] },

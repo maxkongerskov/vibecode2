@@ -64,13 +64,14 @@ export class EngineSessionPool {
     this.lastUsed.set(chatKey, this.clock)
   }
 
-  private hostFor(chatKey: string): EngineHost {
+  private hostFor(chatKey: string): EngineHost | null {
     const existing = this.hosts.get(chatKey)
     if (existing) {
       this.touch(chatKey)
       return existing
     }
     this.evictFor(chatKey)
+    if (this.hosts.size >= this.maxSessions) return null
     const sandbox = this.options.sandboxRuntimeFactory
       ? this.options.sandboxRuntimeFactory(chatKey)
       : undefined
@@ -84,12 +85,10 @@ export class EngineSessionPool {
       ...(this.options.sandboxEnabled ? { sandboxEnabled: this.options.sandboxEnabled } : {}),
       onEvent: (message) => this.options.onEvent(chatKey, message),
       onExit: (info) => {
-        if (this.hosts.get(chatKey) === host) {
-          // Keep the host in the map so a retry can reuse the key; its channel is gone.
-          this.hosts.delete(chatKey)
-          this.lastUsed.delete(chatKey)
-          this.disposeSandbox(chatKey)
-        }
+        if (this.hosts.get(chatKey) !== host) return
+        this.hosts.delete(chatKey)
+        this.lastUsed.delete(chatKey)
+        this.disposeSandbox(chatKey)
         this.options.onExit(chatKey, info)
       }
     })
@@ -112,7 +111,7 @@ export class EngineSessionPool {
       let victim: string | null = null
       let oldest = Infinity
       for (const key of this.hosts.keys()) {
-        if (key === incoming) continue
+        if (key === incoming || !this.hosts.get(key)?.idle) continue
         const used = this.lastUsed.get(key) ?? 0
         if (used < oldest) {
           oldest = used
@@ -121,15 +120,23 @@ export class EngineSessionPool {
       }
       if (!victim) break
       const host = this.hosts.get(victim)
+      const connected = host?.hasSession
       this.hosts.delete(victim)
       this.lastUsed.delete(victim)
       host?.dispose()
       this.disposeSandbox(victim)
+      if (connected) this.options.onExit(victim, { code: null, signal: null, stderr: '', reason: 'Idle session released' })
     }
   }
 
   start(chatKey: string, input: EngineStartInput): Promise<EngineStartResult> {
-    return this.hostFor(chatKey).start({ ...input, chatKey })
+    const host = this.hostFor(chatKey)
+    if (!host) return Promise.resolve({ ok: false, code: 'busy', message: 'All open chats are busy. Reconnect when a turn finishes.' })
+    return host.start({ ...input, chatKey })
+  }
+
+  interruptForTest(): void {
+    for (const host of this.hosts.values()) host.interruptForTest()
   }
 
   command(chatKey: string, command: EngineCommand): Promise<EngineCommandResult> {
@@ -142,13 +149,16 @@ export class EngineSessionPool {
   /** Close and forget one chat's sidecar. Unknown keys are a no-op. */
   async close(chatKey: string): Promise<void> {
     const host = this.hosts.get(chatKey)
+    const sandbox = this.sandboxes.get(chatKey)
     this.hosts.delete(chatKey)
     this.lastUsed.delete(chatKey)
+    this.sandboxes.delete(chatKey)
     if (host) {
       await host.command({ type: 'close' }).catch(() => undefined)
       host.dispose()
     }
-    this.disposeSandbox(chatKey)
+    // A reconnect may already have created a new sandbox under the same key.
+    sandbox?.dispose()
   }
 
   probe(baseURL: string, options?: { apiKey?: string; kind?: BackendKind; refresh?: boolean }): Promise<ModelsProbe> {

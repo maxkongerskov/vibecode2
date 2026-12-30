@@ -141,10 +141,12 @@ class SeatbeltRuntime implements SandboxRuntime {
       CFFIXED_USER_HOME: this.engineHome,
       VIBECODE2_ENGINE_HOME: this.engineHome,
       VIBECODE2_STORE_DIR: this.options.storeDir,
+      VIBECODE2_PROTECTED_CHECKOUT: input.mainCheckout ? canonicalPath(input.mainCheckout) : '',
       // The sandbox profile itself supplies the write fence; AgentCore's seatbelt must not nest.
       VIBECODER_SHELL_SEATBELT: '0',
       // Tell the sidecar it is already fenced so run_shell uses ShellRunner directly.
-      VIBECODE2_SESSION_SANDBOX: '1'
+      VIBECODE2_SESSION_SANDBOX: '1',
+      VIBECODE2_SANDBOX_DISABLED: '0'
     }
     return {
       executable: this.executable,

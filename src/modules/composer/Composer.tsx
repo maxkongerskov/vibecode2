@@ -60,6 +60,7 @@ export interface ComposerAttachment {
   path: string
   name: string
   kind?: 'image' | 'folder' | 'file'
+  detail?: string
 }
 
 export interface ComposerWorktree {
@@ -114,13 +115,11 @@ export interface ComposerProps {
   commands?: SlashCommand[]
   /** Workspace-relative file paths for the `@` mention picker. */
   files?: string[]
-  /** Image attachments queued for the next turn. */
+  /** User-selected files and folders queued for the next turn. */
   attachments?: ComposerAttachment[]
   onRemoveAttachment?(path: string): void
-  /** A pasted/dropped image data URL. */
-  onAttachImage?(dataUrl: string, name: string): void
-  /** A dropped folder (resolved filesystem path). */
-  onAttachFolder?(path: string, name?: string): void
+  onAttachFiles?(files: File[]): void
+  preparingAttachments?: boolean
   /** Running background jobs for the Activity popover. */
   jobs?: BackgroundJobView[]
   onKillJob?(id: string): void
@@ -165,18 +164,6 @@ function sameComposerProvider(a: ComposerModelProvider, b: ComposerModelProvider
   )
 }
 
-function droppedPathForFile(file: File): string {
-  const vibe = (globalThis as unknown as { vibe?: { pathForFile?: (file: File) => string } }).vibe
-  try {
-    const path = vibe?.pathForFile?.(file)
-    if (typeof path === 'string' && path.length > 0) return path
-  } catch {
-    // fall through to legacy File.path
-  }
-  const legacy = (file as File & { path?: string }).path
-  return typeof legacy === 'string' ? legacy : ''
-}
-
 function connectionText(connection: ConnectionView | null | undefined, modelCount: number): string {
   if (!connection || connection.state === 'probing') return 'Connecting…'
   if (connection.state === 'error') return `Unreachable${connection.error ? ` · ${connection.error}` : ''}`
@@ -215,8 +202,8 @@ export function Composer({
   files = [],
   attachments = [],
   onRemoveAttachment,
-  onAttachImage,
-  onAttachFolder,
+  onAttachFiles,
+  preparingAttachments = false,
   jobs = [],
   onKillJob,
   onCommand,
@@ -305,7 +292,12 @@ export function Composer({
   }
 
   const submitDraft = () => {
-    if (disabled || !trimmed) return
+    if (disabled || preparingAttachments || (!trimmed && !attachments.length)) return
+    if (!trimmed) {
+      const send = busy && onQueue ? onQueue : onSubmit
+      send(attachments.length === 1 ? 'Please review this attachment.' : 'Please review these attachments.')
+      return
+    }
     const parsed = parseSlashCommand(trimmed)
     if (parsed) {
       const command = findCommand(allCommands, parsed.name)
@@ -425,37 +417,16 @@ export function Composer({
   }))
   const attachAffordance: IconName = 'paperclip'
 
-  const readImageFile = (file: File): void => {
-    if (!onAttachImage || !file.type.startsWith('image/')) return
-    const reader = new FileReader()
-    reader.onload = () => {
-      if (typeof reader.result === 'string') onAttachImage(reader.result, file.name || 'pasted-image')
-    }
-    reader.readAsDataURL(file)
-  }
-
   const onPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>): void => {
-    if (!onAttachImage) return
-    const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith('image/'))
-    if (files.length === 0) return
+    if (!onAttachFiles || !event.clipboardData.files.length) return
     event.preventDefault()
-    for (const file of files.slice(0, 4)) readImageFile(file)
+    onAttachFiles(Array.from(event.clipboardData.files))
   }
 
   const onDrop = (event: React.DragEvent<HTMLDivElement>): void => {
-    const dropped = Array.from(event.dataTransfer.files)
-    if (dropped.length === 0) return
-    const images = onAttachImage ? dropped.filter((file) => file.type.startsWith('image/')) : []
-    const others = onAttachFolder ? dropped.filter((file) => !file.type.startsWith('image/')) : []
-    if (images.length === 0 && others.length === 0) return
+    if (!event.dataTransfer.files.length) return
     event.preventDefault()
-    for (const file of images.slice(0, 4)) readImageFile(file)
-    if (onAttachFolder) {
-      for (const file of others.slice(0, 4)) {
-        const path = droppedPathForFile(file)
-        if (path) onAttachFolder(path, file.name)
-      }
-    }
+    onAttachFiles?.(Array.from(event.dataTransfer.files))
   }
 
   return (
@@ -472,12 +443,12 @@ export function Composer({
           <div className="vc-attachments" data-testid="composer-attachments">
             {attachments.map((attachment) => {
               const folder = attachment.kind === 'folder'
-              const location = folder ? composerAttachmentLocation(attachment.path) : ''
+              const location = folder && attachment.detail !== 'Excerpt' ? composerAttachmentLocation(attachment.path) : attachment.detail
               return (
                 <span
                   className={`vc-attachment${folder ? ' vc-attachment--folder' : ''}`}
                   key={attachment.path}
-                  title={attachment.path}
+                  title={[attachment.path.startsWith('clipboard:') ? attachment.name : attachment.path, attachment.detail].filter(Boolean).join(' · ')}
                   data-kind={attachment.kind ?? 'image'}
                 >
                   {folder ? (
@@ -572,7 +543,7 @@ export function Composer({
             onKeyDown={onKeyDown}
           />
           <div className="vc-composer__actions">
-            {onAttach ? <IconButton icon={attachAffordance} label="Attach images or folders" size="sm" onClick={onAttach} /> : null}
+            {onAttach ? <IconButton icon={attachAffordance} label="Attach files or folders" size="sm" onClick={onAttach} /> : null}
             {onMention ? <IconButton icon="at" label="Mention a file" size="sm" onClick={onMention} /> : null}
             {busy ? (
               <button
@@ -593,7 +564,7 @@ export function Composer({
                 aria-label="Send"
                 title="Send"
                 onClick={submitDraft}
-                disabled={disabled || trimmed.length === 0}
+                disabled={disabled || preparingAttachments || (!trimmed && !attachments.length)}
                 data-testid="composer-send"
               >
                 <Icon name="arrow-up" size={18} />

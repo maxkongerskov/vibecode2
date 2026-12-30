@@ -24,6 +24,8 @@ export interface EngineIpcOptions {
   getWindow(): BrowserWindow | null
   /** Diagnostics hook (Phase-5 smoke): every validated command before it reaches the sidecar. */
   onCommand?(command: EngineCommand): void
+  /** Offline smoke runs can restrict discovery to their own loopback endpoint. */
+  mockEndpoint?: () => string
   apiKeys?: ApiKeyStore
   /** Tests may cap/alter the pool; production uses the default bounded pool. */
   maxSessions?: number
@@ -37,6 +39,8 @@ export interface EngineIpcOptions {
 
 export interface EngineIpc {
   dispose(): void
+  /** Main-only fault injection for the isolated desktop recovery smoke. */
+  interruptMockSessions?(): void
 }
 
 export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
@@ -63,8 +67,7 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
     binaryPath: resolveSidecarBinary(options.appPath),
     clientVersion: options.clientVersion,
     ...(options.maxSessions !== undefined ? { maxSessions: options.maxSessions } : {}),
-    // Production always fences the sidecar in Seatbelt. Tests inject DirectSandboxRuntime
-    // into EngineSessionPool directly; engine-ipc only ever runs in the real app.
+    // Desktop sessions use Seatbelt unless explicitly disabled for this session.
     sandbox: { storeDir: options.storeDir },
     ...(options.sandboxEnabled ? { sandboxEnabled: options.sandboxEnabled } : {}),
     onEvent: (chatKey, message) => {
@@ -77,6 +80,7 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
       send('engine:event', { chatKey, message })
     },
     onExit: (chatKey, info) => {
+      chatBackendKinds.delete(chatKey)
       if (trace) {
         console.log(
           '[engine exit]',
@@ -95,7 +99,7 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
   // The key belongs to the backend kind, not to whoever is asking: main looks it up, so no surface
   // ever sees or chooses it.
   const keyFor = (kind: unknown): string | undefined =>
-    options.apiKeys && typeof kind === 'string' ? options.apiKeys.read(kind as BackendKind) : undefined
+    !options.mockEndpoint && options.apiKeys && typeof kind === 'string' ? options.apiKeys.read(kind as BackendKind) : undefined
 
   const cloudDenied = (kind: unknown): boolean =>
     typeof kind === 'string' && isCloudBackendKind(kind as BackendKind) && !(options.allowCloudProviders?.() ?? false)
@@ -112,7 +116,7 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
     // A bare URL still works for older callers; `{ baseURL, kind }` lets main add the key.
     const record = typeof raw === 'object' && raw !== null ? (raw as { baseURL?: unknown; kind?: unknown }) : null
     const baseURL = typeof raw === 'string' ? raw : typeof record?.baseURL === 'string' ? record.baseURL : ''
-    if (!baseURL || baseURL.length > 400) {
+    if (!baseURL || baseURL.length > 400 || (options.mockEndpoint && baseURL !== options.mockEndpoint())) {
       return {
         ok: false,
         baseURL: '',
@@ -139,6 +143,7 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
   ipcMain.handle('engine:start', async (_event, raw: unknown) => {
     const input = sanitizeStartInput(raw)
     if (!input) return { ok: false, code: 'bad_request', message: 'invalid session.start input' }
+    if (options.mockEndpoint && input.backend.baseURL !== options.mockEndpoint()) return refuseCloud()
     if (cloudDenied(input.backend.kind)) return refuseCloud()
     const apiKey = keyFor(input.backend.kind)
     const chatKey = input.chatKey ?? DEFAULT_CHAT_KEY
@@ -151,25 +156,33 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
 
   // Keys: set and clear only. The renderer's half of the bargain is the kinds that have one.
   ipcMain.handle('engine:set-key', (_event, rawKind: unknown, rawKey: unknown) => {
-    if (!options.apiKeys || typeof rawKind !== 'string') return false
+    if (options.mockEndpoint || !options.apiKeys || typeof rawKind !== 'string') return false
     if (rawKey !== null && typeof rawKey !== 'string') return false
     return options.apiKeys.set(rawKind as BackendKind, rawKey)
   })
 
-  ipcMain.handle('engine:key-kinds', () => options.apiKeys?.kinds() ?? [])
+  ipcMain.handle('engine:key-kinds', () => options.mockEndpoint ? [] : options.apiKeys?.kinds() ?? [])
 
   ipcMain.handle('engine:command', async (_event, raw: unknown) => {
     const command = sanitizeCommand(raw)
     if (!command) return { ok: false, code: 'bad_request', message: 'invalid engine command' }
-    if (command.type === 'model.set' && command.backend && cloudDenied(command.backend.kind)) return refuseCloud()
+    if (command.type === 'model.set' && command.backend &&
+        (cloudDenied(command.backend.kind) || (options.mockEndpoint && command.backend.baseURL !== options.mockEndpoint()))) return refuseCloud()
     const chatKey = command.chatKey ?? DEFAULT_CHAT_KEY
     const activeKind = chatBackendKinds.get(chatKey)
     // Revoking cloud access applies to already-open chats as well: inference commands fail
     // closed until the chat switches to a local backend or cloud access is re-enabled.
     if (activeKind && cloudDenied(activeKind) &&
         (command.type === 'user.message' || command.type === 'user.steer' ||
+          command.type === 'turn.resume' || command.type === 'context.compact' ||
           (command.type === 'model.set' && !command.backend))) {
       return refuseCloud()
+    }
+    if (command.type === 'turn.resume') {
+      if (!activeKind || isCloudBackendKind(activeKind)) return refuseCloud()
+      if (options.sandboxEnabled?.() === false) {
+        return { ok: false, code: 'invalid_state', message: 'Recovery requires a sandboxed session.' }
+      }
     }
     // The diagnostics hook records the validated protocol command itself, not the routing key.
     const bare = { ...command } as Record<string, unknown>
@@ -189,14 +202,16 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
       const apiKey = keyFor(wire.backend.kind)
       if (apiKey) wire = { ...wire, backend: { ...wire.backend, apiKey } }
     }
-    if (command.type === 'model.set' && command.backend) chatBackendKinds.set(chatKey, command.backend.kind)
     return pool.command(chatKey, wire).then((reply) => {
+      if (reply.ok && command.type === 'model.set' && command.backend) chatBackendKinds.set(chatKey, command.backend.kind)
+      if (reply.ok && command.type === 'close') chatBackendKinds.delete(chatKey)
       if (trace) console.log('[engine reply]', JSON.stringify(reply).slice(0, 200))
       return reply
     })
   })
 
   return {
+    ...(options.mockEndpoint ? { interruptMockSessions() { pool.interruptForTest() } } : {}),
     dispose() {
       ipcMain.removeHandler('engine:probe')
       ipcMain.removeHandler('engine:start')

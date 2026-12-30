@@ -3,6 +3,9 @@ import Foundation
 @main
 enum VibeCode2Headless {
     static func main() {
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--attachment-text" {
+            exit(AttachmentText.extract(format: CommandLine.arguments[2]))
+        }
         // cua_driver and other stdio MCP servers are wrapped in our stdio proxy when the engine
         // launches them. These modes speak MCP on stdio and must run before the sidecar's
         // hook-home/RunLoop setup.

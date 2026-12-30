@@ -67,6 +67,7 @@ export interface ToolResult {
   content: string
   isError: boolean
   mutatedPaths: string[]
+  shellExitCode?: number
 }
 
 export interface PermissionRule {
@@ -394,6 +395,7 @@ export interface SessionStartedReply {
   replyTo: number
   sessionId: string
   thinkingSupported: boolean
+  resumableTurnId?: string
 }
 
 export interface TurnAcceptedReply {
@@ -863,7 +865,8 @@ export const PROTOCOL_SCHEMA = {
     "ToolResult": {
       "content": "string",
       "isError": "bool",
-      "mutatedPaths": "[string]"
+      "mutatedPaths": "[string]",
+      "shellExitCode?": "int"
     },
     "PermissionRule": {
       "kind": "RuleKind",
@@ -1151,7 +1154,8 @@ export const PROTOCOL_SCHEMA = {
       "fields": {
         "replyTo": "int",
         "sessionId": "string",
-        "thinkingSupported": "bool"
+        "thinkingSupported": "bool",
+        "resumableTurnId?": "string"
       }
     },
     "turn.accepted": {

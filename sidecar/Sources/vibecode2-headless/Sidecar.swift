@@ -23,6 +23,29 @@ actor Sidecar {
         var rules: [ProtocolV0.PermissionRule]
         var engine: EnginePreferences
         var conversation: Conversation
+
+        // Resuming sends the saved context to a model. Require the same local
+        // target and authority as the interrupted request; exclude unattended or
+        // external effects. Never put provider credentials in the journal.
+        var recoveryScope: String? {
+            guard TurnJournal.isDesktop,
+                  ProcessInfo.processInfo.environment["VIBECODE2_SESSION_SANDBOX"] == "1",
+                  !PolicyGuard.sandboxDisabled, [.ask, .plan, .approve, .build].contains(permission),
+                  let url = LocalBackendPolicy.resolvedBaseURL(for: backend),
+                  LocalBackendPolicy.baseURL(url.absoluteString) != nil,
+                  engine.hooks.isEmpty, engine.mcp.isEmpty, engine.pluginTools.isEmpty,
+                  !engine.browser.enabled, !engine.memory.enabled else { return nil }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            do {
+                let settings = try [encoder.encode(model), encoder.encode(rules), encoder.encode(engine.tools),
+                    encoder.encode(engine.skills), encoder.encode(engine.memory), encoder.encode(engine.browser),
+                    encoder.encode(engine.computerUse)]
+                let checkout = ProcessInfo.processInfo.environment["VIBECODE2_PROTECTED_CHECKOUT"] ?? ""
+                return TurnJournal.scope([id, projectRoot.resolvingSymlinksInPath().path, checkout, backend.kind.rawValue,
+                    url.absoluteString, permission.rawValue, effort?.rawValue ?? ""] + settings.map { String(decoding: $0, as: UTF8.self) })
+            } catch { return nil }
+        }
     }
 
     /// Marker that lets the sidecar update its own rules in a permissions.json that
@@ -41,6 +64,7 @@ actor Sidecar {
     /// The turn's emitter while a turn runs — how the browser driver raises `browser.visit` and
     /// its approval rows. Mirrors `activeTurnId`: set in `runTurn`, cleared in `finishTurn`.
     private var currentEmitter: EventEmitter?
+    private var currentJournal: TurnJournal?
     /// Background compaction: a summary held ahead of the trigger for the current session.
     private var heldCompaction: HeldCompactionSummary?
     private var backgroundCompactionTask: Task<Void, Never>?
@@ -285,9 +309,10 @@ actor Sidecar {
             projectRoot: rootURL,
             worktreeOptOut: true,
             pendingPostCompactRestoration: history.pendingRestoration,
-            compactionBoundaryMessageId: history.boundary)
+            compactionBoundaryMessageId: history.boundary,
+            verification: history.verification(in: rootURL))
 
-        TurnJournal.reconcileUnfinished(projectRoot: rootURL)
+        TurnJournal.reconcileUnfinished(projectRoot: rootURL, sessionId: request.sessionId)
 
         session = LiveSession(
             id: request.sessionId,
@@ -330,11 +355,16 @@ actor Sidecar {
         if repaired { persistJobHistory() }
         startJobObserver(conversationID: conversation.id)
         let thinkingSupported = ModelCapabilityProfile.detect(model).thinking != nil
+        let recovery = session?.recoveryScope.flatMap {
+            TurnJournal.resumable(projectRoot: rootURL, sessionId: request.sessionId, scope: $0)
+        }
         outbox.send(ProtocolV0.SessionStartedReply(
             replyTo: replyTo ?? 0,
             sessionId: request.sessionId,
-            thinkingSupported: thinkingSupported))
-        scheduleBackgroundCompactionIfNeeded()
+            thinkingSupported: thinkingSupported,
+            resumableTurnId: recovery?.turnId))
+        // Merely opening a saved chat must not send its history for inference.
+        if !TurnJournal.isDesktop { scheduleBackgroundCompactionIfNeeded() }
     }
 
     private func clearPluginTools() async {
@@ -345,6 +375,7 @@ actor Sidecar {
     private func handleSessionClose(_ request: ProtocolV0.SessionCloseRequest, replyTo: Int?) async {
         guard requireSession(request.sessionId, replyTo: replyTo) != nil else { return }
         if let task = activeTask {
+            currentJournal?.blockResume()
             if let live = session {
                 AgentCancellationRegistry.shared.set(.sessionClosed, conversationID: live.conversation.id)
             }
@@ -375,10 +406,12 @@ actor Sidecar {
             return
         }
         if let permission = request.permission {
+            currentJournal?.blockResume()
             session?.permission = permission
             await toolPolicy.setPermission(permission)
         }
         if let effort = request.effort {
+            currentJournal?.blockResume()
             session?.effort = effort
         }
         ack(replyTo)
@@ -402,10 +435,12 @@ actor Sidecar {
             }
             var normalized = model
             normalized.id = modelId
+            currentJournal?.blockResume()
             session?.model = normalized
             session?.conversation.modelID = modelId
         }
         if let backend = request.backend {
+            currentJournal?.blockResume()
             session?.backend = backend
             session?.settings.backend = Self.agentBackend(backend.kind)
         }
@@ -426,11 +461,24 @@ actor Sidecar {
             return
         }
 
+        // Prepare images before accepting the turn so a missing or unreadable
+        // image leaves the draft and its attachments available for correction.
+        let paths = request.images ?? []
+        guard paths.isEmpty || live.model.supportsVision != false else {
+            sendError(replyTo, .bad_request, "This model cannot read images. Select a vision model or remove the image.")
+            return
+        }
+        let images = VisionImageEncoder.payloads(fromPaths: paths.map { (path: $0, displayName: nil) })
+        guard images.count == paths.count else {
+            sendError(replyTo, .bad_request, "An image could not be read. Reattach it or remove it and try again.")
+            return
+        }
+
         let turnId = UUID().uuidString
         outbox.send(ProtocolV0.TurnAcceptedReply(replyTo: replyTo ?? 0, turnId: turnId))
         activeTurnId = turnId
         let task = Task {
-            await self.runTurn(turnId: turnId, text: request.text, displayText: request.displayText, attachments: request.attachments, imagePaths: request.images ?? [], snapshot: live)
+            await self.runTurn(turnId: turnId, text: request.text, displayText: request.displayText, attachments: request.attachments, images: images, snapshot: live)
         }
         activeTask = task
     }
@@ -441,29 +489,36 @@ actor Sidecar {
             sendError(replyTo, .turn_active, "a turn is already running; cancel it or wait for turn.finished")
             return
         }
-        guard let resumable = TurnJournal.resumable(
+        guard !TurnJournal.isDesktop || request.turnId != nil,
+              let resumable = TurnJournal.resumable(
             projectRoot: live.projectRoot,
             sessionId: live.id,
-            turnId: request.turnId) else {
+            turnId: request.turnId,
+            scope: live.recoveryScope) else {
             sendError(replyTo, .invalid_state, "no resumable safe point for this session")
             return
         }
         let turnId = UUID().uuidString
+        guard TurnJournal.markResumed(projectRoot: live.projectRoot, checkpoint: resumable, by: turnId) else {
+            sendError(replyTo, .invalid_state, "Recovery point changed or could not be recorded. Review the workspace before retrying.")
+            return
+        }
+        resetBackgroundCompaction()
         outbox.send(ProtocolV0.TurnAcceptedReply(replyTo: replyTo ?? 0, turnId: turnId))
         activeTurnId = turnId
         var updated = live
         updated.conversation = resumable.conversation
+        updated.conversation.modelID = live.model.id
         session = updated
-        TurnJournal.markResumed(projectRoot: live.projectRoot, turnId: resumable.turnId, by: turnId)
         let task = Task {
             await self.runTurn(
                 turnId: turnId,
                 text: "",
                 displayText: nil,
                 attachments: nil,
-                imagePaths: [],
+                images: [],
                 snapshot: updated,
-                resumeConversation: resumable.conversation)
+                resumeConversation: updated.conversation)
         }
         activeTask = task
     }
@@ -483,6 +538,7 @@ actor Sidecar {
             sendError(replyTo, .bad_request, "text must not be empty")
             return
         }
+        currentJournal?.blockResume()
         let accepted = await InterjectionBuffer.shared.enqueueCurrentEpoch(
             conversationId: live.conversation.id,
             text: text)
@@ -499,6 +555,7 @@ actor Sidecar {
             sendError(replyTo, .no_turn, "no turn is active")
             return
         }
+        currentJournal?.blockResume()
         if let live = session {
             AgentCancellationRegistry.shared.set(.user, conversationID: live.conversation.id)
         }
@@ -537,6 +594,7 @@ actor Sidecar {
 
     private func handlePermissionsSet(_ request: ProtocolV0.PermissionsSetRequest, replyTo: Int?) async {
         guard let live = requireSession(request.sessionId, replyTo: replyTo) else { return }
+        currentJournal?.blockResume()
         do {
             try Self.materializeRules(request.rules, in: live.projectRoot)
         } catch {
@@ -834,10 +892,9 @@ actor Sidecar {
         } else {
             summaryText = "User asked to preserve: \(String(focus.prefix(4000)))\n\n\(result.summary)"
         }
-        live.conversation.applyManualCompactionBoundary(
+        live.conversation.applyDeskCompaction(
             compacted: result.messages,
-            summaryText: summaryText)
-        live.conversation.pendingPostCompactRestoration = true
+            summaryText: summaryText, dropped: result.droppedCount)
         session = live
         outbox.send(ProtocolV0.ContextCompactedEvent(
             summaryPreview: String(summaryText.prefix(240)),
@@ -988,10 +1045,9 @@ actor Sidecar {
            CompactionPolicy.estimateTokens(Array(active.dropFirst(held.prefixCount)))
             <= CompactionPolicy.maxGrowthTokens(for: capabilities) {
             let recent = Array(active.dropFirst(held.prefixCount))
-            live.conversation.applyManualCompactionBoundary(
+            live.conversation.applyDeskCompaction(
                 compacted: recent,
-                summaryText: held.summary)
-            live.conversation.pendingPostCompactRestoration = true
+                summaryText: held.summary, dropped: held.prefixCount)
             session = live
             heldCompaction = nil
             backgroundCompactionToken = nil
@@ -1022,10 +1078,9 @@ actor Sidecar {
             systemHint: FullReplaceCompactor.nineSectionInstructions)
         let summary = (raw?.isEmpty == false ? raw : nil)
             ?? ExtractiveHistorySummarizer.buildNineSectionSummary(messages: prefix)
-        live.conversation.applyManualCompactionBoundary(
+        live.conversation.applyDeskCompaction(
             compacted: recent,
-            summaryText: summary)
-        live.conversation.pendingPostCompactRestoration = true
+            summaryText: summary, dropped: cut)
         session = live
         emitter.emit(ProtocolV0.ContextCompactedEvent(
             summaryPreview: String(summary.prefix(240)),
@@ -1161,22 +1216,26 @@ actor Sidecar {
         text: String,
         displayText: String?,
         attachments: [ProtocolV0.UserAttachment]?,
-        imagePaths: [String],
+        images: [ChatImagePayload],
         snapshot: LiveSession,
         resumeConversation: Conversation? = nil
     ) async {
         var liveSnapshot = snapshot
         let emitter = EventEmitter(turnId: turnId, outbox: outbox, displayText: displayText, attachments: attachments)
-        let journal = TurnJournal(projectRoot: snapshot.projectRoot, turnId: turnId)
+        let journal = TurnJournal(projectRoot: snapshot.projectRoot, sessionId: snapshot.id, turnId: turnId)
+        currentJournal = journal
         AgentCancellationRegistry.shared.clear(conversationID: snapshot.conversation.id)
         journal.recordConversationBefore(snapshot.conversation, sessionId: snapshot.id)
         journal.start(
             sessionId: snapshot.id,
             permission: snapshot.permission.rawValue,
-            text: resumeConversation == nil ? text : "[resume]")
+            text: resumeConversation == nil ? text : "[resume]",
+            scope: resumeConversation == nil ? snapshot.recoveryScope : nil)
         currentEmitter = emitter
         emitter.emit(ProtocolV0.TurnStartedEvent(turnId: turnId))
-        await applyBackgroundCompactionIfDue(snapshot: &liveSnapshot, emitter: emitter)
+        if resumeConversation == nil {
+            await applyBackgroundCompactionIfDue(snapshot: &liveSnapshot, emitter: emitter)
+        }
         var nextConversation: Conversation?
         var cancelled = false
         var failure: String?
@@ -1184,7 +1243,7 @@ actor Sidecar {
             nextConversation = try await execute(
                 turnId: turnId,
                 text: text,
-                imagePaths: imagePaths,
+                images: images,
                 snapshot: liveSnapshot,
                 emitter: emitter,
                 journal: journal,
@@ -1234,6 +1293,7 @@ actor Sidecar {
             activeTask = nil
             activeTurnId = nil
             currentEmitter = nil
+            currentJournal = nil
         }
         if let conversation, session != nil {
             session?.conversation = conversation
@@ -1246,7 +1306,7 @@ actor Sidecar {
     private func execute(
         turnId: String,
         text: String,
-        imagePaths: [String],
+        images: [ChatImagePayload],
         snapshot: LiveSession,
         emitter: EventEmitter,
         journal: TurnJournal,
@@ -1273,15 +1333,17 @@ actor Sidecar {
         let coordinator = ShellApprovalCoordinator(
             review: { request in await desk.waitForApproval(request.id) },
             onEvent: { event in
+                if case .approvalRequested(let request) = event { await desk.expectApproval(request.id) }
                 journal.recordApprovalEvent(event)
                 emitter.emit(approvalEvent: event)
             })
         let questionReviewer = UserQuestionReviewer(ask: { question in
-            emitter.emit(ProtocolV0.QuestionAskedEvent(
-                id: question.id.uuidString,
-                question: question.question,
-                options: question.options))
-            return await desk.waitForAnswer(question.id)
+            await desk.waitForAnswer(question.id) {
+                emitter.emit(ProtocolV0.QuestionAskedEvent(
+                    id: question.id.uuidString,
+                    question: question.question,
+                    options: question.options))
+            }
         })
         // Ask surfaces pending file changes as patch.requested and waits for patch.decision;
         // plan never reaches review (dispatch refuses mutations); approve/auto/full and legacy
@@ -1295,12 +1357,13 @@ actor Sidecar {
             let label = previews.count == 1 ? previews[0].path : "\(previews.count) files"
             let diff = previews.map { $0.unifiedReviewPreview() }.joined(separator: "\n")
             journal.recordPatchRequested(id: id.uuidString, path: label, fileCount: previews.count)
-            emitter.emit(ProtocolV0.PatchRequestedEvent(
-                id: id.uuidString,
-                path: label,
-                diff: diff,
-                fileCount: previews.count))
-            let decision = await deskForPatches.waitForPatch(id)
+            let decision = await deskForPatches.waitForPatch(id) {
+                emitter.emit(ProtocolV0.PatchRequestedEvent(
+                    id: id.uuidString,
+                    path: label,
+                    diff: diff,
+                    fileCount: previews.count))
+            }
             journal.recordPatchSettled(id: id.uuidString, decision: decision == .acceptAll ? "acceptAll" : "rejectAll")
             emitter.emit(ProtocolV0.PatchSettledEvent(
                 id: id.uuidString,
@@ -1329,10 +1392,16 @@ actor Sidecar {
         await ToolRegistry.shared.registerBuiltins()
 
         var config = prepared.config
+        // AgentCore's implicit BuildGuard launches project commands directly.
+        // Desk checks must go through the registered tools (approval, explicit
+        // rules and sandbox). The ledger and bounded verification nudges remain on.
+        config.verifyEdits = false
         config.promptCacheKey = "vc2-\(snapshot.id)"
         config.checkpointTurnID = UUID(uuidString: turnId)
         config.safePointHandler = { conversation, iteration in
-            journal.recordSafePoint(conversation, iteration: iteration)
+            if !journal.recordSafePoint(conversation, iteration: iteration) {
+                emitter.emit(ProtocolV0.InfoEvent(message: "Could not save the recovery point. Review changes before retrying an interrupted turn."))
+            }
         }
         config.disabledToolNames.formUnion(pluginNames.filter { snapshot.engine.tools[$0] == false })
         let hasCua = snapshot.engine.mcp.contains { $0.id == "cua_driver" && $0.enabled }
@@ -1356,7 +1425,9 @@ actor Sidecar {
             case .approve:
                 return "# Permission mode: Approve for me\nRoutine tool calls run automatically; risky actions (credentials, privilege escalation, destructive commands, MCP) ask first."
             case .auto:
-                return "# Permission mode: Run automatically\nNever ask before tools. Stay inside the workspace; terminal and Python use the configured sandbox."
+                return PolicyGuard.sandboxDisabled
+                    ? "# Permission mode: Run automatically\nThe sandbox is off. Risky actions require approval. Stay inside the workspace."
+                    : "# Permission mode: Run automatically\nStay inside the workspace and respect tool policy."
             case .full:
                 return "# Permission mode: Full access\nThe user explicitly confirmed Full access; the sandbox is off and every tool runs without approval prompts."
             default:
@@ -1388,11 +1459,6 @@ actor Sidecar {
         let calls = TurnCallBudget(plan.maxCalls)
         let sampling = prepared.sampling
         let conversation = snapshot.conversation
-        // Vision image attachments: AgentCore downscales and encodes only real raster files,
-        // capped per message; non-images are ignored rather than failing the turn.
-        let images: [ChatImagePayload] = VisionImageEncoder.payloads(
-            fromPaths: imagePaths.map { path in (path: path, displayName: nil) },
-            maxImages: VisionImageEncoder.maxImagesPerMessage)
         let work = Task {
             let loop = AgentLoop(
                 backend: PlannedBackend(

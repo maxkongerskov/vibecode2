@@ -1,6 +1,37 @@
 // Prompt A/B comparison: compares a live benchmark report WITH family guidance against
-// one WITHOUT family guidance (VIBECODE2_DISABLE_FAMILY_GUIDANCE=1). A guidance line is
-// kept only if removing it does not improve task accuracy; this avoids prompt folklore.
+// one WITHOUT family guidance (VIBECODE2_DISABLE_FAMILY_GUIDANCE=1).
+import { isDeepStrictEqual } from 'node:util'
+
+function attemptKey(row) {
+  return JSON.stringify([row.agent ?? null, row.id, row.attempt ?? 1])
+}
+
+function attemptLabel(row) {
+  return `${row.agent ? `${row.agent}/` : ''}${row.id}${row.attempt === undefined ? '' : ` #${row.attempt}`}`
+}
+
+function matchedAttempts(a, b) {
+  const first = a.results ?? []
+  const second = b.results ?? []
+  if (!first.length || first.length !== second.length) return false
+  for (const rows of [first, second]) {
+    if (rows.some(row => !row.id || typeof row.ok !== 'boolean' || !Number.isInteger(row.attempt ?? 1) || (row.attempt ?? 1) < 1)) return false
+  }
+  const keys = new Set(first.map(attemptKey))
+  if (keys.size !== first.length || !second.every(row => keys.delete(attemptKey(row)))) return false
+  for (const [left, right, fields] of [
+    [a, b, ['version', 'mode', 'codeRevision', 'agentCoreRevision']],
+    [a.target, b.target, ['backendKind', 'baseURL', 'model', 'apiKeyConfigured']],
+    [a.configuration, b.configuration, ['modelDigest', 'quantization', 'contextLength', 'parameterCountB', 'repeats', 'timeoutMs', 'concurrency']],
+    [a.provenance, b.provenance, ['harnessSHA256', 'tasksSHA256', 'executableSHA256', 'trackedChanges']],
+    [a.environment, b.environment, ['platform', 'release', 'arch', 'cpu', 'memoryBytes', 'node']]
+  ]) {
+    if (fields.some(key => !isDeepStrictEqual(left?.[key], right?.[key]))) return false
+  }
+  const enabled = a.configuration?.familyGuidanceEnabled
+  const disabled = b.configuration?.familyGuidanceEnabled
+  return (!(a.version >= 2) && enabled === undefined && disabled === undefined) || (enabled === true && disabled === false)
+}
 
 export function reportOutcome(report) {
   const results = report.results ?? []
@@ -17,35 +48,33 @@ export function reportOutcome(report) {
     toolErrors,
     tokens: tokensInput + tokensOutput,
     wallMs,
-    byTask: Object.fromEntries(results.map((row) => [row.id, row.ok === true]))
+    byTask: Object.fromEntries(results.map((row) => [attemptLabel(row), row.ok === true]))
   }
 }
 
 export function comparePromptAB(withGuidance, withoutGuidance) {
   const baseline = reportOutcome(withGuidance)
   const variant = reportOutcome(withoutGuidance)
-  const deltaPoints = variant.attempts && baseline.attempts
-    ? variant.successRate - baseline.successRate
-    : null
+  const matched = matchedAttempts(withGuidance, withoutGuidance)
+  const deltaPoints = matched ? (variant.passed - baseline.passed) / baseline.attempts : null
   let decision = 'insufficient-data'
-  let reason = 'Both reports need matched attempts before deciding.'
-  if (baseline.attempts > 0 && variant.attempts === baseline.attempts) {
-    if (deltaPoints !== null && deltaPoints > 0.05) {
+  let reason = 'Both reports need the same unique agent, task and attempt keys, matching run settings and opposite guidance flags when recorded.'
+  if (matched) {
+    if (deltaPoints > 0.05) {
       decision = 'remove-guidance'
       reason = `Without guidance scored ${(deltaPoints * 100).toFixed(1)} points higher; remove or retune this family guidance.`
-    } else if (deltaPoints !== null && deltaPoints < -0.05) {
+    } else if (deltaPoints < -0.05) {
       decision = 'keep-guidance'
       reason = `With guidance scored ${(-deltaPoints * 100).toFixed(1)} points higher; keep it.`
     } else {
-      decision = baseline.tokens <= variant.tokens ? 'keep-guidance' : 'neutral'
-      reason = 'Accuracy is within the 5-point noise band; keep the lower-token variant and re-run if needed.'
+      decision = 'neutral'
+      reason = 'Accuracy is within the 5-point decision band. Repeat before changing guidance.'
     }
   }
-  const flipped = Object.keys(baseline.byTask).filter(
-    (id) => baseline.byTask[id] !== undefined && variant.byTask[id] !== undefined && baseline.byTask[id] !== variant.byTask[id]
-  )
+  const outcomes = new Map((withoutGuidance.results ?? []).map(row => [attemptKey(row), row.ok]))
+  const flipped = matched ? withGuidance.results.filter(row => row.ok !== outcomes.get(attemptKey(row))).map(attemptLabel) : []
   return {
-    version: 1,
+    version: 2,
     kind: 'prompt-ab',
     baseline,
     variant,
@@ -68,7 +97,7 @@ export function renderPromptABMarkdown(report) {
     `| without guidance | ${report.variant.attempts} | ${report.variant.passed} | ${(report.variant.successRate * 100).toFixed(1)}% | ${report.variant.toolErrors} | ${report.variant.tokens} | ${report.variant.wallMs} |`,
     '',
     `Delta success points (without − with): ${report.deltaSuccessPoints ?? 'n/a'}`,
-    `Flipped tasks: ${report.flippedTasks.join(', ') || 'none'}`
+    `Flipped attempts: ${report.deltaSuccessPoints === null ? 'n/a' : report.flippedTasks.join(', ') || 'none'}`
   ]
   return `${lines.join('\n')}\n`
 }

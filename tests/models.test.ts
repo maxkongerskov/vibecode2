@@ -582,6 +582,11 @@ describe('local model compatibility catalog', () => {
   })
 
   it('lets runtime metadata override catalog defaults', () => {
+    const [fallback] = parseModelsResponse([{ id: 'qwen4-custom' }])
+    expect(fallback.contextFromCatalog).toBe(true)
+    const [advertised] = parseModelsResponse([{ id: 'qwen4-custom', context_length: fallback.contextLength }])
+    expect(advertised.contextLength).toBe(fallback.contextLength)
+    expect(advertised.contextFromCatalog).toBeUndefined()
     const models = parseModelsResponse([
       {
         id: 'qwen3-8b',

@@ -95,6 +95,13 @@ describe('engine IPC cloud opt-in', () => {
         code: 'unsupported_backend',
         message: 'Cloud providers are disabled in Settings'
       })
+      for (const command of [
+        { type: 'turn.resume', turnId: '622e45de-fdf8-465b-bd45-ea30d6b19fc4' },
+        { type: 'context.compact' }
+      ]) {
+        expect(await handlers.get('engine:command')!({}, { ...command, chatKey: 'cloud-chat' }))
+          .toMatchObject({ ok: false, code: 'unsupported_backend' })
+      }
       const close = await handlers.get('engine:command')!({}, { type: 'close', chatKey: 'cloud-chat' })
       expect(close).toMatchObject({ ok: true })
     } finally {

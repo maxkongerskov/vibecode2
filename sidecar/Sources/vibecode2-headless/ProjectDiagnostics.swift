@@ -230,7 +230,15 @@ enum ProjectDiagnosticsRunner {
             sections.append(formatOutcome(outcome, maxDiagnostics: maxDiagnostics, timeout: timeout))
         }
         let body = OutputBudget.trim(sections.joined(separator: "\n\n"), maxBytes: maxBytes)
-        return ToolResult(content: body, isError: anyFailure)
+        // Python diagnostics cover exactly the selected, bounded list. A green
+        // section or truncated report cannot establish a project-wide pass.
+        var extras: [String: String] = [:]
+        if kinds == [.python] {
+            extras["diagnostics_files"] = String(decoding: try JSONEncoder().encode(pythonFiles), as: UTF8.self)
+        } else if kinds == [.swift] || kinds == [.typescript] {
+            extras["diagnostics_project"] = kinds == [.swift] ? "swift" : "typescript"
+        }
+        return ToolResult(content: body, isError: anyFailure, extras: extras)
     }
 
     private static func autoDetectedKinds(root: URL) -> [CheckKind] {

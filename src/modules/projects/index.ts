@@ -76,6 +76,7 @@ export {
   saveImageAttachment,
   type ContextExpansion
 } from './files'
+export { prepareAttachment } from './attachments'
 export { exportFileName, renderConversationMarkdown } from './export'
 export {
   canonicalCommandRoot,

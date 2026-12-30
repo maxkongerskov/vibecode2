@@ -66,13 +66,15 @@ export function opencodeProviderConfig(config: OpencodeConfig): {
     }
   >
 }
-export function opencodeArgs(input: { config: OpencodeConfig; task: { id: string; prompt: string; permission?: string } }): string[]
+export function opencodeArgs(input: { config: OpencodeConfig; task: { id: string; prompt: string; permission?: string; approvalPolicy?: string } }): string[]
 export function parseOpencodeJson(stdout: string): {
   assistantText: string
+  assistantMessages: string[]
   steps: number
   toolCalls: number
   toolErrors: number
   toolResults: string[]
+  runs: Array<{ command: string; ok: boolean; exitCode?: number; output: string; superseded?: boolean }>
   finishReason: string
   tokensInput: number
   tokensOutput: number

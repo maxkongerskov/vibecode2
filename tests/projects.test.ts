@@ -1,6 +1,7 @@
 // Phase 6: the main-only projects module — defensive validation, the on-disk store,
 // Markdown export and the git worktree operations (against real scratch repositories).
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -168,6 +169,31 @@ describe('projects validation', () => {
 })
 
 describe('WorkspaceStore', () => {
+  it('removes only the deleted chat’s private recovery data', () => {
+    const root = scratch('vc2-recovery-')
+    const store = new WorkspaceStore(root)
+    const recovery = (id: string) => join(root, `recovery-${createHash('sha256').update(id).digest('hex')}`, 'turns')
+    for (const id of ['a', 'b']) {
+      mkdirSync(recovery(id), { recursive: true })
+      writeFileSync(join(recovery(id), 'turn.snapshot.json'), '{}')
+    }
+    store.deleteConversation('a')
+    expect(existsSync(recovery('a'))).toBe(false)
+    expect(existsSync(recovery('b'))).toBe(true)
+  })
+  it('persists the queued attachment input independently of the visible cards', () => {
+    const dir = scratch('vc2-queued-files-')
+    const item = {
+      id: 'follow-up', createdAt: 45, text: 'Review\n\nFILE_DATA_321', displayText: 'Review',
+      attachments: [{ kind: 'file' as const, name: 'design.md' }, { kind: 'image' as const, name: 'design.png' }],
+      images: [join(dir, 'design.png')]
+    }
+    new WorkspaceStore(dir).writeSessions([sampleSession({ queued: [item] })])
+    const queued = new WorkspaceStore(dir).load().sessions[0]?.queued
+    expect(queued).toEqual([item])
+    expect(JSON.stringify(queued?.[0]?.attachments)).not.toContain('FILE_DATA_321')
+  })
+
   it('round-trips projects, sessions, modes, settings and conversations', () => {
     const dir = scratch('vc2-store-')
     const store = new WorkspaceStore(dir)

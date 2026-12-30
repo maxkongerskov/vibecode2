@@ -32,15 +32,65 @@ final class TurnJournal: @unchecked Sendable {
     let fileURL: URL
     private let base: URL
     private let lock = NSLock()
+    private var incomplete = false
     private let encoder: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter
     }()
 
-    static func directory(projectRoot: URL) -> URL {
-        projectRoot.appendingPathComponent(".vibecoder", isDirectory: true)
+    private static let store: URL? = {
+        guard let path = ProcessInfo.processInfo.environment["VIBECODE2_STORE_DIR"], !path.isEmpty else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+    }()
+
+    static var isDesktop: Bool { store != nil }
+
+    private static func directory(projectRoot: URL, sessionId: String) -> URL {
+        // Desktop snapshots can contain file attachments and earlier messages.
+        // Keep them with their chat. Never load a checkout's journal into the app.
+        if let store {
+            return store.appendingPathComponent("recovery-\(sha256(Data(sessionId.utf8)))", isDirectory: true)
+                .appendingPathComponent("turns", isDirectory: true)
+        }
+        return projectRoot.appendingPathComponent(".vibecoder", isDirectory: true)
             .appendingPathComponent("turns", isDirectory: true)
+    }
+
+    // The standalone protocol keeps project-local journals. In either location,
+    // refuse links in the two owned components and special files as receipts.
+    private static func usableDirectory(_ dir: URL, create: Bool = false) -> Bool {
+        let parent = dir.deletingLastPathComponent()
+        guard dir.lastPathComponent == "turns" else { return false }
+        if let store {
+            guard parent.deletingLastPathComponent().standardizedFileURL.path == store.path,
+                  parent.lastPathComponent.range(of: #"^recovery-[0-9a-f]{64}$"#, options: .regularExpression) != nil else { return false }
+        } else if parent.lastPathComponent != ".vibecoder" { return false }
+        for part in [parent, dir] {
+            if create, mkdir(part.path, 0o700) != 0, errno != EEXIST { return false }
+            var info = stat()
+            guard lstat(part.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return false }
+            if isDesktop && (info.st_uid != geteuid() || info.st_mode & 0o077 != 0) { return false }
+        }
+        return true
+    }
+
+    private static func regularFile(_ url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && info.st_nlink == 1
+    }
+
+    private static func restored(_ original: Conversation, root: URL) -> Conversation? {
+        guard original.projectRoot?.standardizedFileURL.path == root.standardizedFileURL.path,
+              original.worktreeOptOut, original.worktreeBranch == nil else { return nil }
+        var conversation = original
+        conversation.verification = PortableHistory.restoreVerification(original.verification, in: root)
+        // A checkpoint can outlive the process, workspace contents and permissions.
+        conversation.sessionReadPaths = []
+        conversation.stickyContextPins = []
+        conversation.systemPromptOverride = nil
+        conversation.samplingOverride = nil
+        return conversation
     }
 
     // MARK: - Pre-turn conversation boundaries (message-aware rewind)
@@ -59,14 +109,14 @@ final class TurnJournal: @unchecked Sendable {
     /// turn's file checkpoint so the model and transcript stay coherent.
     func recordConversationBefore(_ conversation: Conversation, sessionId: String) {
         let payload = BeforeConversation(sessionId: sessionId, conversation: conversation)
-        guard let data = try? JSONEncoder().encode(payload) else { return }
-        try? FileManager.default.createDirectory(at: beforeFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard Self.usableDirectory(beforeFileURL.deletingLastPathComponent(), create: true),
+              let data = try? JSONEncoder().encode(payload) else { return }
         try? data.write(to: beforeFileURL, options: .atomic)
     }
 
     static func rewindBoundary(projectRoot: URL, sessionId: String, turnId: String? = nil) -> (turnId: String, conversation: Conversation)? {
-        let dir = directory(projectRoot: projectRoot.standardizedFileURL)
-        guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else {
+        let dir = directory(projectRoot: projectRoot.standardizedFileURL, sessionId: sessionId)
+        guard usableDirectory(dir), let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else {
             return nil
         }
         let sorted = files.filter { $0.pathExtension == "jsonl" }.sorted {
@@ -77,36 +127,62 @@ final class TurnJournal: @unchecked Sendable {
         for file in sorted {
             let candidateId = file.deletingPathExtension().lastPathComponent
             if let turnId, candidateId != turnId { continue }
-            guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
+            guard regularFile(file), let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
             let rows = parseRows(text)
             let starts = rows.filter { $0["event"] as? String == "turn.start" }
             guard let start = starts.first, (start["sessionId"] as? String) == sessionId else { continue }
             let names = rows.compactMap { $0["event"] as? String }
             guard names.contains("turn.finish") else { continue }
             let beforeURL = file.deletingPathExtension().appendingPathExtension("before.json")
-            guard let data = try? Data(contentsOf: beforeURL),
+            guard regularFile(beforeURL), let data = try? Data(contentsOf: beforeURL),
                   let payload = try? JSONDecoder().decode(BeforeConversation.self, from: data),
-                  payload.sessionId == sessionId else { continue }
-            return (candidateId, payload.conversation)
+                  payload.sessionId == sessionId, let conversation = restored(payload.conversation, root: projectRoot) else { return nil }
+            return (candidateId, conversation)
         }
         return nil
     }
 
 
-    init(projectRoot: URL, turnId: String) {
+    init(projectRoot: URL, sessionId: String, turnId: String) {
         self.turnId = turnId
         self.base = projectRoot.standardizedFileURL
-        self.fileURL = Self.directory(projectRoot: base).appendingPathComponent("\(turnId).jsonl")
+        self.fileURL = Self.directory(projectRoot: base, sessionId: sessionId).appendingPathComponent("\(turnId).jsonl")
     }
 
-    func start(sessionId: String, permission: String, text: String) {
-        append([
+    static func scope(_ components: [String]) -> String? {
+        guard let data = try? JSONEncoder().encode(components) else { return nil }
+        return sha256(data)
+    }
+
+    func start(sessionId: String, permission: String, text: String, scope: String?) {
+        var row: [String: Any] = [
             "event": "turn.start",
             "turnId": turnId,
             "sessionId": sessionId,
+            "pid": getpid(),
             "permission": permission,
             "inputDigest": Self.sha256(Data(text.utf8))
-        ])
+        ]
+        if Self.isDesktop {
+            // Store the latest turn explicitly. Reconciliation touches old files;
+            // their mtime cannot determine which request is safe to continue.
+            let dir = fileURL.deletingLastPathComponent()
+            if Self.usableDirectory(dir, create: true),
+               (try? Data(turnId.utf8).write(to: dir.appendingPathComponent("latest"), options: .atomic)) != nil,
+               let scope { row["scope"] = scope }
+        }
+        append(row)
+    }
+
+    private static func latestDesktopJournal(in dir: URL) -> URL? {
+        let marker = dir.appendingPathComponent("latest")
+        guard regularFile(marker), let id = try? String(contentsOf: marker, encoding: .utf8),
+              UUID(uuidString: id)?.uuidString == id else { return nil }
+        return dir.appendingPathComponent("\(id).jsonl")
+    }
+
+    func blockResume() {
+        append(["event": "resume.blocked"])
     }
 
     func finish(reason: String, outcome: TurnOutcome) {
@@ -116,6 +192,16 @@ final class TurnJournal: @unchecked Sendable {
             "reason": reason,
             "outcome": outcome.rawValue
         ])
+        // Rewind has its own pre-turn history. A completed desktop turn no
+        // longer needs a second copy of the conversation and its attachments.
+        discardDesktopSnapshot()
+    }
+
+    private func discardDesktopSnapshot() {
+        let snapshot = fileURL.deletingPathExtension().appendingPathExtension("snapshot.json")
+        if Self.isDesktop, Self.usableDirectory(snapshot.deletingLastPathComponent()), Self.regularFile(snapshot) {
+            _ = unlink(snapshot.path)
+        }
     }
 
     func record(loopEvent: LoopEvent) {
@@ -132,7 +218,7 @@ final class TurnJournal: @unchecked Sendable {
                     "sha256": Self.sha256(file: url) as Any
                 ]
             }
-            append([
+            var receipt: [String: Any] = [
                 "event": "tool.result",
                 "callId": invocation.id,
                 "tool": invocation.name,
@@ -141,7 +227,19 @@ final class TurnJournal: @unchecked Sendable {
                 "files": files,
                 "contentDigest": Self.sha256(Data(result.content.utf8)),
                 "contentBytes": result.content.utf8.count
-            ])
+            ]
+            if let code = DeskShell.exitCode(for: invocation, result: result) {
+                receipt["shellExitCode"] = code
+            }
+            if Self.isDesktop, invocation.name == "read_file", !result.isError,
+               let args = try? ToolArguments(json: invocation.arguments), let path = args.stringOptional("path") {
+                let file = Self.resolve(path, base: base)
+                if Self.isInside(file, base), let digest = Self.sha256(file: file) {
+                    receipt["readPath"] = file.path
+                    receipt["readSHA256"] = digest
+                }
+            }
+            append(receipt)
         case .contextCompacted(let summaryPreview, let droppedMessages):
             append([
                 "event": "context.compacted",
@@ -174,55 +272,145 @@ final class TurnJournal: @unchecked Sendable {
         append(["event": "patch.settled", "id": id, "decision": decision])
     }
 
-    func recordSafePoint(_ conversation: Conversation, iteration: Int) {
+    func recordSafePoint(_ conversation: Conversation, iteration: Int) -> Bool {
+        guard Self.usableDirectory(fileURL.deletingLastPathComponent()), Self.regularFile(fileURL) else {
+            _ = append(["event": "safe_point.failed", "iteration": iteration])
+            return false
+        }
         let snapshotURL = fileURL.deletingPathExtension().appendingPathExtension("snapshot.json")
         let snapshot = SnapshotFile(conversation: conversation, iteration: iteration)
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        try? data.write(to: snapshotURL, options: .atomic)
-        append(["event": "safe_point", "iteration": iteration, "snapshot": snapshotURL.lastPathComponent])
+        do {
+            let data = try JSONEncoder().encode(snapshot)
+            try data.write(to: snapshotURL, options: .atomic)
+            return append(["event": "safe_point", "iteration": iteration, "snapshot": snapshotURL.lastPathComponent,
+                           "snapshotSHA256": Self.sha256(data)])
+        } catch {
+            append(["event": "safe_point.failed", "iteration": iteration])
+            return false
+        }
     }
 
     struct Resumable: Sendable {
         let turnId: String
+        let sessionId: String
         let conversation: Conversation
         let iteration: Int
+        let journalBytes: Int
+    }
+
+    /// Multiple edits to the same file supersede one another. Validate only
+    /// the last recorded state, including deletions, before offering a replay.
+    private static func effectsMatch(_ rows: [[String: Any]], root: URL) -> Bool {
+        var checked = Set<String>()
+        for row in rows.reversed() where row["event"] as? String == "tool.result" {
+            if isDesktop, row["tool"] as? String == "read_file" {
+                guard let raw = row["readPath"] as? String, let expected = row["readSHA256"] as? String else { return false }
+                let file = resolve(raw, base: root)
+                guard isInside(file, root) else { return false }
+                if checked.insert(file.path).inserted, sha256(file: file) != expected { return false }
+            }
+            guard let receipts = row["files"] as? [[String: Any]],
+                  let paths = row["mutatedPaths"] as? [String], receipts.count == paths.count else { return false }
+            for (raw, receipt) in zip(paths, receipts) {
+                let url = resolve(raw, base: root)
+                guard receipt["path"] as? String == url.path, isInside(url, root) else { return false }
+                guard checked.insert(url.path).inserted else { continue }
+                if receipt["exists"] as? Bool == false {
+                    var info = stat()
+                    guard lstat(url.path, &info) != 0, errno == ENOENT else { return false }
+                } else {
+                    guard let expected = receipt["sha256"] as? String, sha256(file: url) == expected else { return false }
+                }
+            }
+        }
+        return true
+    }
+
+    /// Only closed pairs of local operations with known effects may be resumed
+    /// from the desk. A shell, review, steer, external tool or missing receipt
+    /// requires human inspection even when the last snapshot itself is intact.
+    private static func closedDesktopCalls(_ rows: [[String: Any]]) -> Bool {
+        var open: [String: String] = [:]
+        for row in rows {
+            switch row["event"] as? String {
+            case "turn.start", "safe_point", "context.compacted", "turn.interrupted": break
+            case "tool.start":
+                guard let id = row["callId"] as? String, !id.isEmpty, open[id] == nil,
+                      let tool = row["tool"] as? String,
+                      ["read_file", "list_directory", "grep_code", "write_file", "edit_file"].contains(tool) else { return false }
+                open[id] = tool
+            case "tool.result":
+                guard let id = row["callId"] as? String, let tool = open.removeValue(forKey: id),
+                      tool == row["tool"] as? String, row["isError"] as? Bool == false,
+                      let effects = row["mutatedPaths"] as? [String],
+                      effects.count == (["write_file", "edit_file"].contains(tool) ? 1 : 0) else { return false }
+            default: return false
+            }
+        }
+        return open.isEmpty
     }
 
     /// Find the most recent unfinished turn with a persisted safe-point snapshot.
-    static func resumable(projectRoot: URL, sessionId: String, turnId: String? = nil) -> Resumable? {
-        let dir = directory(projectRoot: projectRoot.standardizedFileURL)
-        guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else {
-            return nil
-        }
-        let sorted = files.filter { $0.pathExtension == "jsonl" }.sorted {
-            let d0 = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            let d1 = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            return d0 > d1
+    static func resumable(projectRoot: URL, sessionId: String, turnId: String? = nil, scope: String? = nil) -> Resumable? {
+        let dir = directory(projectRoot: projectRoot.standardizedFileURL, sessionId: sessionId)
+        guard usableDirectory(dir) else { return nil }
+        let sorted: [URL]
+        if isDesktop {
+            guard let latest = latestDesktopJournal(in: dir) else { return nil }
+            sorted = [latest]
+        } else {
+            guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else { return nil }
+            sorted = files.filter { $0.pathExtension == "jsonl" }.sorted {
+                let d0 = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let d1 = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return d0 > d1
+            }
         }
         for file in sorted {
             let id = file.deletingPathExtension().lastPathComponent
-            if let turnId, id != turnId { continue }
-            guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
+            guard regularFile(file), let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
             let rows = parseRows(text)
             let starts = rows.filter { $0["event"] as? String == "turn.start" }
             guard let start = starts.first,
                   (start["sessionId"] as? String) == sessionId else { continue }
             let names = rows.compactMap { $0["event"] as? String }
-            guard !names.contains("turn.finish"), !names.contains("turn.resumed") else { continue }
-            guard let point = rows.last(where: { $0["event"] as? String == "safe_point" }),
-                  let snapshotName = point["snapshot"] as? String else { continue }
-            let snapshotURL = dir.appendingPathComponent(snapshotName)
-            guard let data = try? Data(contentsOf: snapshotURL),
-                  let snapshot = try? JSONDecoder().decode(SnapshotFile.self, from: data) else { continue }
-            return Resumable(turnId: id, conversation: snapshot.conversation, iteration: snapshot.iteration)
+            guard turnId == nil || id == turnId, starts.count == 1, start["turnId"] as? String == id,
+                  !names.contains("turn.finish"), !names.contains("turn.resumed") else { return nil }
+            // A later dispatch or decision could already have had an effect. Never
+            // replay it from a stale snapshot or silently resume an older turn.
+            guard rows.count == text.split(separator: "\n").count,
+                  let index = names.lastIndex(of: "safe_point"), names.count == rows.count,
+                  names.dropFirst(index + 1).allSatisfy({ $0 == "turn.interrupted" || $0 == "turn.loop_finished" })
+            else { return nil }
+            let point = rows[index]
+            let snapshotURL = file.deletingPathExtension().appendingPathExtension("snapshot.json")
+            guard point["snapshot"] as? String == snapshotURL.lastPathComponent else { return nil }
+            guard regularFile(snapshotURL), let data = try? Data(contentsOf: snapshotURL),
+                  point["snapshotSHA256"] as? String == sha256(data),
+                  let snapshot = try? JSONDecoder().decode(SnapshotFile.self, from: data),
+                  snapshot.iteration == point["iteration"] as? Int,
+                  let conversation = restored(snapshot.conversation, root: projectRoot),
+                  effectsMatch(rows, root: projectRoot)
+            else { return nil }
+            if isDesktop {
+                guard let scope, start["scope"] as? String == scope, UUID(uuidString: id) != nil,
+                      names.first == "turn.start", names.last == "turn.interrupted", closedDesktopCalls(rows),
+                      let user = conversation.messages.last(where: { $0.role == .user }),
+                      sha256(Data(user.content.utf8)) == start["inputDigest"] as? String,
+                      conversation.messages.last?.role == .user || conversation.messages.last?.role == .tool else { return nil }
+            }
+            return Resumable(turnId: id, sessionId: sessionId, conversation: conversation, iteration: snapshot.iteration, journalBytes: text.utf8.count)
         }
         return nil
     }
 
-    static func markResumed(projectRoot: URL, turnId: String, by newTurnId: String) {
-        let dir = directory(projectRoot: projectRoot.standardizedFileURL)
+    static func markResumed(projectRoot: URL, checkpoint: Resumable, by newTurnId: String) -> Bool {
+        let turnId = checkpoint.turnId
+        let dir = directory(projectRoot: projectRoot.standardizedFileURL, sessionId: checkpoint.sessionId)
         let file = dir.appendingPathComponent("\(turnId).jsonl")
-        append(["event": "turn.resumed", "turnId": turnId, "resumedBy": newTurnId], to: file)
+        guard !isDesktop || (usableDirectory(dir) && latestDesktopJournal(in: dir)?.path == file.path) else { return false }
+        return append(["event": "turn.resumed", "turnId": turnId, "resumedBy": newTurnId], to: file,
+                      expectedBytes: checkpoint.journalBytes)
     }
 
     private struct SnapshotFile: Codable {
@@ -239,24 +427,34 @@ final class TurnJournal: @unchecked Sendable {
 
     /// Close any journal file left without a terminal boundary and record each receipt's
     /// current on-disk status: match, diverged, or missing.
-    static func reconcileUnfinished(projectRoot: URL) {
-        let dir = directory(projectRoot: projectRoot.standardizedFileURL)
-        guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+    static func reconcileUnfinished(projectRoot: URL, sessionId: String) {
+        let dir = directory(projectRoot: projectRoot.standardizedFileURL, sessionId: sessionId)
+        guard usableDirectory(dir) else { return }
+        let files: [URL]
+        if isDesktop {
+            guard let latest = latestDesktopJournal(in: dir) else { return }
+            files = [latest]
+        } else {
+            files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        }
         for file in files where file.pathExtension == "jsonl" {
-            guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
-            let rows = text.split(separator: "\n").compactMap { line -> [String: Any]? in
-                guard let data = line.data(using: .utf8) else { return nil }
-                return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            }
+            guard regularFile(file), let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
+            let rows = parseRows(text)
             let names = rows.compactMap { $0["event"] as? String }
             guard !names.contains("turn.finish"), !names.contains("turn.interrupted"),
                   !names.contains("turn.resumed") else { continue }
+            if isDesktop {
+                guard let start = rows.first, start["sessionId"] as? String == sessionId,
+                      let pid = start["pid"] as? Int32, pid > 0, kill(pid, 0) != 0, errno == ESRCH else { continue }
+            }
             var effects: [[String: Any]] = []
             for row in rows where row["event"] as? String == "tool.result" {
                 for fileRow in row["files"] as? [[String: Any]] ?? [] {
                     guard let path = fileRow["path"] as? String else { continue }
+                    let url = URL(fileURLWithPath: path).standardizedFileURL
+                    guard isInside(url, projectRoot) else { continue }
                     let expected = fileRow["sha256"] as? String
-                    let actual = sha256(file: URL(fileURLWithPath: path))
+                    let actual = sha256(file: url)
                     let status: String
                     if actual == nil { status = "missing" }
                     else if let expected, expected == actual { status = "match" }
@@ -275,70 +473,70 @@ final class TurnJournal: @unchecked Sendable {
                 "event": "turn.interrupted",
                 "turnId": file.deletingPathExtension().lastPathComponent,
                 "effects": effects
-            ], to: file)
+            ], to: file, expectedBytes: text.utf8.count)
         }
     }
 
     // MARK: - file helpers
 
-    private func append(_ fields: [String: Any]) {
-        Self.append(fields, to: fileURL, timestamp: encoder.string(from: Date()), lock: lock)
+    @discardableResult
+    private func append(_ fields: [String: Any]) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let saved = Self.append(fields, to: fileURL, timestamp: encoder.string(from: Date()))
+        // A missed tool or decision cannot be recovered by logging a later
+        // safe point. Invalidate the stale snapshot even if logging is offline.
+        if Self.isDesktop {
+            if !saved || fields["event"] as? String == "safe_point.failed" { incomplete = true }
+            if incomplete {
+                discardDesktopSnapshot()
+                return false
+            }
+        }
+        return saved
     }
 
+    @discardableResult
     private static func append(
         _ fields: [String: Any],
         to file: URL,
         timestamp: String = ISO8601DateFormatter().string(from: Date()),
-        lock: NSLock? = nil
-    ) {
+        expectedBytes: Int? = nil
+    ) -> Bool {
         var row = fields
         if row["timestamp"] == nil { row["timestamp"] = timestamp }
         guard JSONSerialization.isValidJSONObject(row),
-              let data = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]) else { return }
+              let data = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]) else { return false }
         var line = data
         line.append(0x0A)
-        let write = {
-            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let path = file.path
-            // Ensure a previous truncated tail cannot swallow the new record.
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-               let size = attrs[.size] as? NSNumber, size.int64Value > 0 {
-                let readFd = open(path, O_RDONLY)
-                if readFd >= 0 {
-                    if lseek(readFd, -1, SEEK_END) >= 0 {
-                        var last: UInt8 = 0
-                        if read(readFd, &last, 1) == 1, last != 0x0A {
-                            let separator = Data([0x0A])
-                            let sepFd = open(path, O_WRONLY | O_APPEND)
-                            if sepFd >= 0 {
-                                _ = separator.withUnsafeBytes { write(sepFd, $0.baseAddress, 1) }
-                                close(sepFd)
-                            }
-                        }
-                    }
-                    close(readFd)
-                }
+        let appendLine = { () -> Bool in
+            guard usableDirectory(file.deletingLastPathComponent(), create: expectedBytes == nil) else { return false }
+            let flags = O_RDWR | O_APPEND | O_NOFOLLOW | O_NONBLOCK | (expectedBytes == nil ? O_CREAT : 0)
+            let fd = open(file.path, flags, 0o600)
+            guard fd >= 0 else { return false }
+            defer { close(fd) }
+            // Serialize claims across processes. If a writer already advanced
+            // this journal since validation, the old recovery point is stale.
+            var info = stat()
+            guard flock(fd, LOCK_EX | LOCK_NB) == 0, fstat(fd, &info) == 0,
+                  info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else { return false }
+            if let expectedBytes, info.st_size != Int64(expectedBytes) { return false }
+            if info.st_size > 0 {
+                var last: UInt8 = 0
+                guard pread(fd, &last, 1, info.st_size - 1) == 1 else { return false }
+                if last != 0x0A { line.insert(0x0A, at: 0) }
             }
-            let fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
-            guard fd >= 0 else { return }
-            line.withUnsafeBytes { bytes in
+            return line.withUnsafeBytes { bytes in
                 var offset = 0
                 while offset < bytes.count {
                     let n = write(fd, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
-                    if n <= 0 { break }
+                    if n <= 0 { return false }
                     offset += n
                 }
+                return fsync(fd) == 0
             }
-            fsync(fd)
-            close(fd)
         }
-        if let lock {
-            lock.lock()
-            write()
-            lock.unlock()
-        } else {
-            write()
-        }
+        return appendLine()
     }
 
     private static func resolve(_ raw: String, base: URL) -> URL {
@@ -347,8 +545,10 @@ final class TurnJournal: @unchecked Sendable {
     }
 
     private static func isInside(_ url: URL, _ base: URL) -> Bool {
-        let root = base.path.hasSuffix("/") ? base.path : base.path + "/"
-        return url.path == base.path || url.path.hasPrefix(root)
+        let root = base.standardizedFileURL.path + "/"
+        let resolvedRoot = base.resolvingSymlinksInPath().standardizedFileURL.path + "/"
+        return url.standardizedFileURL.path.hasPrefix(root) &&
+            url.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(resolvedRoot)
     }
 
     private static func sha256(_ data: Data) -> String {
@@ -356,7 +556,12 @@ final class TurnJournal: @unchecked Sendable {
     }
 
     private static func sha256(file: URL) -> String? {
-        guard let data = try? Data(contentsOf: file) else { return nil }
-        return sha256(data)
+        guard regularFile(file), let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        var hash = SHA256()
+        do {
+            while let chunk = try handle.read(upToCount: 64 * 1024), !chunk.isEmpty { hash.update(data: chunk) }
+            return hash.finalize().map { String(format: "%02x", $0) }.joined()
+        } catch { return nil }
     }
 }

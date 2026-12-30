@@ -17,7 +17,7 @@ npm run catalog:check   # validate + fail if generated Swift is stale (runs in n
 `runtime native metadata > explicit user override > bundled catalog > conservative heuristics`
 
 - **Runtime**: Ollama `/api/tags` + `/api/show`, LM Studio `/api/v1/models` + `/api/v0/models`, vLLM metadata, `/v1/models` advertised context/capability fields.
-- **User override**: Settings → Models context window input and Compatibility overrides; stored locally per model id in `settings.json` (`modelContext`, `modelCompatibility`) and passed in `session.start`/`model.set` `ModelSpec`.
+- **User override**: Settings → Models stores a fallback window and compatibility overrides per model id in `settings.json` (`modelContext`, `modelCompatibility`). The session uses the saved window only if the runtime omitted it. Inventory records mark catalog windows with `contextFromCatalog` until a native probe or user fallback supplies a value. Only the resolved limit goes into `session.start`/`model.set` `ModelSpec`.
 - **Catalog**: detailed per-model limits (`contextLength`, `maxInputTokens`, `maxOutputTokens`), capability flags, reasoning controls (`toggle`, `levels`, `defaultLevel`, `minBudgetTokens`, `maxBudgetTokens`), sampling presets, prompt strategy, quantization notes and compatibility defaults.
 - **Heuristics**: family/parameter inference from the id only. Unknown ids never get an invented context window; `ModelCapabilityProfile` falls back to `HardwareBudget.recommendedWindow`.
 

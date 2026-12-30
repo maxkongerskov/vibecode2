@@ -1,5 +1,5 @@
 import { app, BrowserWindow, nativeTheme, shell } from 'electron'
-import { readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,6 +9,7 @@ import { registerRemoteIpc, type RemoteIpc } from './remote-ipc'
 import { registerMcpOAuth, type McpOAuthIpc } from './mcp-oauth'
 import { registerMcpTaskIpc, type McpTaskIpc } from './mcp-tasks'
 import { runModesSmoke } from './desk-smoke'
+import { runAssistantSmoke } from './assistant-smoke'
 import { runPermissionsSmoke } from './permissions-smoke'
 import { runSettingsSmoke } from './settings-smoke'
 import { runSessionsSmoke } from './sessions-smoke'
@@ -21,12 +22,20 @@ import type { EngineCommand } from '@modules/engine-bridge'
 app.setName('VibeCode2')
 
 const smokeMode = process.env.VIBECODE2_SMOKE
+// These assistant smokes own both the Chromium profile and the workspace.
+const assistantSmoke = smokeMode === 'attachments' || smokeMode === 'verification' || smokeMode === 'recovery'
+const smokeProfile = assistantSmoke ? mkdtempSync(join(tmpdir(), 'vc2-assistant-profile-')) : null
+if (smokeProfile) {
+  app.setPath('userData', smokeProfile)
+  app.once('quit', () => rmSync(smokeProfile, { recursive: true, force: true }))
+}
 const isSmoke =
   smokeMode === '1' ||
   smokeMode === 'kitchen' ||
   smokeMode === 'gallery' ||
   smokeMode === 'instrument' ||
   smokeMode === 'modes' ||
+  assistantSmoke ||
   smokeMode === 'sessions' ||
   smokeMode === 'permissions' ||
   smokeMode === 'settings' ||
@@ -48,7 +57,7 @@ if (!hasSingleInstanceLock) {
 }
 
 const smokeRoute: string | undefined =
-  smokeMode === '1'
+  smokeMode === '1' || assistantSmoke
     ? 'empty'
     : smokeMode === 'kitchen'
       ? 'kitchen'
@@ -482,17 +491,28 @@ if (hasSingleInstanceLock) void app.whenReady().then(() => {
   // tests point VIBECODE2_STORE_DIR at a scratch folder so they never touch the real one;
   // a smoke that brings none gets a throwaway store under the temp dir.
   let storeDir = process.env.VIBECODE2_STORE_DIR ?? app.getPath('userData')
-  if (!process.env.VIBECODE2_STORE_DIR && isSmoke) {
-    smokeScratchStore = join(tmpdir(), `vibecode2-smoke-store-${process.pid}`)
+  if (smokeProfile) {
+    storeDir = join(smokeProfile, 'store')
+  } else if (!process.env.VIBECODE2_STORE_DIR && isSmoke) {
+    smokeScratchStore = mkdtempSync(join(tmpdir(), 'vibecode2-smoke-store-'))
     storeDir = smokeScratchStore
   }
   void ensureStoreDir(storeDir)
+  const chatFixture = { files: [] as string[], endpoint: '' }
+  // A script-driven chat must not discover models on the user's other servers
+  // or look up a provider credential. The settings gate has a separate mock key.
+  const mockEndpoint = assistantSmoke
+    ? () => chatFixture.endpoint
+    : smokeMode === 'sessions' || smokeMode === 'permissions' || smokeMode === 'parity'
+      ? () => process.env.VIBECODE2_SMOKE_URL ?? ''
+      : undefined
   engineIpc = registerEngineIpc({
     appPath: app.getAppPath(),
     clientVersion: app.getVersion(),
     storeDir,
     getWindow: () => BrowserWindow.getAllWindows()[0] ?? null,
     ...(smokeMode === 'modes' ? { onCommand: (command: EngineCommand) => smokeCommands.push(command) } : {}),
+    ...(mockEndpoint ? { mockEndpoint } : {}),
     sandboxEnabled: () => workspaceIpc?.sandboxEnabled() ?? true,
     allowCloudProviders: () => workspaceIpc?.allowCloudProviders() ?? false,
     mcpOAuth: {
@@ -509,6 +529,7 @@ if (hasSingleInstanceLock) void app.whenReady().then(() => {
   const smokePick = process.env.VIBECODE2_SMOKE_PICK
   workspaceIpc = registerWorkspaceIpc({
     storeDir,
+    ...(assistantSmoke ? { pickAttachments: () => chatFixture.files } : {}),
     getWindow: () => BrowserWindow.getAllWindows()[0] ?? null,
     ...(process.env.VIBECODE2_EXPORT_DIR ? { defaultExportDir: process.env.VIBECODE2_EXPORT_DIR } : {}),
     ...((smokeMode === 'sessions' || smokeMode === 'permissions' || smokeMode === 'settings' || smokeMode === 'browser') && smokePick
@@ -530,6 +551,10 @@ if (hasSingleInstanceLock) void app.whenReady().then(() => {
   const win = createWindow()
   if (isSmoke) {
     win.webContents.once('did-finish-load', () => {
+      if (assistantSmoke) {
+        void runAssistantSmoke(win, chatFixture, smokeMode, engineIpc?.interruptMockSessions)
+        return
+      }
       void (
         smokeMode === 'kitchen'
           ? runKitchenSmoke(win)

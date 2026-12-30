@@ -1,12 +1,13 @@
 // Minimal NDJSON client for the harness benchmark. Mirrors the test helper's wire shape
 // without importing TS path aliases, so the benchmark can run directly under Node.
 import { spawn } from 'node:child_process'
+import { isolatedEnvironment } from './evidence.mjs'
 
 export class BenchClient {
   constructor(binaryPath, env) {
     this.child = spawn(binaryPath, [], {
       stdio: ['pipe', 'pipe', 'pipe'],
-      ...(env ? { env: { ...process.env, ...env } } : {})
+      env: { ...isolatedEnvironment(env.VIBECODE2_ENGINE_HOME), ...env }
     })
     this.transcript = []
     this.queue = []
@@ -15,10 +16,8 @@ export class BenchClient {
     this.buffer = ''
     this.failure = undefined
     this.exitPromise = new Promise((resolve) => {
-      this.child.on('exit', (code, signal) => {
-        if (code !== 0 && code !== null) {
-          this.fail(new Error(`sidecar exited ${code} (${signal})\n${this.stderr}`), false)
-        }
+      this.child.on('close', (code, signal) => {
+        this.fail(new Error(`sidecar exited ${code} (${signal})\n${this.stderr}`))
         resolve(code)
       })
     })
@@ -44,6 +43,7 @@ export class BenchClient {
       this.stderr += chunk
     })
     this.child.on('error', (error) => this.fail(error))
+    this.child.stdin.on('error', (error) => this.fail(error))
   }
 
   onLine(message) {
@@ -58,10 +58,9 @@ export class BenchClient {
     waiter.resolve(message)
   }
 
-  fail(error, reject = true) {
+  fail(error) {
     if (this.failure) return
     this.failure = error
-    if (!reject) return
     for (const waiter of this.waiters.splice(0)) {
       clearTimeout(waiter.timer)
       waiter.reject(error)
@@ -93,10 +92,12 @@ export class BenchClient {
 
   async close(timeoutMs = 5_000) {
     this.child.stdin.end()
+    let timer
     const result = await Promise.race([
       this.exitPromise,
-      new Promise((resolve) => setTimeout(() => resolve('timeout'), timeoutMs))
+      new Promise((resolve) => { timer = setTimeout(() => resolve('timeout'), timeoutMs) })
     ])
+    clearTimeout(timer)
     if (result === 'timeout') {
       this.child.kill('SIGKILL')
       return null

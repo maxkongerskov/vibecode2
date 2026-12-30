@@ -98,7 +98,8 @@ struct PlannedBackend: InferenceBackend {
         var sampling = request.sampling
         sampling.maxTokens = min(sampling.maxTokens ?? plan.output, plan.output)
         return base.stream(request: ChatRequest(model: request.model, messages: selected.flatMap { groups[$0] },
-            tools: tools, sampling: sampling, streamID: request.streamID, thinking: request.thinking))
+            tools: tools, sampling: sampling, streamID: request.streamID, thinking: request.thinking,
+            promptCacheKey: request.promptCacheKey))
     }
 }
 

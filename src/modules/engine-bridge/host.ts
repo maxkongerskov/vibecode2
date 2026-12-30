@@ -48,6 +48,7 @@ export interface EngineStartResult {
   ok: boolean
   sessionId?: string
   thinkingSupported?: boolean
+  resumableTurnId?: string
   code?: string
   message?: string
 }
@@ -55,6 +56,7 @@ export interface EngineStartResult {
 export type EngineCommand = (
   | { type: 'user.message'; text: string; displayText?: string; images?: string[]; attachments?: UserAttachment[] }
   | { type: 'user.steer'; text: string }
+  | { type: 'turn.resume'; turnId: string }
   | { type: 'mode.set'; permission?: ExecutionMode; effort?: ThinkingEffort }
   | { type: 'model.set'; model?: ModelSpec; backend?: BackendConfig }
   | { type: 'approval.decision'; requestId: string; decision: ApprovalDecision }
@@ -65,7 +67,7 @@ export type EngineCommand = (
   | { type: 'settings.update'; settings: EngineSettings }
   | { type: 'context.compact'; focus?: string }
   | { type: 'checkpoint.list' }
-  | { type: 'checkpoint.restore'; turnId?: string }
+  | { type: 'checkpoint.restore'; turnId?: string; rewind?: boolean }
   | { type: 'jobs.list' }
   | { type: 'jobs.kill'; taskId: string }
   | { type: 'cancel' }
@@ -103,18 +105,25 @@ export interface EngineHostOptions {
 export class EngineHost {
   private channel: SidecarChannel | null = null
   private sessionId: string | null = null
+  private resumableTurnId: string | undefined
   private sandbox: SandboxRuntime | null = null
   private launchCleanup: (() => void) | null = null
   private pendingWorkdir: string | null = null
   private pendingMainCheckout: string | null = null
   private pendingSandbox: boolean | null = null
   private startChain: Promise<unknown> = Promise.resolve()
+  private pending = 0
+  private activeTurn = false
 
   constructor(private readonly options: EngineHostOptions) {}
 
   get hasSession(): boolean {
     return this.channel?.running === true && this.sessionId !== null
   }
+
+  get idle(): boolean { return this.pending === 0 && !this.activeTurn }
+
+  interruptForTest(): void { this.channel?.interruptForTest() }
 
   private releaseLaunch(): void {
     this.launchCleanup?.()
@@ -171,13 +180,18 @@ export class EngineHost {
       ...spawnOptions,
       clientName: this.options.clientName ?? 'VibeCode2',
       clientVersion: this.options.clientVersion,
-      onEvent: (message) => this.options.onEvent(message),
+      onEvent: (message) => {
+        if (this.channel !== channel) return
+        if (message.type === 'turn.started') this.activeTurn = true
+        if (message.type === 'turn.finished') this.activeTurn = false
+        this.options.onEvent(message)
+      },
       onExit: (info) => {
-        if (this.channel === channel) {
-          this.channel = null
-          this.sessionId = null
-          this.releaseLaunch()
-        }
+        if (this.channel !== channel) return
+        this.channel = null
+        this.sessionId = null
+        this.activeTurn = false
+        this.releaseSandbox()
         this.options.onExit?.(info)
       }
     })
@@ -187,21 +201,24 @@ export class EngineHost {
   }
 
   start(input: EngineStartInput): Promise<EngineStartResult> {
+    this.pending++
     const run = this.startChain.then(
       () => this.performStart(input),
       () => this.performStart(input)
     )
     this.startChain = run.then(() => undefined, () => undefined)
-    return run
+    return run.finally(() => { this.pending-- })
   }
 
   private async performStart(input: EngineStartInput): Promise<EngineStartResult> {
+    this.resumableTurnId = undefined
     this.pendingWorkdir = input.projectRoot
     this.pendingMainCheckout = input.mainCheckout ?? null
     this.pendingSandbox = input.sandbox ?? null
     if (this.channel?.running) {
-      if (this.sessionId) await this.command({ type: 'close' })
-      if (!this.channel?.running) this.channel = null
+      // Even a rejected session.start has a process with the previous launch
+      // profile. Always replace it before opening a different project.
+      await this.command({ type: 'close' })
     }
     const channel = this.ensureChannel()
     if (!this.channel || !channel.running) {
@@ -228,19 +245,37 @@ export class EngineHost {
       ...(input.engine !== undefined ? { engine: input.engine } : {}),
       ...(input.history !== undefined ? { history: input.history } : {})
     }))
-    if (!started.ok) return { ok: false, code: started.code, message: started.message }
-    if (started.reply.type !== 'session.started') {
-      return { ok: false, code: 'protocol', message: `session.start answered with ${started.reply.type}` }
+    if (!started.ok || started.reply.type !== 'session.started' || started.reply.sessionId !== input.sessionId) {
+      await channel.close()
+      if (this.channel === channel) {
+        this.channel = null
+        this.releaseSandbox()
+      }
+      if (!started.ok) return { ok: false, code: started.code, message: started.message }
+      return { ok: false, code: 'protocol', message: 'The engine did not open the requested session.' }
     }
     this.sessionId = input.sessionId
+    if (input.chatKey === input.sessionId && started.reply.sessionId === input.sessionId) {
+      this.resumableTurnId = started.reply.resumableTurnId
+    }
     return {
       ok: true,
       sessionId: started.reply.sessionId,
+      ...(this.resumableTurnId ? { resumableTurnId: this.resumableTurnId } : {}),
       thinkingSupported: started.reply.thinkingSupported
     }
   }
 
   async command(command: EngineCommand): Promise<EngineCommandResult> {
+    this.pending++
+    try {
+      return await this.performCommand(command)
+    } finally {
+      this.pending--
+    }
+  }
+
+  private async performCommand(command: EngineCommand): Promise<EngineCommandResult> {
     const channel = this.channel
     if (command.type === 'close') {
       if (!channel?.running) {
@@ -252,6 +287,7 @@ export class EngineHost {
         await channel.request((id) => ({ type: 'session.close', id, sessionId: this.sessionId as string }))
       }
       await channel.close()
+      this.activeTurn = false
       this.channel = null
       this.sessionId = null
       this.releaseSandbox()
@@ -261,9 +297,18 @@ export class EngineHost {
       return { ok: false, code: 'transport', message: 'No session is open' }
     }
     const sessionId = this.sessionId
+    if (command.type === 'turn.resume' && command.turnId !== this.resumableTurnId) {
+      return { ok: false, code: 'invalid_state', message: 'This chat has no matching recovery point.' }
+    }
+    // Consume before awaiting the reply, including a failed or ambiguous request.
+    if (['turn.resume', 'user.message', 'model.set', 'mode.set', 'permissions.set', 'settings.update',
+      'context.compact', 'checkpoint.restore'].includes(command.type)) this.resumableTurnId = undefined
     switch (command.type) {
+      case 'turn.resume': {
+        return this.requestTurn(channel, id => ({ type: 'turn.resume', id, sessionId, turnId: command.turnId }))
+      }
       case 'user.message': {
-        const result = await channel.request<TurnAcceptedReply>((id) => ({
+        return this.requestTurn(channel, (id) => ({
           type: 'user.message',
           id,
           sessionId,
@@ -274,11 +319,6 @@ export class EngineHost {
             ? { attachments: command.attachments }
             : {})
         }))
-        if (!result.ok) return { ok: false, code: result.code, message: result.message }
-        if (result.reply.type !== 'turn.accepted') {
-          return { ok: false, code: 'protocol', message: `user.message answered with ${result.reply.type}` }
-        }
-        return { ok: true, turnId: result.reply.turnId }
       }
       case 'user.steer': {
         const result = await channel.request((id) => ({
@@ -391,6 +431,7 @@ export class EngineHost {
           type: 'checkpoint.restore',
           id,
           sessionId,
+          ...(command.rewind ? { rewind: true } : {}),
           ...(command.turnId ? { turnId: command.turnId } : {})
         }))
         return ackResult(result)
@@ -416,6 +457,20 @@ export class EngineHost {
     }
   }
 
+  private async requestTurn(channel: SidecarChannel, build: Parameters<SidecarChannel['request']>[0]): Promise<EngineCommandResult> {
+    // Protect the interval between turn.accepted and turn.started. A short
+    // turn can even finish in the same stdout read as its acceptance.
+    if (this.activeTurn) return { ok: false, code: 'turn_active', message: 'A turn is already running.' }
+    this.activeTurn = true
+    const result = await channel.request<TurnAcceptedReply>(build)
+    if (!result.ok) {
+      if (this.channel === channel && result.code !== 'timeout' && result.code !== 'turn_active') this.activeTurn = false
+      return { ok: false, code: result.code, message: result.message }
+    }
+    if (result.reply.type !== 'turn.accepted') return { ok: false, code: 'protocol', message: 'The turn was not accepted.' }
+    return { ok: true, turnId: result.reply.turnId }
+  }
+
   /**
    * `GET /v1/models`. Main owns the API key: it resolves one from the backend kind and hands
    * it here, so no key ever comes back up through the bridge or the renderer.
@@ -425,6 +480,7 @@ export class EngineHost {
   }
 
   dispose(): void {
+    this.activeTurn = false
     this.channel?.kill()
     this.channel = null
     this.sessionId = null

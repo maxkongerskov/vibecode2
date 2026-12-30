@@ -339,6 +339,16 @@ describe('DeskController connect', () => {
     expect(controller.getSnapshot().error).toContain('engine stopped unexpectedly')
     controller.dispose()
   })
+
+  it('explains an idle pool release without inventing a failed turn', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM })
+    bridge.exit({ code: null, signal: null, reason: 'Idle session released' })
+    expect(controller.getSnapshot()).toMatchObject({ status: 'error', error: expect.stringContaining('idle') })
+    expect(controller.getSnapshot().transcript.blocks).toEqual([])
+    controller.dispose()
+  })
 })
 
 describe('DeskController modes', () => {
@@ -544,6 +554,31 @@ describe('DeskController turns', () => {
     })
     expect(controller.getSnapshot().queued).toBe('queued while away')
     expect(controller.getSnapshot().queue).toEqual([{ id: 'q-restored', text: 'queued while away', createdAt: 123 }])
+    controller.dispose()
+  })
+
+  it('keeps restored file content and image cards when a queued message is refused, then sends them once', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    const item = {
+      id: 'retry', createdAt: 10, text: 'Review\n\nFILE_DATA_321', displayText: 'Review',
+      images: ['/fixture/image.png'], attachments: [{ kind: 'file' as const, name: 'design.md' }, { kind: 'image' as const, name: 'image.png' }]
+    }
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true, restoreQueue: [item] })
+    const accept = bridge.commandResult
+    bridge.commandResult = () => ({ ok: false, message: 'Image missing' })
+    expect(await controller.steerQueued(item.id)).toEqual({ ok: false, error: 'Image missing' })
+    expect(controller.getSnapshot().queue).toEqual([item])
+    bridge.commandResult = () => { throw new Error('IPC disconnected') }
+    expect(await controller.steerQueued(item.id)).toMatchObject({ ok: false, error: expect.stringContaining('confirm delivery') })
+    expect(controller.getSnapshot().queue).toEqual([item])
+    bridge.commandResult = accept
+    expect(await controller.steerQueued(item.id)).toEqual({ ok: true })
+    expect(controller.getSnapshot().queue).toEqual([])
+    expect(bridge.ofType('user.message')).toHaveLength(3)
+    expect(bridge.ofType('user.message').at(-1)).toEqual({
+      type: 'user.message', text: item.text, displayText: item.displayText, images: item.images, attachments: item.attachments
+    })
     controller.dispose()
   })
 
@@ -773,6 +808,98 @@ describe('DeskController turns', () => {
 })
 
 describe('portable history', () => {
+  const interrupted = '622e45de-fdf8-465b-bd45-ea30d6b19fc4'
+  const chatKey = 'saved-chat'
+  const restoreBlocks = [
+    { kind: 'user', id: 'user-1', turnId: interrupted, content: 'Read the file.' },
+    { kind: 'assistant', id: 't1-a1', turnId: interrupted, content: 'Looking…', streaming: true }
+  ]
+
+  function recoverable() {
+    const bridge = Object.assign(new FakeBridge(), { chatKeyRouting: true })
+    bridge.startResult = ({ sessionId }) => ({ ok: true, sessionId, resumableTurnId: interrupted })
+    bridge.commandResult = () => ({ ok: true, turnId: 'new-turn' })
+    return { bridge, ctrl: new DeskController({ bridge, chatKey }) }
+  }
+
+  it('resumes only on a user action, keeps the chat identity and leaves saved follow-ups for review', async () => {
+    const { ctrl, bridge } = recoverable()
+    const queue = [{ id: 'q', text: 'Please follow up.', createdAt: 0 }]
+    await ctrl.connect({ projectRoot: PROJECT, backend: CUSTOM, restoreBlocks, restoreQueue: queue })
+    expect(bridge.starts[0]).toMatchObject({ chatKey, sessionId: chatKey })
+    expect(ctrl.getSnapshot().resumableTurnId).toBe(interrupted)
+    expect(ctrl.getSnapshot().transcript.blocks.at(-1)).toMatchObject({ kind: 'footer', reason: 'interrupted' })
+    expect(bridge.ofType('turn.resume')).toHaveLength(0)
+    expect(await Promise.all([ctrl.resumeInterrupted(), ctrl.resumeInterrupted()])).toEqual([true, false])
+    expect(bridge.ofType('turn.resume')).toEqual([{ type: 'turn.resume', chatKey, turnId: interrupted }])
+    bridge.emit(event('turn.started', { turnId: 'new-turn' }), event('turn.finished', { reason: 'stop' }))
+    expect(ctrl.getSnapshot().queue).toEqual(queue)
+    expect(bridge.ofType('user.message')).toHaveLength(0)
+    expect(ctrl.getSnapshot().transcript.blocks.filter(b => b.kind === 'user')).toHaveLength(1)
+    await ctrl.close()
+    expect(bridge.ofType('close')).toEqual([{ type: 'close', chatKey }])
+  })
+
+  it('seals a stopped tool, stream and all review controls across reconnect', async () => {
+    const { ctrl, bridge } = recoverable()
+    await ctrl.connect({ projectRoot: PROJECT, backend: CUSTOM })
+    bridge.emit(event('turn.started', { turnId: interrupted }), event('message.user', { id: 'u', content: 'Read it.' }),
+      event('text.delta', { text: 'Waiting…' }),
+      event('tool.started', { id: 'r1', name: 'run_shell', label: 'Running' }),
+      event('approval.requested', { id: 'a', toolName: 'run_shell', detail: 'ls', reason: 'run' }),
+      event('patch.requested', { id: 'p', path: 'test.txt', diff: '+hi', fileCount: 1 }),
+      event('question.asked', { id: 'q', question: 'Proceed?', options: ['Yes'] }))
+    bridge.exit({ code: null, signal: 'SIGKILL' })
+    expect(ctrl.getSnapshot()).toMatchObject({ status: 'error', transcript: { running: false }, instrument: { phase: 'interrupted' } })
+    bridge.startResult = ({ sessionId }) => ({ ok: true, sessionId })
+    await ctrl.connect({ projectRoot: PROJECT, backend: CUSTOM, preserveTranscript: true })
+    expect(bridge.starts.map(s => s.sessionId)).toEqual([chatKey, chatKey])
+    const blocks = ctrl.getSnapshot().transcript.blocks
+    expect(blocks.find(b => b.kind === 'assistant')).toMatchObject({ streaming: false })
+    expect(blocks.filter(b => 'expired' in b && b.expired)).toHaveLength(3)
+    expect(blocks.find(b => b.id === 'tool-r1')).toMatchObject({ kind: 'info', message: expect.stringContaining('No result') })
+    expect(await ctrl.approve('a', 'once')).toBe(false)
+    expect(await ctrl.approvePatch('p', 'acceptAll')).toBe(false)
+    await ctrl.answer('q', 'Yes')
+    expect(await ctrl.resumeInterrupted()).toBe(false)
+    expect(bridge.commands.every(c => c.type === 'capabilities.inspect')).toBe(true)
+    bridge.emit(event('turn.started', { turnId: 'new' }), event('tool.started', { id: 'r1', name: 'read_file', label: 'Reading' }))
+    expect(ctrl.getSnapshot().transcript.blocks.at(-1)).toMatchObject({ kind: 'tool', name: 'read_file', turnId: 'new' })
+    ctrl.dispose()
+  })
+
+  it('never replays a complete or mismatched chat and withdraws recovery when its authority changes', async () => {
+    for (const changes of [
+      { backend: { kind: 'openai' as const } }, { sandbox: false }, { restoreBlocks: [] },
+      { restoreBlocks: restoreBlocks.map(b => ({ ...b, turnId: 'other' })) },
+      { restoreBlocks: [...restoreBlocks, { kind: 'footer', turnId: interrupted, id: 't1-footer', reason: 'cancelled' }] }
+    ]) {
+      const { ctrl, bridge } = recoverable()
+      await ctrl.connect({ projectRoot: PROJECT, backend: CUSTOM, restoreBlocks, ...changes })
+      expect(await ctrl.resumeInterrupted()).toBe(false)
+      expect(bridge.ofType('turn.resume')).toHaveLength(0)
+      ctrl.dispose()
+    }
+    const { ctrl } = recoverable()
+    await ctrl.connect({ projectRoot: PROJECT, backend: CUSTOM, restoreBlocks })
+    await ctrl.setRules([{ kind: 'deny', tool: 'run_shell' }])
+    expect(await ctrl.resumeInterrupted()).toBe(false)
+    ctrl.dispose()
+  })
+
+  it('keeps prior evidence visible if the checkpoint changes between launch and click', async () => {
+    const { ctrl, bridge } = recoverable()
+    await ctrl.connect({ projectRoot: PROJECT, backend: CUSTOM, restoreBlocks })
+    bridge.commandResult = () => ({ ok: false, code: 'invalid_state' })
+    expect(await ctrl.resumeInterrupted()).toBe(false)
+    expect(await ctrl.resumeInterrupted()).toBe(false)
+    expect(ctrl.getSnapshot().lastError).toContain('Check the chat')
+    expect(bridge.ofType('turn.resume')).toHaveLength(1)
+    expect(bridge.ofType('user.message')).toHaveLength(0)
+    expect(ctrl.getSnapshot().transcript.blocks[0]).toMatchObject(restoreBlocks[0])
+    ctrl.dispose()
+  })
+
   it('keeps the latest history and modes through local → cloud → local without an intervening turn', async () => {
     const bridge = new FakeBridge()
     const ctrl = makeController(bridge)
@@ -993,12 +1120,23 @@ describe('thinking capability enrichment', () => {
 })
 
 describe('phase 3/4 user model overrides', () => {
+  it('preserves a server limit through model selection and uses the saved value for an unknown window', () => {
+    const [runtime, missing] = enrichModels([
+      { id: 'runtime', contextLength: 8192, profile: { contextLength: 8192 } },
+      { id: 'missing' }
+    ], { modelContext: { runtime: 131_072, missing: 16_384 } })
+    expect(modelSpec(runtime).contextLength).toBe(8192)
+    expect(runtime.profile?.contextLength).toBe(8192)
+    expect(modelSpec(missing).contextLength).toBe(16_384)
+  })
+
   it('applies context and compatibility overrides to the session model and probe cache metadata', async () => {
     const models = enrichModels(
       [
         {
           id: 'qwen3-8b',
           contextLength: 40_960,
+          contextFromCatalog: true,
           family: 'qwen',
           supportsThinking: true,
           profile: { family: 'qwen', contextLength: 40_960, maxOutputTokens: 8192 }

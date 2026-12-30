@@ -24,7 +24,7 @@ import type {
   ThinkingEffort,
   UserAttachment
 } from '@modules/protocol'
-import { kindOf } from '@modules/protocol'
+import { isCloudBackendKind, kindOf } from '@modules/protocol'
 import {
   applyInstrumentEvent,
   beginSend,
@@ -98,6 +98,8 @@ export interface DeskState {
   /** Why the session could not open, or why the engine stopped. */
   error: string | null
   sessionId: string | null
+  /** An interrupted turn independently identified by the saved chat and the sidecar. */
+  resumableTurnId: string | null
   projectRoot: string
   /** Key for per-project mode memory: the bound project folder, not a session worktree. */
   modesKey: string
@@ -199,6 +201,7 @@ export function initialDeskState(): DeskState {
     status: 'idle',
     error: null,
     sessionId: null,
+    resumableTurnId: null,
     projectRoot: '',
     modesKey: '',
     backend: null,
@@ -316,7 +319,9 @@ export function enrichModels(
   } = {}
 ): DeskModel[] {
   return models.map((model) => {
-    const contextOverride = overrides.modelContext?.[model.id]
+    const contextOverride = model.contextLength === undefined || model.contextFromCatalog
+      ? overrides.modelContext?.[model.id]
+      : undefined
     const compatOverride = overrides.modelCompatibility?.[model.id]
     const profile =
       contextOverride !== undefined || compatOverride !== undefined
@@ -331,6 +336,7 @@ export function enrichModels(
       ...(contextOverride !== undefined ? { contextLength: contextOverride } : {}),
       ...(profile !== undefined ? { profile } : {})
     }
+    if (contextOverride !== undefined) delete next.contextFromCatalog
     return { ...next, thinking: detectThinkingForModel({ ...next, reasoning: next.profile?.reasoning }) }
   })
 }
@@ -403,6 +409,7 @@ export class DeskController {
   private readonly routeByKey: boolean
   private attached = false
   private connectEpoch = 0
+  private resuming = false
   private unsubscribers: Array<() => void> = []
   private commandChain: Promise<void> = Promise.resolve()
   private connectKey: string | null = null
@@ -417,7 +424,9 @@ export class DeskController {
     this.bridge = options.bridge === undefined ? windowBridge() : options.bridge
     this.storage = options.storage ?? null
     this.now = options.now ?? (() => Date.now())
-    this.makeSessionId = options.sessionId ?? newSessionId
+    // A workspace chat keeps its engine identity across process restarts. The
+    // connection generation still changes, e.g. while reading a dropped file.
+    this.makeSessionId = options.sessionId ?? (options.chatKey ? () => this.chatKey : newSessionId)
     this.makeMessageId =
       options.messageId ??
       (() => `q-${globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`}`)
@@ -448,6 +457,8 @@ export class DeskController {
   }
 
   getSnapshot = (): DeskState => this.state
+
+  get connectionGeneration(): number { return this.connectEpoch }
 
   private set(patch: Partial<DeskState>): void {
     this.state = { ...this.state, ...patch }
@@ -485,6 +496,7 @@ export class DeskController {
   dispose(): void {
     this.deferredSwitch?.resolve(false)
     this.deferredSwitch = undefined
+    for (const waiter of this.decisionWaiters.values()) waiter.resolve(false)
     for (const unsubscribe of this.unsubscribers) unsubscribe()
     this.unsubscribers = []
     this.attached = false
@@ -494,7 +506,7 @@ export class DeskController {
   async close(): Promise<void> {
     await this.enqueue(async () => {
       if (this.bridge && this.state.status === 'ready') {
-        await this.bridge.command({ type: 'close' })
+        await this.command({ type: 'close' })
       }
     })
     this.dispose()
@@ -503,6 +515,7 @@ export class DeskController {
     this.set({
       status: 'idle',
       sessionId: null,
+      resumableTurnId: null,
       queued: null,
       queue: [],
       pendingSteer: null,
@@ -513,6 +526,8 @@ export class DeskController {
 
   private async command(command: DeskCommand): Promise<DeskCommandResult> {
     if (!this.bridge) return { ok: false, code: 'transport', message: 'No engine bridge' }
+    if (this.state.resumableTurnId && ['user.message', 'model.set', 'mode.set', 'permissions.set',
+      'settings.update', 'context.compact', 'checkpoint.restore'].includes(command.type)) this.set({ resumableTurnId: null })
     const wire = this.routeByKey ? ({ ...command, chatKey: this.chatKey } as DeskCommand) : command
     return this.bridge.command(wire)
   }
@@ -581,6 +596,7 @@ export class DeskController {
     const bridge = this.bridge
     if (!bridge) return false
     const epoch = ++this.connectEpoch
+    this.resuming = false
     this.modelOverrides = {
       ...(input.modelContext ? { modelContext: input.modelContext } : {}),
       ...(input.modelCompatibility ? { modelCompatibility: input.modelCompatibility } : {})
@@ -606,6 +622,7 @@ export class DeskController {
       status: 'connecting',
       error: null,
       sessionId: null,
+      resumableTurnId: null,
       projectRoot: input.projectRoot,
       modesKey,
       backend: input.backend,
@@ -693,10 +710,16 @@ export class DeskController {
     // (Studio can be slow while a model loads or is busy generating). Never show "Unreachable"
     // or "Model None" for a working session — keep the selected model in the list and mark the
     // connection ok once the engine is actually up.
+    const last = restored.blocks.at(-1)
+    const resumableTurnId = this.routeByKey && this.chatKey === sessionId && started.sessionId === sessionId &&
+      !isCloudBackendKind(resolvedBackend.kind) && input.sandbox !== false && last?.kind === 'footer' &&
+      last.reason === 'interrupted' && last.turnId === started.resumableTurnId &&
+      restored.blocks.some(b => b.turnId === last.turnId && b.kind === 'user') ? last.turnId : null
     this.set({
       status: 'ready',
       error: null,
       sessionId: started.sessionId ?? sessionId,
+      resumableTurnId,
       models: models.length > 0 ? models : [model],
       connection: probe.ok ? this.state.connection : { state: 'ok' },
       activeModelId: model.id,
@@ -804,6 +827,25 @@ export class DeskController {
 
   /* ── Turns ─────────────────────────────────────────────────────────────────── */
 
+  /** A button click is the only way to enter recovery. Never resend the prompt. */
+  async resumeInterrupted(): Promise<boolean> {
+    const { resumableTurnId, instrument, status, contextCompacting, transcript } = this.state
+    if (!resumableTurnId || status !== 'ready' || isInstrumentActive(instrument) || transcript.running || contextCompacting) return false
+    const epoch = this.connectEpoch
+    this.resuming = true
+    this.set({ resumableTurnId: null, instrument: beginSend(instrument, this.now()), lastError: null })
+    const result = await this.command({ type: 'turn.resume', turnId: resumableTurnId })
+      .catch((): DeskCommandResult => ({ ok: false, code: 'transport' }))
+    if (epoch !== this.connectEpoch || this.state.status !== 'ready') return false
+    if (result.ok && result.turnId) return true
+    this.resuming = false
+    const message = 'Could not confirm recovery. Check the chat and changed files before continuing.'
+    this.set({ lastError: message, instrument: applyInstrumentEvent(this.state.instrument,
+      { type: 'turn.error', description: message }, this.now()) })
+    this.resumeSwitch(false)
+    return false
+  }
+
   async send(
     text: string,
     options: { displayText?: string; images?: string[]; attachments?: UserAttachment[] } = {}
@@ -811,11 +853,16 @@ export class DeskController {
     const trimmed = text.trim()
     if (!trimmed) return { ok: false, error: 'Nothing to send' }
     if (!this.bridge || this.state.status !== 'ready') return { ok: false, error: 'No session is open' }
+    if (options.displayText && options.displayText.length > 20_000) {
+      return { ok: false, error: 'Shorten the message to 20,000 characters when attaching context.' }
+    }
     const attachments =
       options.attachments && options.attachments.length > 0
         ? options.attachments.map((entry) => ({ ...entry }))
         : undefined
     if (isInstrumentActive(this.state.instrument)) {
+      if (trimmed.length > 64_000) return { ok: false, error: 'This message is too long to queue. Shorten it or wait for the turn to finish.' }
+      if (this.state.queue.length >= 50) return { ok: false, error: 'The queue is full. Wait for a turn to finish or remove a queued message.' }
       const item: QueuedMessage = {
         id: this.makeMessageId(),
         text: trimmed,
@@ -836,6 +883,8 @@ export class DeskController {
       ...(options.displayText ? { displayText: options.displayText } : {}),
       ...(options.images && options.images.length > 0 ? { images: options.images } : {}),
       ...(attachments ? { attachments } : {})
+    }).catch((): DeskCommandResult => {
+      return { ok: false, code: 'transport', message: 'Could not confirm delivery. Check the chat before sending again.' }
     })
     if (!result.ok) {
       const message = result.message ?? result.code ?? 'Could not send the message'
@@ -896,15 +945,7 @@ export class DeskController {
     if (index < 0) return { ok: false, error: 'Nothing is queued' }
     const item = queue[index]!
     if (!this.bridge || this.state.status !== 'ready') return { ok: false, error: 'No session is open' }
-    if (!isInstrumentActive(this.state.instrument)) {
-      const rest = queue.filter((_, position) => position !== index)
-      this.set({ queue: rest, queued: rest[0]?.text ?? null })
-      return this.send(item.text, {
-        ...(item.displayText ? { displayText: item.displayText } : {}),
-        ...(item.images && item.images.length > 0 ? { images: item.images } : {}),
-        ...(item.attachments && item.attachments.length > 0 ? { attachments: item.attachments } : {})
-      })
-    }
+    if (!isInstrumentActive(this.state.instrument)) return this.sendQueued(item)
     if (this.state.interrupting) return { ok: true }
     const previousQueue = queue
     const reordered = index === 0 ? queue : [item, ...queue.filter((_, position) => position !== index)]
@@ -961,7 +1002,8 @@ export class DeskController {
   async approve(requestId: string, decision: ApprovalDecision): Promise<boolean> {
     if (!this.bridge || this.state.status !== 'ready') return false
     const request = this.approvalRequest(requestId)
-    if (request && (decision === 'deny' || decision === 'never')) {
+    if (!request || request.expired || request.decision || request.turnId !== this.state.transcript.activeTurnId) return false
+    if (decision === 'deny' || decision === 'never') {
       this.recordBlocked(blockedFromApproval(request, decision))
     }
     this.set({ transcript: decideApproval(this.state.transcript, requestId, decision) })
@@ -987,6 +1029,8 @@ export class DeskController {
 
   async answer(questionId: string, answer: string): Promise<void> {
     if (!this.bridge || this.state.status !== 'ready') return
+    if (!this.state.transcript.blocks.some(b => b.kind === 'question' && !b.expired && b.answer === undefined &&
+      b.questionId === questionId && b.turnId === this.state.transcript.activeTurnId)) return
     this.set({ transcript: answerQuestion(this.state.transcript, questionId, answer) })
     const result = await this.command({ type: 'question.answer', requestId: questionId, answer })
     if (!result.ok) this.set({ lastError: result.message ?? result.code ?? 'Could not send the answer' })
@@ -1101,8 +1145,9 @@ export class DeskController {
   async approvePatch(requestId: string, decision: PatchDecision): Promise<boolean> {
     if (!this.bridge || this.state.status !== 'ready') return false
     const pending = this.pendingPatch(requestId)
+    if (!pending || pending.expired || pending.decision || pending.turnId !== this.state.transcript.activeTurnId) return false
     this.set({ transcript: decidePatch(this.state.transcript, requestId, decision) })
-    if (decision === 'rejectAll' && pending) this.recordBlocked(blockedFromPatch(pending.path))
+    if (decision === 'rejectAll') this.recordBlocked(blockedFromPatch(pending.path))
     const result = await this.command({ type: 'patch.decision', requestId, decision })
     if (!result.ok) {
       this.set({ lastError: result.message ?? result.code ?? 'Could not send the patch decision' })
@@ -1183,35 +1228,36 @@ export class DeskController {
     )
   }
 
-  private resumeSwitch(): boolean {
+  private resumeSwitch(drain = true): boolean {
     const pending = this.deferredSwitch
     if (!pending) return false
     this.deferredSwitch = undefined
     const input = { ...pending.input, history: this.state.engineHistory ?? pending.input.history }
     void this.connect(input).then(ok => {
       pending.resolve(ok)
-      if (ok) this.drainQueue()
+      if (ok && drain) this.drainQueue()
     }, () => pending.resolve(false))
     return true
   }
 
   private drainQueue(): void {
-    const [next, ...rest] = this.state.queue
+    const [next] = this.state.queue
     if (!next || this.state.status !== 'ready' || isInstrumentActive(this.state.instrument)) return
-    this.set({ queue: rest, queued: rest[0]?.text ?? null })
-    void this.send(next.text, {
-      ...(next.displayText ? { displayText: next.displayText } : {}),
-      ...(next.images && next.images.length > 0 ? { images: next.images } : {}),
-      ...(next.attachments && next.attachments.length > 0 ? { attachments: next.attachments } : {})
-    }).then((result) => {
-      if (!result.ok) {
-        this.set({
-          queue: [next, ...this.state.queue],
-          queued: next.text,
-          lastError: result.error ?? 'Could not send the queued follow-up'
-        })
-      }
-    })
+    void this.sendQueued(next)
+  }
+
+  private async sendQueued(item: QueuedMessage): Promise<DeskSendResult> {
+    const epoch = this.connectEpoch
+    this.removeQueued(item.id)
+    const result = await this.send(item.text, item)
+    if (!result.ok && this.connectEpoch === epoch) {
+      this.set({
+        queue: [item, ...this.state.queue],
+        queued: item.text,
+        lastError: result.error ?? 'Could not send the queued follow-up'
+      })
+    }
+    return result
   }
 
   /* ── Engine callbacks ──────────────────────────────────────────────────────── */
@@ -1260,7 +1306,11 @@ export class DeskController {
     if (event.type === 'turn.finished' || event.type === 'turn.error') {
       if (this.state.interrupting) this.set({ interrupting: false })
     }
-    if (event.type === 'turn.finished' && !this.resumeSwitch()) this.drainQueue()
+    if (event.type === 'turn.finished') {
+      const drain = !this.resuming
+      this.resuming = false
+      if (!this.resumeSwitch(drain) && drain) this.drainQueue()
+    }
   }
 
   /** A pending steer clears once its user message arrives (matched by text) or the turn ends. */
@@ -1289,10 +1339,21 @@ export class DeskController {
     this.deferredSwitch?.resolve(false)
     this.deferredSwitch = undefined
     if (this.state.status !== 'ready') return
+    for (const waiter of this.decisionWaiters.values()) waiter.resolve(false)
+    this.resuming = false
+    const { transcript, instrument } = this.state
+    const stamp = this.now()
+    const boundary: EventMessage = { type: 'turn.finished', reason: instrument.cancelRequested ? 'cancelled' : 'interrupted' }
     const detail = info.reason ?? `code ${info.code ?? 'null'}${info.signal ? `, signal ${info.signal}` : ''}`
     this.set({
       status: 'error',
-      error: `The engine stopped unexpectedly (${detail})`,
+      error: info.reason === 'Idle session released'
+        ? 'This chat was idle, so its connection was closed. Reconnect to continue.'
+        : `The engine stopped unexpectedly (${detail})`,
+      transcript: transcript.running ? applyEvent(transcript, boundary, stamp) : transcript,
+      instrument: transcript.running || isInstrumentActive(instrument) ? applyInstrumentEvent(instrument, boundary, stamp) : instrument,
+      resumableTurnId: null,
+      contextCompacting: false,
       pendingSteers: [],
       pendingSteer: null,
       interrupting: false

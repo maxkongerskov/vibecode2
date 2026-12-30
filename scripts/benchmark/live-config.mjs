@@ -146,6 +146,9 @@ export function parseLiveConfig({ args = [], env = {} } = {}) {
   if (parsedURL.protocol !== 'http:' && parsedURL.protocol !== 'https:') {
     return { ok: false, live: true, error: 'live base URL must use http or https' }
   }
+  if (parsedURL.username || parsedURL.password || parsedURL.search || parsedURL.hash) {
+    return { ok: false, live: true, error: 'use a base URL without credentials, query or fragment and supply credentials via --api-key-env' }
+  }
   if (!rawModel) {
     return { ok: false, live: true, error: `live mode needs --model or ${LIVE_ENV.model}` }
   }
@@ -161,6 +164,9 @@ export function parseLiveConfig({ args = [], env = {} } = {}) {
 
   const timeout = parsePositiveNumber(rawTimeout, 'timeout-ms')
   if (!timeout.ok) return { ok: false, live: true, error: timeout.error }
+  if (timeout.value !== null && (!Number.isInteger(timeout.value) || timeout.value > 2_147_483_647)) {
+    return { ok: false, live: true, error: 'timeout-ms must be an integer between 1 and 2147483647' }
+  }
   const context = parsePositiveNumber(rawContext, 'context-length')
   if (!context.ok) return { ok: false, live: true, error: context.error }
   if (context.value !== null && !Number.isInteger(context.value)) {
@@ -186,7 +192,7 @@ export function parseLiveConfig({ args = [], env = {} } = {}) {
   return {
     ok: true,
     live: true,
-    baseURL: rawBaseURL,
+    baseURL: publicBaseURL(rawBaseURL),
     model: rawModel,
     backendKind,
     apiKeyEnv,

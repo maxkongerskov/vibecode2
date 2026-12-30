@@ -91,6 +91,34 @@
   font-size: 12px;
 }
 
+.vc-desk__recovery {
+  flex: none;
+  color: var(--vc-ink);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 760px;
+  width: calc(100% - 2 * var(--vc-space-6));
+  margin: var(--vc-space-4) auto 0;
+  overflow-wrap: anywhere;
+}
+
+.vc-desk__recovery button {
+  background: transparent;
+  color: var(--vc-ink);
+  border: var(--vc-hairline-width) solid currentColor;
+  border-radius: var(--vc-radius-control);
+  padding: 5px 10px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.vc-desk__recovery button:hover { background: color-mix(in srgb, var(--vc-ink) 8%, transparent); }
+.vc-desk__recovery button:disabled { opacity: 0.6; cursor: default; }
+
 /* Keep the trust hint in the DOM for probes, but out of the visual hierarchy —
    the composer mirrors Claude Desktop's quiet dock. */
 .vc-desk__hint {

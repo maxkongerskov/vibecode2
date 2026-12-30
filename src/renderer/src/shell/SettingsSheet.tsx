@@ -551,9 +551,8 @@ export function SettingsSheet({
         return (
           <>
             <p className="vc-engine__note">
-              The instrument only shows a context window you have vouched for.
-              Fill one in when you know what the model was trained with — the
-              desk never guesses a window to make a number appear.
+              The model server sets the context window. If it doesn’t report one,
+              the desk uses your saved value first, then the model catalog.
             </p>
             {probe?.stale ? (
               <p className="vc-settings__note" data-testid="probe-stale">

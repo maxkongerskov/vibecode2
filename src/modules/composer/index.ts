@@ -3,6 +3,7 @@
 // with capability summaries, and the Think / Verbose / Focus / Permission mode chips.
 
 import './composer.css'
+export { attachmentInput, attachmentTiles } from './attachments'
 
 export {
   BUILTIN_COMMANDS,

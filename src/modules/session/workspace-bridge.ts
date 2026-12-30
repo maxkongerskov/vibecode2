@@ -3,6 +3,7 @@
 // operations. Structural contract only — main code is never imported here, so tests
 // inject a fake bridge and the renderer degrades cleanly outside Electron.
 import type {
+  AttachmentResult,
   Automation,
   BackendConfig,
   BrowserSettings,
@@ -347,12 +348,6 @@ export interface WorkspaceSearchResult {
   turnId?: string
 }
 
-export interface WorkspaceAttachment {
-  path: string
-  name: string
-  kind?: 'image' | 'folder'
-}
-
 export interface WorkspaceContextExpansion {
   ok: boolean
   label: string
@@ -399,7 +394,8 @@ export interface WorkspaceBridge {
   listFiles?(root: string): Promise<string[]>
   expandContext?(root: string, ref: string): Promise<WorkspaceContextExpansion>
   expandDroppedFolder?(path: string): Promise<WorkspaceContextExpansion>
-  pickAttachments?(root: string): Promise<WorkspaceAttachment[]>
+  pickAttachments?(root: string): Promise<AttachmentResult[]>
+  attachFile?(root: string, file: File): Promise<AttachmentResult>
   readDoc?(root: string, kind: ProjectDocKind): Promise<ProjectDoc>
   writeDoc?(root: string, kind: ProjectDocKind, content: string): Promise<ProjectDoc>
   search?(query: string): Promise<WorkspaceSearchResult[]>

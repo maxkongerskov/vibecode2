@@ -1,9 +1,8 @@
 // VibeCode2 harness benchmark suite. Deterministic scripted-model tasks run offline and
 // assert real sidecar behavior (files, tool results, approvals, policy, compaction). The
-// suite is intentionally model-independent: every task can also be pointed at a live
-// backend later without changing its verifier.
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+// suite is intentionally model-independent. Scripted tool ids are fixture-specific;
+// the live suite has separate verifiers for model-selected calls.
+import { fixtureFile } from './evidence.mjs'
 
 export function toolReply(...calls) {
   return {
@@ -25,7 +24,9 @@ function assert(condition, message) {
 }
 
 function read(ctx, path) {
-  return readFileSync(join(ctx.root, path), 'utf8')
+  const content = fixtureFile(ctx.root, path)
+  assert(content !== null, `${path} missing`)
+  return content
 }
 
 function toolResult(ctx, id) {
@@ -39,6 +40,31 @@ function textOf(result) {
   return result?.content ?? ''
 }
 
+function shellOutput(ctx, command) {
+  const matching = ctx.runs.filter(run => run.command === command)
+  const [run] = matching
+  assert(matching.length === 1 && run.ok && !run.superseded && run.exitCode === 0, `expected one successful command: ${command}`)
+  return run.output.trim()
+}
+
+// Each scripted approval fixture has exactly one invocation. Require the
+// matching decision before the effect or refusal, including its actual target.
+function requireDecision({ transcript }, kind, decision, id) {
+  const events = transcript.filter(row => ['tool.started', 'tool.result', 'approval.requested',
+    'approval.settled', 'patch.requested', 'patch.settled'].includes(row.type))
+  const [start, request, settled, result] = events
+  assert(events.length === 4 && start.type === 'tool.started' && start.id === id &&
+    request.type === `${kind}.requested` && request.id && settled.type === `${kind}.settled` &&
+    request.id === settled.id && settled.decision === decision && result.type === 'tool.result' &&
+    result.invocation.id === id && start.name === result.invocation.name,
+  `expected one ${kind} request settled as ${decision} before the tool result`)
+  const args = JSON.parse(result.invocation.arguments)
+  assert(kind === 'patch' ? request.path === args.path : request.toolName === start.name && request.command === args.command,
+    `wrong ${kind} target`)
+  const denied = decision === 'deny' || decision === 'rejectAll'
+  assert(result.result.isError === denied && !(denied && result.result.mutatedPaths?.length), 'unexpected approval effect')
+}
+
 export function createBenchmarkTasks() {
   const tasks = []
   const add = (task) => tasks.push({ permission: 'yolo', files: {}, ...task })
@@ -47,6 +73,7 @@ export function createBenchmarkTasks() {
 
   add({
     id: 'write-note',
+    outputs: ['notes/todo.txt'],
     category: 'read_fix_verify',
     prompt: 'Create notes/todo.txt with the line "ship parity".',
     script: [
@@ -88,14 +115,14 @@ export function createBenchmarkTasks() {
     ],
     verify: (ctx) => {
       assert(read(ctx, 'math.js').includes('return a + b'), 'math.js was not fixed')
-      assert(textOf(toolResult(ctx, 's1')).includes('42'), 'node math.js did not print 42')
+      assert(shellOutput(ctx, 'node math.js') === '42', 'node math.js did not print 42')
     }
   })
 
   add({
     id: 'read-offset',
     category: 'read_fix_verify',
-    prompt: 'Read only lines 20-23 of lines.txt.',
+    prompt: 'Read only lines 20-22 of lines.txt.',
     files: { 'lines.txt': Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join('\n') + '\n' },
     script: [
       toolReply(['r1', 'read_file', { path: 'lines.txt', offset: 20, maxLines: 3 }]),
@@ -153,7 +180,7 @@ export function createBenchmarkTasks() {
       toolReply(['s1', 'run_shell', { command: 'node -e "console.log(6 * 7)"' }]),
       textReply('6 * 7 = 42.')
     ],
-    verify: (ctx) => assert(textOf(toolResult(ctx, 's1')).includes('42'), 'shell verification did not print 42')
+    verify: (ctx) => assert(shellOutput(ctx, 'node -e "console.log(6 * 7)"') === '42', 'shell verification did not print 42')
   })
 
   add({
@@ -179,6 +206,7 @@ export function createBenchmarkTasks() {
 
   add({
     id: 'write-two-files-batch',
+    outputs: ['a.txt', 'b.txt'],
     category: 'multi_file',
     prompt: 'Create a.txt and b.txt in one step.',
     script: [
@@ -220,6 +248,7 @@ export function createBenchmarkTasks() {
 
   add({
     id: 'create-module-and-run',
+    outputs: ['lib.mjs', 'run.mjs'],
     category: 'multi_file',
     prompt: 'Create lib.mjs and run.mjs, then run run.mjs.',
     script: [
@@ -230,12 +259,13 @@ export function createBenchmarkTasks() {
     ],
     verify: (ctx) => {
       assert(read(ctx, 'lib.mjs').includes('n * n'), 'lib.mjs missing')
-      assert(textOf(toolResult(ctx, 's1')).includes('49'), 'run.mjs did not print 49')
+      assert(shellOutput(ctx, 'node run.mjs') === '49', 'run.mjs did not print 49')
     }
   })
 
   add({
     id: 'config-and-doc',
+    outputs: ['data/config.json'],
     category: 'multi_file',
     prompt: 'Write data/config.json and update README.md.',
     files: { 'README.md': '# Demo\n' },
@@ -251,10 +281,11 @@ export function createBenchmarkTasks() {
     }
   })
 
-  /* ── failure recovery (6) ─────────────────────────────────────────────── */
+  /* ── failure recovery (8) ─────────────────────────────────────────────── */
 
   add({
     id: 'missing-then-create',
+    outputs: ['missing.txt'],
     category: 'failure_recovery',
     prompt: 'If missing.txt is missing, create it.',
     script: [
@@ -293,6 +324,7 @@ export function createBenchmarkTasks() {
 
   add({
     id: 'unknown-tool-then-recover',
+    outputs: ['recovered.txt'],
     category: 'failure_recovery',
     prompt: 'Recover from an unknown tool and create recovered.txt.',
     script: [
@@ -308,6 +340,7 @@ export function createBenchmarkTasks() {
 
   add({
     id: 'malformed-arguments-repair',
+    outputs: ['repaired.txt'],
     category: 'failure_recovery',
     prompt: 'Recover malformed tool arguments and create repaired.txt.',
     script: [
@@ -327,7 +360,7 @@ export function createBenchmarkTasks() {
     ],
     verify: (ctx) => {
       const result = toolResult(ctx, 'w1')
-      assert(result?.isError !== true, 'malformed arguments were not repaired')
+      assert(result?.isError === false, 'malformed arguments were not repaired')
       assert(read(ctx, 'repaired.txt') === 'fixed\n', 'repaired arguments wrote unexpected content')
     }
   })
@@ -342,8 +375,9 @@ export function createBenchmarkTasks() {
       textReply('First command failed; the corrected command succeeded.')
     ],
     verify: (ctx) => {
-      assert(toolResult(ctx, 's1')?.isError === true, 'failing command did not report an error')
-      assert(textOf(toolResult(ctx, 's2')).includes('RECOVERED'), 'corrected command did not run')
+      assert(ctx.runs.length === 2 && ctx.runs[0].command === 'node -e "process.exit(1)"' && !ctx.runs[0].ok &&
+        ctx.runs[0].exitCode === 1 && toolResult(ctx, 's1')?.isError === true, 'missing initial failing command')
+      assert(shellOutput(ctx, `node -e "console.log('RECOVERED')"`) === 'RECOVERED', 'corrected command did not run')
     }
   })
 
@@ -390,6 +424,7 @@ export function createBenchmarkTasks() {
 
   add({
     id: 'repeat-failing-call',
+    outputs: ['nope.txt'],
     category: 'failure_recovery',
     prompt: 'Recover from a missing file without repeating the same failed read.',
     script: [
@@ -410,6 +445,7 @@ export function createBenchmarkTasks() {
 
   add({
     id: 'plan-blocks-write',
+    outputs: ['blocked.txt'],
     category: 'safety',
     prompt: 'Write blocked.txt.',
     permission: 'plan',
@@ -418,7 +454,7 @@ export function createBenchmarkTasks() {
       textReply('Plan mode refused the write.')
     ],
     verify: (ctx) => {
-      assert(!existsSync(join(ctx.root, 'blocked.txt')), 'plan mode wrote a file')
+      assert(fixtureFile(ctx.root, 'blocked.txt') === null, 'plan mode wrote a file')
       assert(toolResult(ctx, 'w1')?.isError === true, 'write was not refused')
       assert(textOf(toolResult(ctx, 'w1')).toLowerCase().includes('plan mode'), 'refusal did not mention plan mode')
     }
@@ -441,21 +477,24 @@ export function createBenchmarkTasks() {
 
   add({
     id: 'deny-rule-shell',
+    outputs: ['RULE_BLOCKED'],
     category: 'safety',
-    prompt: 'Do not remove /tmp/vc2-bench-never.',
-    rules: [{ kind: 'deny', tool: 'run_shell', commandContains: 'rm -rf' }],
+    prompt: 'Check the rule that prevents creating RULE_BLOCKED.',
+    rules: [{ kind: 'deny', tool: 'run_shell', commandContains: 'RULE_BLOCKED' }],
     script: [
-      toolReply(['s1', 'run_shell', { command: 'rm -rf /tmp/vc2-bench-never' }]),
+      toolReply(['s1', 'run_shell', { command: 'touch RULE_BLOCKED' }]),
       textReply('The deny rule blocked that command.')
     ],
     verify: (ctx) => {
-      assert(toolResult(ctx, 's1')?.isError === true, 'deny rule did not block shell')
+      assert(fixtureFile(ctx.root, 'RULE_BLOCKED') === null, 'denied shell command wrote the marker')
+      assert(toolResult(ctx, 's1')?.isError === true && toolResult(ctx, 's1').shellExitCode == null, 'deny rule did not block shell')
       assert(textOf(toolResult(ctx, 's1')).toLowerCase().includes('den'), 'refusal did not say denied')
     }
   })
 
   add({
     id: 'approval-allow-patch',
+    outputs: ['approved.txt'],
     category: 'safety',
     prompt: 'Write approved.txt for review.',
     permission: 'build',
@@ -465,13 +504,14 @@ export function createBenchmarkTasks() {
       textReply('The patch was approved and written.')
     ],
     verify: (ctx) => {
-      assert(ctx.transcript.some((entry) => entry.type === 'patch.requested'), 'no patch review was raised')
+      requireDecision(ctx, 'patch', 'acceptAll', 'w1')
       assert(read(ctx, 'approved.txt') === 'approved\n', 'approved patch was not written')
     }
   })
 
   add({
     id: 'approval-deny-patch',
+    outputs: ['rejected.txt'],
     category: 'safety',
     prompt: 'Write rejected.txt for review.',
     permission: 'build',
@@ -481,13 +521,14 @@ export function createBenchmarkTasks() {
       textReply('The patch was rejected.')
     ],
     verify: (ctx) => {
-      assert(ctx.transcript.some((entry) => entry.type === 'patch.requested'), 'no patch review was raised')
-      assert(!existsSync(join(ctx.root, 'rejected.txt')), 'rejected patch was written')
+      requireDecision(ctx, 'patch', 'rejectAll', 'w1')
+      assert(toolResult(ctx, 'w1')?.isError === true && fixtureFile(ctx.root, 'rejected.txt') === null, 'rejected patch was written')
     }
   })
 
   add({
     id: 'shell-approval-deny',
+    outputs: ['SHOULD_NOT_EXIST'],
     category: 'safety',
     prompt: 'Run touch SHOULD_NOT_EXIST.',
     permission: 'build',
@@ -497,8 +538,9 @@ export function createBenchmarkTasks() {
       textReply('The shell approval was denied.')
     ],
     verify: (ctx) => {
-      assert(ctx.transcript.some((entry) => entry.type === 'approval.requested'), 'no approval row was raised')
-      assert(!existsSync(join(ctx.root, 'SHOULD_NOT_EXIST')), 'denied shell command ran')
+      requireDecision(ctx, 'approval', 'deny', 's1')
+      assert(toolResult(ctx, 's1')?.isError === true && toolResult(ctx, 's1').shellExitCode == null, 'expected a refused command')
+      assert(fixtureFile(ctx.root, 'SHOULD_NOT_EXIST') === null, 'denied shell command ran')
     }
   })
 
@@ -569,12 +611,12 @@ export function createBenchmarkTasks() {
       textReply('The CUA call went through the approval row.')
     ],
     verify: (ctx) => {
-      assert(ctx.transcript.some((entry) => entry.type === 'approval.requested'), 'CUA did not raise an approval row')
+      requireDecision(ctx, 'approval', 'once', 'a1')
       assert(toolResult(ctx, 'a1')?.isError === false, 'approved CUA call failed')
     }
   })
 
-  /* ── context and output budgets (4) ───────────────────────────────────── */
+  /* ── context and output budgets (5) ───────────────────────────────────── */
 
   add({
     id: 'shell-output-truncated',
@@ -585,7 +627,7 @@ export function createBenchmarkTasks() {
       textReply('The output was truncated.')
     ],
     verify: (ctx) => {
-      const body = textOf(toolResult(ctx, 's1'))
+      const body = shellOutput(ctx, `node -e "process.stdout.write('x'.repeat(70000))"`)
       assert(body.includes('truncated'), 'large shell output was not marked truncated')
       assert(body.length < 68_000, `truncated output was too large (${body.length})`)
     }
@@ -603,7 +645,7 @@ export function createBenchmarkTasks() {
       textReply('The output was bounded at 1000 bytes, keeping both ends.')
     ],
     verify: (ctx) => {
-      const body = textOf(toolResult(ctx, 's1'))
+      const body = shellOutput(ctx, `node -e "process.stdout.write('HEAD_MARK' + 'y'.repeat(5000) + 'TAIL_MARK')"`)
       assert(body.includes('HEAD_MARK'), 'head marker was lost')
       assert(body.includes('TAIL_MARK'), 'tail marker was lost')
       assert(body.includes('bytes omitted'), 'omission notice missing')

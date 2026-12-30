@@ -7,6 +7,8 @@ export const LIVE_ENV: {
   timeoutMs: string
   contextLength: string
   parametersB: string
+  modelDigest: string
+  repeats: string
   quantization: string
 }
 export const DEFAULT_API_KEY_ENV: string
@@ -35,6 +37,8 @@ export interface ParsedLiveConfig {
   timeoutMs: number
   contextLength: number | null
   parameterCountB: number | null
+  modelDigest: string | null
+  repeats: number
   quantization: string | null
   target: LiveTarget | null
 }

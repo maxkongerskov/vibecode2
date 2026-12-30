@@ -266,6 +266,10 @@ describe('sanitizeCommand', () => {
       focus: 'keep auth'
     })
     expect(sanitizeCommand({ type: 'checkpoint.list' })).toEqual({ type: 'checkpoint.list' })
+    const resume = { type: 'turn.resume', chatKey: 'chat', turnId: '622e45de-fdf8-465b-bd45-ea30d6b19fc4' }
+    expect(sanitizeCommand({ ...resume, text: 'do something else' })).toEqual(resume)
+    expect(sanitizeCommand({ ...resume, chatKey: undefined })).toBeNull()
+    for (const turnId of [undefined, '', 't-1', `../${resume.turnId}`]) expect(sanitizeCommand({ ...resume, turnId })).toBeNull()
     expect(sanitizeCommand({ type: 'checkpoint.restore' })).toEqual({ type: 'checkpoint.restore' })
     expect(sanitizeCommand({ type: 'checkpoint.restore', turnId: 't-1' })).toEqual({ type: 'checkpoint.restore', turnId: 't-1' })
     expect(sanitizeCommand({ type: 'checkpoint.restore', turnId: '  ' })).toBeNull()
@@ -586,8 +590,7 @@ describe('sandbox profile and multi-session pool', () => {
       expect(await host.command({ type: 'approval.decision', requestId: requested.id, decision: 'once' })).toEqual({ ok: true })
       await sink.wait('turn.finished')
       const result = sink.events.find((message) => message.type === 'tool.result')
-      console.log('SANDBOX SHELL RESULT', JSON.stringify(result).slice(0, 600))
-      expect(result).toMatchObject({ result: { isError: false } })
+      expect(result).toMatchObject({ result: { isError: false, content: expect.stringContaining('[seatbelt: session]') } })
       expect(existsSync(join(project.root, 'SANDBOX_OK'))).toBe(true)
       expect(await host.command({ type: 'close' })).toEqual({ ok: true })
     } finally {
@@ -631,7 +634,7 @@ describe('sandbox profile and multi-session pool', () => {
       await sink.wait('turn.finished')
       expect(sink.events.some((message) => message.type === 'approval.requested')).toBe(false)
       const result = sink.events.find((message) => message.type === 'tool.result')
-      expect(result).toMatchObject({ result: { isError: false } })
+      expect(result).toMatchObject({ result: { isError: false, content: expect.stringContaining('[seatbelt: off]') } })
       expect(existsSync(outside)).toBe(true)
       expect(await host.command({ type: 'close' })).toEqual({ ok: true })
     } finally {
@@ -640,6 +643,41 @@ describe('sandbox profile and multi-session pool', () => {
       project.cleanup()
       rmSync(outsideDir, { recursive: true, force: true })
       rmSync(storeDir, { recursive: true, force: true })
+    }
+  })
+
+  it('never evicts a running turn and notifies the released idle chat', async () => {
+    const project = makeProject()
+    const mock = await startMockModel('mock-model', [{ chunks: [{ content: 'Waiting here.' }], holdOpen: true }])
+    const sink = eventSink()
+    const released: string[] = []
+    const pool = new EngineSessionPool({
+      binaryPath: sidecarBinary(), clientVersion: '0.0.1', maxSessions: 1,
+      onEvent: (_, message) => sink.onEvent(message), onExit: key => released.push(key)
+    })
+    const start = (sessionId: string) => pool.start(sessionId, {
+      sessionId, projectRoot: project.root, backend: { kind: 'custom', baseURL: mock.url },
+      model: { id: 'mock-model' }, permission: 'approve'
+    })
+    try {
+      const first = start('a')
+      expect(await start('b')).toMatchObject({ ok: false, code: 'busy' })
+      expect(await first).toMatchObject({ ok: true })
+      const request = pool.command('a', { type: 'user.message', text: 'Hello' })
+      expect(await start('b')).toMatchObject({ ok: false, code: 'busy' })
+      expect(await request).toMatchObject({ ok: true })
+      await sink.wait('text.delta')
+      expect(await start('b')).toMatchObject({ ok: false, code: 'busy' })
+      expect(released).toEqual([])
+      expect(await pool.command('a', { type: 'cancel' })).toMatchObject({ ok: true })
+      await sink.wait('turn.finished')
+      expect(await start('b')).toMatchObject({ ok: true })
+      expect(released).toEqual(['a'])
+      expect(pool.keys()).toEqual(['b'])
+    } finally {
+      pool.dispose()
+      await mock.close()
+      project.cleanup()
     }
   })
 
@@ -727,6 +765,28 @@ describe('sandbox profile and multi-session pool', () => {
 })
 
 describe('SidecarChannel transport failures', () => {
+  it.each(['loss', 'close'])('settles every outstanding request on process %s without waiting for a timeout', async mode => {
+    const exits: ExitRecord[] = []
+    const channel = new SidecarChannel({
+      binaryPath: process.execPath, args: ['-e', 'process.stdin.resume()'],
+      clientName: 'tests', clientVersion: '0.0.1', onEvent: () => undefined, onExit: info => exits.push(info)
+    })
+    channel.start()
+    try {
+      const first = channel.hello()
+      const second = channel.request(id => ({ type: 'cancel', id, sessionId: 's' }))
+      if (mode === 'loss') channel.interruptForTest()
+      else await channel.close()
+      expect(await Promise.all([first, second])).toMatchObject([
+        { ok: false, code: 'transport' }, { ok: false, code: 'transport' }
+      ])
+      expect(exits).toHaveLength(mode === 'loss' ? 1 : 0)
+      expect(channel.running).toBe(false)
+    } finally {
+      channel.kill()
+    }
+  }, 3000)
+
   it('hello on a missing binary resolves with a transport error and reports the exit', async () => {
     const exits: ExitRecord[] = []
     const channel = new SidecarChannel({

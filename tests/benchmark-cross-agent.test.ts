@@ -90,10 +90,12 @@ describe('cross-agent benchmark helpers', () => {
     ].join('\n')
     expect(parseOpencodeJson(stdout)).toEqual({
       assistantText: 'line 20',
+      assistantMessages: [],
       steps: 1,
       toolCalls: 2,
       toolErrors: 1,
       toolResults: ['Created file successfully', 'bad args'],
+      runs: [],
       finishReason: 'stop',
       tokensInput: 10,
       tokensOutput: 2,
@@ -249,7 +251,7 @@ describe('optional Codex and Claude Code adapters', () => {
       JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'file body', is_error: false }] } }),
       JSON.stringify({ type: 'result', subtype: 'success', result: 'Hello', usage: { input_tokens: 1, output_tokens: 1 } })
     ].join('\n'))
-    expect(claude).toMatchObject({ assistantText: 'Hello', steps: 1, toolCalls: 1, toolErrors: 0, toolResults: ['file body'], tokensInput: 8, tokensOutput: 3, finishReason: 'success', errors: [] })
+    expect(claude).toMatchObject({ assistantText: 'Hello', steps: 1, toolCalls: 1, toolErrors: 0, toolResults: ['file body'], tokensInput: 1, tokensOutput: 1, finishReason: 'success', errors: [] })
     const error = parseClaudeJson(JSON.stringify({ type: 'result', is_error: true, result: 'failed', subtype: 'error' }))
     expect(error.finishReason).toBe('error')
     expect(error.errors).toEqual(['failed'])

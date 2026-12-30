@@ -240,7 +240,7 @@ export function sanitizeSessionRecord(raw: unknown): SessionRecord | null {
         if (!Array.isArray(entry.images) || entry.images.length > 8) return null
         images = []
         for (const image of entry.images) {
-          const safe = trimmedString(image, 1000)
+          const safe = trimmedString(image, 2000)
           if (!safe) return null
           images.push(safe)
         }
