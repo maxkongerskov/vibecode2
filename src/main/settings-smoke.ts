@@ -255,6 +255,21 @@ export async function runSettingsSmoke(win: BrowserWindow): Promise<void> {
     await click('[data-testid="connection-probe-run"]')
     const probed = await waitFor(`document.querySelector('[data-testid="probe-result"]')?.getAttribute('data-ok') === 'true'`, 15_000)
     const afterProbe = await probeSettings()
+    // Settings search finds the sandbox control and jumps to its group.
+    await fillField('[data-testid="settings-search"]', 'disable sandbox')
+    const searchShown = await waitFor(`document.querySelectorAll('[data-testid="settings-search-result"]').length > 0`)
+    const searchText = await run<string>(
+      `Array.from(document.querySelectorAll('[data-testid="settings-search-result"]')).map((node) => node.textContent ?? '').join(' | ')`
+    )
+    await click('[data-testid="settings-search-result"][data-group="connection"]')
+    const searchNavigated = await waitFor(
+      `document.querySelector('[data-testid="settings-sheet"]')?.getAttribute('data-group') === 'connection' && (document.querySelector('[data-testid="settings-search"]')?.value ?? '') === ''`
+    )
+    // Sandbox can be disabled and re-enabled from the same sheet.
+    const sandboxOffClicked = await toggleSwitch('Sandbox engine sidecar')
+    const sandboxOffStored = await waitUntil(() => store.readSettings().sandbox === false, 10_000, 'sandbox off in the store')
+    const sandboxOnClicked = await toggleSwitch('Sandbox engine sidecar')
+    const sandboxOnStored = await waitUntil(() => store.readSettings().sandbox === true, 10_000, 'sandbox back on in the store')
     // Evidence: the key row in view with its state line, read after the toasts have faded.
     await run(`document.querySelector('[data-testid="settings-api-key"]')?.scrollIntoView({ block: 'center' })`)
     await waitFor(`document.querySelectorAll('.vc-toast').length === 0`, 8_000)
@@ -427,6 +442,10 @@ export async function runSettingsSmoke(win: BrowserWindow): Promise<void> {
       ['dark theme applied', themeDark],
       ['light theme back', themeLight],
       ['text size back to default', fontBack],
+      ['settings search found sandbox control', searchShown && searchText.includes('Sandbox engine sidecar')],
+      ['settings search jumped to the group', searchNavigated],
+      ['sandbox switch can be turned off', sandboxOffClicked && sandboxOffStored],
+      ['sandbox switch can be turned back on', sandboxOnClicked && sandboxOnStored],
       ['models listed from the probe', modelListed],
       ['context field filled', modelFilled],
       ['context stored', modelStored],
@@ -475,6 +494,8 @@ export async function runSettingsSmoke(win: BrowserWindow): Promise<void> {
         rail: connection.rail,
         connection: {
           endpoint: connection.endpoint,
+          search: { shown: searchShown, text: searchText, navigated: searchNavigated },
+          sandbox: { off: sandboxOffStored, on: sandboxOnStored },
           probe: afterProbe.probeResult,
           key: {
             stored: connection.keySet,

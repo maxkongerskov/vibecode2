@@ -1,6 +1,6 @@
 # Full Astra blueprint execution plan
 
-Status: **proposed — review before scaffolding**
+Status: **implemented — evidence and final gates in `docs/EXECUTION-STATE.md`**
 Sources: Astra blueprint (`Astra.md` msg 320), Astra reliability addendum (`Astra.md` msg 360),
 and the first-pass slices in `docs/OPENCODE-REUSE-PLAN.md`.
 
