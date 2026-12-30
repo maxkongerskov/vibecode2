@@ -2103,6 +2103,11 @@
 
 .vc-shell--thread .vc-transcript {
   padding: 26px var(--vc-thread-gutter) 0;
+  scrollbar-width: none;
+}
+
+.vc-shell--thread .vc-transcript::-webkit-scrollbar {
+  display: none;
 }
 
 .vc-shell--thread .vc-transcript__inner {
