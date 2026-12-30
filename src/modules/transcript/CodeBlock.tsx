@@ -13,7 +13,6 @@ export interface CodeBlockProps {
 export const CodeBlock = memo(function CodeBlock({ code, lang, className, copyable = true }: CodeBlockProps) {
   const [copied, setCopied] = useState(false)
   const tokens = highlight(code, lang ?? '')
-  const showBar = Boolean(lang) || copyable
 
   const copy = () => {
     const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard
@@ -25,19 +24,16 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, className, copyab
   }
 
   return (
-    <div className={`vc-code${className ? ` ${className}` : ''}`}>
-      {showBar && (
-        <div className="vc-code__bar">
-          <span className="vc-code__lang">{lang || 'text'}</span>
-          {copyable && (
-            <IconButton
-              icon={copied ? 'check' : 'copy'}
-              label={copied ? 'Copied' : 'Copy code'}
-              size="sm"
-              variant="ghost"
-              onClick={copy}
-            />
-          )}
+    <div className={`vc-code${className ? ` ${className}` : ''}`} data-lang={lang || undefined}>
+      {copyable && (
+        <div className="vc-code__copy">
+          <IconButton
+            icon={copied ? 'check' : 'copy'}
+            label={copied ? 'Copied' : 'Copy code'}
+            size="sm"
+            variant="ghost"
+            onClick={copy}
+          />
         </div>
       )}
       <pre className="vc-code__pre" tabIndex={0}>

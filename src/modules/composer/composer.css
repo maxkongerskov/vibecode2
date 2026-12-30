@@ -95,21 +95,22 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--vc-ink);
+  border-radius: 9px;
+  background: var(--vc-send);
+  color: var(--vc-send-ink);
   cursor: pointer;
   transition:
     background-color var(--vc-t-fast) var(--vc-ease),
-    color var(--vc-t-fast) var(--vc-ease);
+    color var(--vc-t-fast) var(--vc-ease),
+    transform var(--vc-t-fast) var(--vc-ease);
 }
 
 .vc-composer__send:hover:not(:disabled) {
-  background: var(--vc-composer-hover);
+  background: color-mix(in srgb, var(--vc-send) 86%, var(--vc-ink));
 }
 
 .vc-composer__send:focus-visible,
@@ -120,13 +121,14 @@
 }
 
 .vc-composer__send:disabled {
+  background: var(--vc-composer-hover);
   color: var(--vc-composer-send-disabled);
   cursor: default;
 }
 
 .vc-composer__send--stop {
-  color: var(--vc-err);
-  background: var(--vc-err-soft);
+  color: var(--vc-ink);
+  background: var(--vc-surface-active);
 }
 
 .vc-composer__send--stop .vc-icon rect {
@@ -134,8 +136,8 @@
 }
 
 .vc-composer__send--stop:hover:not(:disabled) {
-  background: var(--vc-err-soft);
-  color: var(--vc-err);
+  background: color-mix(in srgb, var(--vc-surface-active) 82%, var(--vc-ink));
+  color: var(--vc-ink);
 }
 
 /* ── Meta strip outside the card: quiet inline text controls ─────────────── */

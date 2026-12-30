@@ -388,6 +388,29 @@ describe('transcript renderer (SSR)', () => {
     expect((verbose.match(/class="vc-tool /g) ?? []).length).toBe(2)
   })
 
+  it('renders an inline file-change card with stats and diff disclosure for writes', () => {
+    let state = emptyTranscript()
+    state = applyEvent(state, { type: 'turn.started', turnId: 't1' }, 0)
+    state = applyEvent(state, { type: 'tool.started', id: 'w1', name: 'write_file', label: 'Writing notes.txt' }, 10)
+    state = applyEvent(
+      state,
+      {
+        type: 'tool.result',
+        invocation: { id: 'w1', name: 'write_file', arguments: JSON.stringify({ path: 'notes.txt', content: 'Title\n\n- one\n- two' }) },
+        result: { content: 'Wrote notes.txt', isError: false, mutatedPaths: ['notes.txt'] }
+      },
+      20
+    )
+    const html = render(state, { verbose: 'standard', focus: false })
+    expect(html).toContain('data-block="file-change"')
+    expect(html).toContain('notes.txt')
+    expect(html).toContain('vc-filecard__stat--add')
+    expect(html).toContain('+4')
+    expect(html).not.toContain('vc-filecard__diff')
+    const quiet = render(state, { verbose: 'quiet', focus: false })
+    expect(quiet).not.toContain('data-block="file-change"')
+  })
+
   it('renders the streaming caret only while prose is streaming', () => {
     let streaming = emptyTranscript()
     streaming = applyEvent(streaming, { type: 'turn.started', turnId: 't1' }, 0)

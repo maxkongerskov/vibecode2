@@ -15,6 +15,8 @@
   --vc-hairline: light-dark(#E4E4E7, #27272A);
   --vc-accent: light-dark(#3556F0, #8A9BFF); /* Signal */
   --vc-accent-ink: light-dark(#FFFFFF, #0F1020);
+  --vc-send: light-dark(#C96442, #D97757);
+  --vc-send-ink: #FFFFFF;
 
   /* Semantic — state only, never decoration */
   --vc-ok: #2F8F5B;
@@ -23,7 +25,7 @@
   --vc-think: #7C6BD9;
   --vc-tool: #52525B;
   /* Streaming indicator — neutral accent dots (light/dark tuned). */
-  --vc-stream-dot: light-dark(#3556F0, #8A9BFF);
+  --vc-stream-dot: light-dark(#C96442, #D97757);
 
   /* Derived fills — quiet surfaces for state and hover, derived from the palette */
   --vc-surface-hover: light-dark(#F4F4F5, #202024);

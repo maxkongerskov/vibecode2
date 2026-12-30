@@ -934,6 +934,9 @@ export function DeskView({
           }}
           onAddRule={onOpenPermissions || onRulesChange ? addRule : undefined}
           onForkTurn={onForkTurn}
+          onUndoEdit={(turnId) => {
+            void ctrl.restoreCheckpoint(turnId)
+          }}
         />
         <div className="vc-desk__dock" ref={dockRef}>
           {problemsOpen && experience === 'developer' ? (

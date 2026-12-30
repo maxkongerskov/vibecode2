@@ -246,21 +246,24 @@
 }
 
 .vc-md__code {
-  padding: 1.5px 5px;
+  padding: 1px 5px;
   border-radius: 5px;
-  background: var(--vc-code-bg);
+  background: color-mix(in srgb, var(--vc-code-bg) 78%, var(--vc-surface-hover));
   font-family: var(--vc-font-mono);
-  font-size: 0.86em;
+  font-size: 0.84em;
+  color: var(--vc-ink-soft);
 }
 
 .vc-md__link {
   color: var(--vc-accent);
-  text-decoration: none;
-  text-underline-offset: 2px;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--vc-accent) 42%, transparent);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
 }
 
 .vc-md__link:hover {
-  text-decoration: underline;
+  text-decoration-color: var(--vc-accent);
 }
 
 .vc-md__table-wrap {
@@ -278,14 +281,19 @@
 
 .vc-md__table th,
 .vc-md__table td {
-  padding: 6px 10px;
+  padding: 9px 12px;
   border-bottom: var(--vc-hairline-width) solid var(--vc-hairline);
   text-align: left;
+  vertical-align: top;
 }
 
 .vc-md__table th {
   font-weight: 600;
-  color: var(--vc-muted);
+  color: var(--vc-ink);
+}
+
+.vc-md__table td {
+  color: var(--vc-ink-soft);
 }
 
 /* Streaming caret — a 3 px accent bar that breathes at the text edge; gone once settled. */
@@ -1111,85 +1119,115 @@
   color: var(--vc-muted);
 }
 
-/* ── Plan card ─────────────────────────────────────────────────────────────── */
+/* ── Plan / task card (Claude Desktop quiet checklist) ─────────────────────── */
 
 .vc-plan {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: var(--vc-space-3) var(--vc-space-4);
+  gap: 8px;
+  padding: 13px 15px;
   border: var(--vc-hairline-width) solid var(--vc-hairline);
-  border-radius: var(--vc-radius-card);
-  background: var(--vc-surface);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--vc-surface) 70%, transparent);
   font-family: var(--vc-font-ui);
-  font-size: var(--vc-text-ui);
+  font-size: 12.5px;
 }
 
 .vc-plan__head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+  align-items: baseline;
+  gap: 10px;
 }
 
 .vc-plan__glyph {
-  flex: none;
-  color: var(--vc-accent);
+  display: none;
 }
 
 .vc-plan__title {
-  font-weight: 600;
-  color: var(--vc-ink);
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 500;
+  color: var(--vc-ink-soft);
 }
 
 .vc-plan__head .vc-badge {
+  flex: none;
   margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--vc-muted);
+  font-family: var(--vc-font-mono);
+  font-size: 10.5px;
+  font-weight: 400;
 }
 
 .vc-plan__bar {
-  height: 3px;
+  height: 2px;
   border-radius: 2px;
   background: var(--vc-hairline);
   overflow: hidden;
+  opacity: 0.75;
 }
 
 .vc-plan__bar-fill {
   display: block;
   height: 100%;
   border-radius: 2px;
-  background: var(--vc-accent);
+  background: var(--vc-ink-soft);
+  opacity: 0.75;
   transition: width var(--vc-t-slow) var(--vc-ease);
 }
 
 .vc-plan__steps {
   display: grid;
   gap: 6px;
-  margin: 0;
+  margin: 2px 0 0;
   padding: 0;
   list-style: none;
 }
 
 .vc-plan__step {
   display: grid;
-  grid-template-columns: 16px auto 1fr;
+  grid-template-columns: 16px 1fr;
   gap: 8px;
-  align-items: baseline;
-  line-height: var(--vc-leading-ui);
+  align-items: center;
+  line-height: 1.45;
 }
 
 .vc-plan__marker {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 16px;
   height: 16px;
+  color: var(--vc-ink-soft);
+}
+
+.vc-plan__step--done .vc-plan__marker {
+  border-radius: 50%;
+  background: var(--vc-surface-hover);
+  color: var(--vc-ink-soft);
+}
+
+.vc-plan__step--done .vc-plan__marker .vc-glyph--ok {
+  color: var(--vc-ink-soft);
+}
+
+.vc-plan__step .vc-spin {
+  width: 12px;
+  height: 12px;
+  border-width: 1.4px;
+  border-color: color-mix(in srgb, var(--vc-muted) 45%, transparent);
+  border-top-color: var(--vc-ink-soft);
 }
 
 .vc-plan__todo {
   display: inline-block;
-  width: 9px;
-  height: 9px;
-  border: 1.5px solid var(--vc-muted);
-  border-radius: 2px;
+  width: 12px;
+  height: 12px;
+  border: 1.5px dashed var(--vc-muted);
+  border-radius: 50%;
 }
 
 .vc-plan__skip {
@@ -1197,9 +1235,7 @@
 }
 
 .vc-plan__step-id {
-  color: var(--vc-muted);
-  font-family: var(--vc-font-mono);
-  font-size: var(--vc-text-mono);
+  display: none;
 }
 
 .vc-plan__step-text {
@@ -1210,12 +1246,12 @@
 
 .vc-plan__step--done .vc-plan__step-text {
   color: var(--vc-muted);
-  text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--vc-muted) 55%, transparent);
+  text-decoration: none;
 }
 
 .vc-plan__step--inProgress .vc-plan__step-text {
-  font-weight: 600;
+  font-weight: 500;
+  color: var(--vc-ink);
 }
 
 .vc-plan__step--skipped .vc-plan__step-text {
@@ -1224,7 +1260,7 @@
 
 .vc-plan__step-result {
   color: var(--vc-muted);
-  font-size: 12.5px;
+  font-size: 11.5px;
 }
 
 /* ── Info row ───────────────────────────────────────────────────────────────── */
@@ -1321,41 +1357,50 @@
   overflow-wrap: anywhere;
 }
 
-/* ── Code blocks ────────────────────────────────────────────────────────────── */
+/* ── Code blocks (Claude Desktop style: quiet surface, copy at top right) ──── */
 
 .vc-code {
+  position: relative;
   max-width: 100%;
   overflow: hidden;
   border: var(--vc-hairline-width) solid var(--vc-hairline);
-  border-radius: var(--vc-radius-card);
+  border-radius: 10px;
   background: var(--vc-code-bg);
 }
 
-.vc-code__bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 6px 4px 12px;
-  border-bottom: var(--vc-hairline-width) solid var(--vc-hairline);
-  background: color-mix(in srgb, var(--vc-code-bg) 70%, var(--vc-surface));
+.vc-code__copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  opacity: 0.55;
+  transition: opacity var(--vc-t-fast) var(--vc-ease);
 }
 
-.vc-code__lang {
-  font-family: var(--vc-font-mono);
-  font-size: 10.5px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+.vc-code:hover .vc-code__copy,
+.vc-code:focus-within .vc-code__copy {
+  opacity: 1;
+}
+
+.vc-code__copy .vc-iconbtn {
+  width: 26px;
+  height: 26px;
   color: var(--vc-muted);
+}
+
+.vc-code__copy .vc-iconbtn:hover {
+  background: var(--vc-surface-hover);
+  color: var(--vc-ink);
 }
 
 .vc-code__pre {
   margin: 0;
-  padding: var(--vc-space-3);
+  padding: 13px 40px 13px 15px;
   overflow-x: auto;
   tab-size: 2;
   font-family: var(--vc-font-mono);
-  font-size: var(--vc-text-mono);
-  line-height: var(--vc-leading-mono);
+  font-size: 12px;
+  line-height: 1.58;
   color: var(--vc-ink);
 }
 
@@ -1571,10 +1616,6 @@
 }
 .vc-plan__step--done .vc-plan__step-text {
   animation: vc-plan-strike var(--vc-t-slow) var(--vc-ease) both;
-}
-.vc-plan__step--inProgress {
-  background: color-mix(in srgb, var(--vc-accent-soft) 55%, transparent);
-  border-radius: 5px;
 }
 @keyframes vc-plan-settle {
   0% {
@@ -2082,9 +2123,125 @@
   .vc-tool-group__label,
   .vc-tool,
   .vc-tool-receipt,
+  .vc-filecard,
   .vc-computer-group,
   .vc-computer-group__dot {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* ── Inline file-change cards (Claude Desktop parity) ───────────────────────── */
+
+.vc-filecard {
+  max-width: 100%;
+  overflow: hidden;
+  border: var(--vc-hairline-width) solid var(--vc-hairline);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--vc-surface) 62%, transparent);
+  animation: vc-tool-in var(--vc-t-base) var(--vc-ease) both;
+  transition: border-color var(--vc-t-fast) var(--vc-ease), background-color var(--vc-t-fast) var(--vc-ease);
+}
+
+.vc-filecard:hover {
+  border-color: color-mix(in srgb, var(--vc-muted) 38%, var(--vc-hairline));
+  background: color-mix(in srgb, var(--vc-surface) 82%, transparent);
+}
+
+.vc-filecard__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 12px;
+}
+
+.vc-filecard__toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font-family: var(--vc-font-ui);
+  font-size: 12.5px;
+  color: var(--vc-muted);
+}
+
+.vc-filecard__toggle:disabled {
+  cursor: default;
+}
+
+.vc-filecard__toggle .vc-icon {
+  flex: none;
+  color: var(--vc-muted);
+}
+
+.vc-filecard__path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vc-ink);
+  font-weight: 500;
+}
+
+.vc-filecard__stat {
+  flex: none;
+  font-family: var(--vc-font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vc-filecard__stat--add {
+  color: var(--vc-ok);
+}
+
+.vc-filecard__stat--del {
+  color: var(--vc-err);
+}
+
+.vc-filecard__undo {
+  flex: none;
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vc-muted);
+  font-family: var(--vc-font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--vc-t-fast) var(--vc-ease), background-color var(--vc-t-fast) var(--vc-ease), color var(--vc-t-fast) var(--vc-ease);
+}
+
+.vc-filecard:hover .vc-filecard__undo,
+.vc-filecard:focus-within .vc-filecard__undo,
+.vc-filecard__undo:focus-visible {
+  opacity: 1;
+}
+
+.vc-filecard__undo:hover {
+  background: var(--vc-surface-hover);
+  color: var(--vc-ink);
+}
+
+.vc-filecard__undo:focus-visible,
+.vc-filecard__toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--vc-focus-ring);
+}
+
+.vc-filecard__diff {
+  padding: 0 8px 8px;
+  animation: vc-fade-in var(--vc-t-base) var(--vc-ease);
+}
+
+.vc-filecard__diff .vc-diff {
+  border-radius: 8px;
 }

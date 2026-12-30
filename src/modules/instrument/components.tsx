@@ -62,6 +62,25 @@ export const StateLine = memo(function StateLine({ state, nowMs, className }: St
       aria-live="polite"
     >
       {streaming ? <StreamDots /> : <span className="vc-stateline__pulse" aria-hidden="true" />}
+      {view.timer ? (
+        <>
+          <span className="vc-stateline__timer" data-testid="state-timer">
+            {view.timer}
+          </span>
+        </>
+      ) : null}
+      {streamingText && tokens > 0 ? (
+        <>
+          {view.timer ? (
+            <span className="vc-stateline__sep" aria-hidden="true">
+              ·
+            </span>
+          ) : null}
+          <span className="vc-stateline__tokens" data-testid="state-tokens">
+            {formatTokens(tokens)} {tokens === 1 ? 'token' : 'tokens'}
+          </span>
+        </>
+      ) : null}
       <span key={view.word} className="vc-stateline__word">
         {view.word}
       </span>
@@ -72,26 +91,6 @@ export const StateLine = memo(function StateLine({ state, nowMs, className }: St
           </span>
           <span className="vc-stateline__detail" title={state.activeToolLabel ?? undefined}>
             {view.detail}
-          </span>
-        </>
-      ) : null}
-      {streamingText ? (
-        <>
-          <span className="vc-stateline__sep" aria-hidden="true">
-            ·
-          </span>
-          <span className="vc-stateline__tokens" data-testid="state-tokens">
-            {formatTokens(tokens)} {tokens === 1 ? 'token' : 'tokens'}
-          </span>
-        </>
-      ) : null}
-      {view.timer ? (
-        <>
-          <span className="vc-stateline__sep" aria-hidden="true">
-            ·
-          </span>
-          <span className="vc-stateline__timer" data-testid="state-timer">
-            {view.timer}
           </span>
         </>
       ) : null}

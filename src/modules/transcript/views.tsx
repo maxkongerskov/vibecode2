@@ -38,6 +38,7 @@ import {
   summarizeToolArgs,
   tidyEngineText,
 } from './format'
+import { deriveTurnFileChanges, type FileChangeSummary } from './file-changes'
 import { Markdown } from './markdown'
 
 export interface TranscriptActions {
@@ -47,6 +48,8 @@ export interface TranscriptActions {
   /** Persist a suggested rule (the approval row then allows this call once). */
   onAddRule?: (rule: PermissionRule) => void
   onForkTurn?: (turnId: string) => void
+  /** Restore the files edited by a turn (Claude-style file card Undo). */
+  onUndoEdit?: (turnId: string) => void
 }
 
 export interface PendingUserComment {
@@ -716,8 +719,7 @@ const PlanCardView = memo(function PlanCardView({ block }: { block: PlanBlock })
   return (
     <div className="vc-plan" data-block="plan" data-complete={complete} data-total={total} data-testid="plan-card" role="group" aria-label={`Plan progress ${complete} of ${total}`} aria-valuenow={complete} aria-valuemax={total}>
       <div className="vc-plan__head">
-        <Icon name="file" size={15} className="vc-plan__glyph" />
-        <span className="vc-plan__title">Plan — {block.goal}</span>
+        <span className="vc-plan__title">{block.goal}</span>
         <Badge tone={total > 0 && complete >= total ? 'ok' : 'neutral'}>
           {complete}/{total} complete
         </Badge>
@@ -729,7 +731,6 @@ const PlanCardView = memo(function PlanCardView({ block }: { block: PlanBlock })
         {block.steps.map((step) => (
           <li key={step.id} className={`vc-plan__step vc-plan__step--${step.status}`} data-status={step.status}>
             <span className="vc-plan__marker">{planMarker(step.status)}</span>
-            <span className="vc-plan__step-id">{step.id}.</span>
             <span className="vc-plan__step-text">
               {step.text}
               {step.result ? <span className="vc-plan__step-result"> → {step.result}</span> : null}
@@ -898,6 +899,66 @@ const DiffView = memo(function DiffView({ block }: { block: Extract<TranscriptBl
   return (
     <div className="vc-block vc-block--diff" data-block="diff">
       <DiffBlock path={block.path} text={block.text} />
+    </div>
+  )
+})
+
+const FileChangeCard = memo(function FileChangeCard({
+  change,
+  onUndo
+}: {
+  change: FileChangeSummary
+  onUndo?: (turnId: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const hasDiff = change.diff.trim().length > 0
+  return (
+    <div
+      className={`vc-filecard${open ? ' is-open' : ''}`}
+      data-block="file-change"
+      data-path={change.path}
+      data-additions={change.additions}
+      data-deletions={change.deletions}
+      data-created={change.created ? 'true' : 'false'}
+    >
+      <div className="vc-filecard__row">
+        <button
+          type="button"
+          className="vc-filecard__toggle"
+          aria-expanded={hasDiff ? open : undefined}
+          aria-label={hasDiff ? `${open ? 'Hide' : 'Show'} changes to ${change.path}` : change.path}
+          disabled={!hasDiff}
+          onClick={() => {
+            if (hasDiff) setOpen((value) => !value)
+          }}
+        >
+          <Icon name="file" size={14} />
+          <span className="vc-filecard__path">{change.path}</span>
+          {change.additions > 0 ? (
+            <span className="vc-filecard__stat vc-filecard__stat--add">+{change.additions}</span>
+          ) : null}
+          {change.deletions > 0 ? (
+            <span className="vc-filecard__stat vc-filecard__stat--del">−{change.deletions}</span>
+          ) : null}
+        </button>
+        {onUndo ? (
+          <button
+            type="button"
+            className="vc-filecard__undo"
+            data-testid="file-change-undo"
+            title="Undo this edit"
+            aria-label={`Undo changes to ${change.path}`}
+            onClick={() => onUndo(change.turnId)}
+          >
+            Undo
+          </button>
+        ) : null}
+      </div>
+      {open && hasDiff ? (
+        <div className="vc-filecard__diff">
+          <DiffBlock path={change.path} text={change.diff} />
+        </div>
+      ) : null}
     </div>
   )
 })
@@ -1100,12 +1161,13 @@ export function Transcript({
   onDecidePatch,
   onAddRule,
   onForkTurn,
+  onUndoEdit,
   follow = false,
   pendingComments = [],
   scrollTarget
 }: TranscriptProps) {
   const verbosity = effectiveVerbosity(view)
-  const actions: TranscriptActions = { onAnswer, onDecideApproval, onDecidePatch, onAddRule, onForkTurn }
+  const actions: TranscriptActions = { onAnswer, onDecideApproval, onDecidePatch, onAddRule, onForkTurn, onUndoEdit }
   const scrollerRef = useRef<HTMLDivElement>(null)
   const stuckRef = useRef(true)
   const pendingKey = pendingComments.map((comment) => `${comment.id}:${comment.state}:${comment.content}`).join('|')
@@ -1159,7 +1221,7 @@ export function Transcript({
           const visible = state.blocks.filter(
             (block) => !isBlockHidden(block, view) && !(block.kind === 'footer' && block.reason === 'cancelled')
           )
-          const entries: Array<{ key: string; turnId: string; node: ReactNode }> = []
+          const entries: Array<{ key: string; turnId: string; node: ReactNode; footer?: boolean }> = []
           for (let index = 0; index < visible.length; index += 1) {
             const block = visible[index]!
             if (isComputerTool(block)) {
@@ -1231,6 +1293,7 @@ export function Transcript({
               entries.push({
                 key: block.id,
                 turnId: block.turnId,
+                footer: block.kind === 'footer',
                 node: renderBlock(
                   block,
                   verbosity,
@@ -1261,9 +1324,18 @@ export function Transcript({
               index += 1
               group.push(entries[index]!)
             }
+            const bodyEntries = group.filter((entry) => !entry.footer)
+            const footerEntries = group.filter((entry) => entry.footer)
+            const fileChanges = verbosity !== 'quiet' ? deriveTurnFileChanges(state.blocks, turnId) : []
             rows.push(
               <div className="vc-turn" data-turn={turnId} key={`turn-${turnId}-${groupStart}`}>
-                {group.map((entry) => (
+                {bodyEntries.map((entry) => (
+                  <Fragment key={entry.key}>{entry.node}</Fragment>
+                ))}
+                {fileChanges.map((change) => (
+                  <FileChangeCard key={`file-${turnId}-${change.path}`} change={change} onUndo={onUndoEdit} />
+                ))}
+                {footerEntries.map((entry) => (
                   <Fragment key={entry.key}>{entry.node}</Fragment>
                 ))}
               </div>

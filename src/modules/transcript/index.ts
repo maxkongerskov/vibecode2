@@ -38,6 +38,7 @@ export {
   type ViewOptions
 } from './blocks'
 export { CodeBlock, DiffBlock, type CodeBlockProps, type DiffBlockProps } from './CodeBlock'
+export { deriveFileChanges, deriveTurnFileChanges, type FileChangeSummary } from './file-changes'
 export { formatClock, formatDuration, formatSeconds, formatTokens, friendlyApprovalPrompt, friendlyToolLabel, prettyArguments, summarizeToolArgs, tidyEngineText } from './format'
 export { diffStats, highlight, parseUnifiedDiff, type DiffLine, type DiffLineKind, type Token, type TokenKind } from './highlight'
 export { Markdown, parseInline, parseMarkdown, type Inline, type MarkdownProps, type MdBlock } from './markdown'

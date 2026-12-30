@@ -10,7 +10,7 @@
   min-height: 20px;
   padding: 0 2px;
   font-family: var(--vc-font-ui);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: var(--vc-leading-ui);
   color: var(--vc-muted);
   font-variant-numeric: tabular-nums;
@@ -53,13 +53,13 @@
 
 /* The state word is the spinner: it crossfades (keyed by word) on each phase change. */
 .vc-stateline__word {
-  font-weight: 550;
-  color: var(--vc-ink-soft);
+  font-weight: 400;
+  color: var(--vc-muted);
   animation: vc-state-word var(--vc-t-base) var(--vc-ease);
 }
 
 .vc-stateline.is-active .vc-stateline__word {
-  color: var(--vc-ink);
+  color: var(--vc-ink-soft);
 }
 
 .vc-stateline__sep {
