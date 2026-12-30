@@ -561,3 +561,79 @@ I would address the document hierarchy and architectural contract first, leaving
 - [x] **Activity panel** — hamburger menu in the top-right corner opening an activity panel, Claude Desktop-style.
 - [x] **Sidebar panel** — sidebar panel matching Claude Desktop one-to-one.
 - [x] **Context meter popover** — clicking the circular context meter must not navigate to a landing page; it opens a pop-up/popover above the meter showing all relevant context bits.
+
+---
+
+# Follow-up Astra answers — 2026-12-30
+
+## UX/Thread tweak note (msg 289)
+I’ll keep the screenshot’s layout, typography, spacing and test approval prompt. The down arrow will replace the separate review card, and Schedule will take the spot beside Thread in the top bar.
+
+## $1,000 model-agnostic agent assessment (msg 309)
+
+**Question:** "Disregard ux tasks now. Do you think you could make vibecode2 a super model agnostic agent for 1000 usd?"
+
+**Yes. I think $1,000 USD could take VibeCode2 significantly closer to being an exceptional, genuinely model-agnostic coding agent.** Assuming that budget covers AI-assisted development and inference testing, using your existing hardware.
+
+I've checked the current codebase. You already have much of the expensive foundational engineering in place: AgentCore, tool execution, permissions, context management, checkpoints, recovery and multiple inference providers.
+
+Your M3 Ultra with 512 GB of memory is also a considerable advantage for local evaluation.
+
+## Where I would invest the $1,000
+
+| Engineering priority | Budget |
+|---|---:|
+| Model capability detection and automatic configuration | $150 |
+| Adaptive context management and token budgeting | $150 |
+| Reliable tool calling across different model families | $200 |
+| Agent reasoning, error recovery and loop prevention | $175 |
+| Model switching, conversation portability and recovery | $100 |
+| Real-world cross-model benchmarks and optimization | $175 |
+| Contingency | $50 |
+| **Total** | **$1,000** |
+
+These are proposed spending allocations, subject to measuring actual development costs.
+
+## What I would aim to achieve
+
+VibeCode2 should automatically adapt its behavior to the model it is running.
+
+- **Small local models:** Focused instructions, fewer simultaneous tools, smaller steps and immediate verification.
+- **Large local models:** Greater autonomy, complex reasoning, multi-file implementation and longer tasks.
+- **Frontier cloud models:** Full agent capabilities with explicit user consent.
+- **Previously unknown models:** Capability detection, compatibility testing and conservative defaults.
+- **Every model:** Consistent permissions, recovery, verification and conversation continuity.
+
+## What makes me confident
+
+Your current implementation still makes some important assumptions:
+
+- Model behavior is primarily selected between two profiles, `compact-local` and `frontier`.
+- Unknown tool-calling support defaults to `true`.
+- Providers share an OpenAI-compatible transport.
+- Your existing **33/33 benchmark result is scripted**, leaving real-world cross-model performance largely unmeasured.
+
+These are concrete engineering opportunities.
+
+## My proposed acceptance criteria
+
+I would evaluate at least five substantially different models against 20 realistic coding tasks, repeated three times — **300 live task attempts** — measuring:
+
+- Correct task completion
+- Successful edits and verification
+- Tool-calling accuracy
+- Recovery from failures
+- Context efficiency
+- Cost per successfully completed task
+- False claims of completion
+- Permission compliance
+
+I'd begin with a **$100 pilot** to establish baseline performance and measure actual development costs before committing the remaining budget.
+
+My ambition would be to make VibeCode2 one of the strongest available coding harnesses for locally hosted models, while remaining fully capable with cloud models.
+
+I cannot promise that a small local model will perform like a frontier model, or guarantee the entire scope for exactly $1,000. But I believe the existing architecture gives us a credible opportunity to extract substantially more capability from each model within that budget.
+
+**I'd take that project on.** No money has been spent or code changed for this assessment.
+
+Source session: `ses_d3c1e7117ffe2FfbiCJjLM0qAd` (Astra).
