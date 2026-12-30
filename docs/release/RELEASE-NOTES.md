@@ -22,13 +22,15 @@
   (context/parallel/batch/offload), quantization aggregation report tooling,
   family-guidance A/B switch and comparison tooling.
 - **Benchmark/qualification**: 20 natural + 4 adversarial tasks, restart/resume
-  runner, optional Codex/Claude adapters, offline CI subset and runbook. Live
-  qualification completed on 5 models × 20 tasks × 3 repeats: VibeCode2 292/300
-  (97.3%) vs OpenCode 295/300 (98.3%); adversarial slice 63/72; live quantization
-  report 760 attempts (incl. same-model Qwen3.5-4B Q8_0 and local Llama 3.2 3B Q4_K_M slice); prompt guidance A/B neutral; full 4-agent comparator qualification (VibeCode2 · OpenCode · Codex · Claude Code)
-  on 3 hosted models × 20 tasks × 3 repeats: Claude Code 180/180, OpenCode 179/180,
-  VibeCode2 178/180, Codex 173/180 (`docs/evidence/phase8-live-qualification.md`,
-  `docs/evidence/phase8-full-comparators.md`).
+  runner, Codex/Claude Code adapters, offline CI subset and runbook. Local qualification
+  (cached models only): Qwen4-35B BF16 20×3 (VibeCode2 59/60 vs OpenCode 56/60),
+  Muse-Glimmer-1.5-30B BF16 20×1 (20/20 both), Mistral 5 Preview UD-Q8_K_XL 20×1
+  (VibeCode2 15/20 vs OpenCode 20/20), local DeepSeek V4.1 Flash 1214 UD-Q2_K_XL 20×1
+  (20/20 both). Hosted 20×3 matrix: VibeCode2 237/240 (98.8%) vs OpenCode 235/240
+  (97.9%); full 4-agent hosted comparator qualification on 3 models × 20×3 (720
+  attempts): Claude Code 180/180, OpenCode 179/180, VibeCode2 178/180, Codex 173/180;
+  hosted adversarial 70/72; prompt A/B neutral; live quantization report 600 attempts
+  (`docs/evidence/phase8-live-qualification.md`, `docs/evidence/phase8-full-comparators.md`).
 - **Prompt-cache stability (AgentCore `40e22f8`)**: system prompt, transient nudges,
   tool-schema pruning and deterministic request JSON key order keep the system+tools
   prefix byte-identical across iterations, so llama.cpp/Unsloth prompt caching reuses

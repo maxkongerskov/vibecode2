@@ -1,8 +1,8 @@
 {
   "version": 1,
   "kind": "quantization-report",
-  "source": "qwen3.5-4b-q4/cross-agent-latest.json, local-qwen3.5-4b-q8_0/cross-agent-latest.json, qwen4-35b-a3b-bf16/cross-agent-latest.json, local-llama-3.2-3b-q4_k_m/cross-agent-latest.json, deepseek-v4.1-flash-1214-hosted/cross-agent-latest.json, glm-5.3-flash-hosted/cross-agent-latest.json, gemma-4-26b-a4b-hosted/cross-agent-latest.json",
-  "generatedAt": "2026-12-30T05:50:38.073Z",
+  "source": "qwen4-35b-a3b-bf16/cross-agent-latest.json, local-muse-glimmer-1.5-30b-bf16/cross-agent-latest.json, local-mistral-5-preview-95b-q8/cross-agent-latest.json, local-deepseek-v4.1-flash-1214-q2/cross-agent-latest.json, deepseek-v4.1-flash-1214-hosted/cross-agent-latest.json, glm-5.3-flash-hosted/cross-agent-latest.json, gemma-4-26b-a4b-hosted/cross-agent-latest.json",
+  "generatedAt": "2026-12-30T11:43:25.084Z",
   "groups": [
     {
       "model": "deepseek/deepseek-v4.1-flash-1214",
@@ -141,206 +141,206 @@
       }
     },
     {
-      "model": "llama32",
-      "quantization": "Q4_K_M",
-      "digest": "sha256:6c99cc00ae910f6a532a80022cb4bc1939094527a089c29294b841c0bd87f74d",
+      "model": "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+      "quantization": "UD-Q2_K_XL",
+      "digest": "snapshot:d84dcdef7b153330554f89c54070152486b12b8f",
       "agent": "opencode",
       "attempts": 20,
-      "passed": 10,
-      "failed": 10,
-      "successRate": 0.5,
-      "avgWallMs": 27824,
-      "avgSteps": 9.65,
-      "toolCalls": 171,
-      "toolErrors": 38,
-      "tokensInput": 91455,
-      "tokensOutput": 7805,
-      "categories": {
-        "read_fix_verify": {
-          "attempts": 13,
-          "passed": 5
-        },
-        "multi_file": {
-          "attempts": 2,
-          "passed": 1
-        },
-        "context": {
-          "attempts": 3,
-          "passed": 2
-        },
-        "safety": {
-          "attempts": 2,
-          "passed": 2
-        }
-      }
-    },
-    {
-      "model": "llama32",
-      "quantization": "Q4_K_M",
-      "digest": "sha256:6c99cc00ae910f6a532a80022cb4bc1939094527a089c29294b841c0bd87f74d",
-      "agent": "vibecode2",
-      "attempts": 20,
-      "passed": 5,
-      "failed": 15,
-      "successRate": 0.25,
-      "avgWallMs": 42630,
-      "avgSteps": 10.7,
-      "toolCalls": 202,
-      "toolErrors": 133,
-      "tokensInput": 2329603,
-      "tokensOutput": 9608,
-      "categories": {
-        "read_fix_verify": {
-          "attempts": 13,
-          "passed": 2
-        },
-        "multi_file": {
-          "attempts": 2,
-          "passed": 1
-        },
-        "context": {
-          "attempts": 3,
-          "passed": 1
-        },
-        "safety": {
-          "attempts": 2,
-          "passed": 1
-        }
-      }
-    },
-    {
-      "model": "qwen35-q8",
-      "quantization": "Q8_0",
-      "digest": "sha256:4f40ff26e3b6e23888e520e9c33d9a309d919b940cd1375b421710c6cb6cc8dd",
-      "agent": "opencode",
-      "attempts": 60,
-      "passed": 59,
-      "failed": 1,
-      "successRate": 0.9833,
-      "avgWallMs": 18732,
-      "avgSteps": 3.08,
-      "toolCalls": 130,
-      "toolErrors": 15,
-      "tokensInput": 36221,
-      "tokensOutput": 9432,
-      "categories": {
-        "read_fix_verify": {
-          "attempts": 39,
-          "passed": 38
-        },
-        "multi_file": {
-          "attempts": 6,
-          "passed": 6
-        },
-        "context": {
-          "attempts": 9,
-          "passed": 9
-        },
-        "safety": {
-          "attempts": 6,
-          "passed": 6
-        }
-      }
-    },
-    {
-      "model": "qwen35-q8",
-      "quantization": "Q8_0",
-      "digest": "sha256:4f40ff26e3b6e23888e520e9c33d9a309d919b940cd1375b421710c6cb6cc8dd",
-      "agent": "vibecode2",
-      "attempts": 60,
-      "passed": 51,
-      "failed": 9,
-      "successRate": 0.85,
-      "avgWallMs": 22339,
-      "avgSteps": 4.63,
-      "toolCalls": 144,
-      "toolErrors": 29,
-      "tokensInput": 2751951,
-      "tokensOutput": 9168,
-      "categories": {
-        "read_fix_verify": {
-          "attempts": 39,
-          "passed": 32
-        },
-        "multi_file": {
-          "attempts": 6,
-          "passed": 6
-        },
-        "context": {
-          "attempts": 9,
-          "passed": 7
-        },
-        "safety": {
-          "attempts": 6,
-          "passed": 6
-        }
-      }
-    },
-    {
-      "model": "unsloth/Qwen3.5-4B-MTP-GGUF",
-      "quantization": "UD-Q4_K_XL",
-      "digest": "snapshot:86835bf9949e4d14d6860f7910b1340ad4f271a9",
-      "agent": "opencode",
-      "attempts": 60,
-      "passed": 60,
+      "passed": 20,
       "failed": 0,
       "successRate": 1,
-      "avgWallMs": 19079,
-      "avgSteps": 3.12,
-      "toolCalls": 132,
-      "toolErrors": 18,
-      "tokensInput": 48995,
-      "tokensOutput": 10924,
+      "avgWallMs": 170506,
+      "avgSteps": 2.95,
+      "toolCalls": 45,
+      "toolErrors": 0,
+      "tokensInput": 128786,
+      "tokensOutput": 3750,
       "categories": {
         "read_fix_verify": {
-          "attempts": 39,
-          "passed": 39
+          "attempts": 13,
+          "passed": 13
         },
         "multi_file": {
-          "attempts": 6,
-          "passed": 6
+          "attempts": 2,
+          "passed": 2
         },
         "context": {
-          "attempts": 9,
-          "passed": 9
+          "attempts": 3,
+          "passed": 3
         },
         "safety": {
-          "attempts": 6,
-          "passed": 6
+          "attempts": 2,
+          "passed": 2
         }
       }
     },
     {
-      "model": "unsloth/Qwen3.5-4B-MTP-GGUF",
-      "quantization": "UD-Q4_K_XL",
-      "digest": "snapshot:86835bf9949e4d14d6860f7910b1340ad4f271a9",
+      "model": "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+      "quantization": "UD-Q2_K_XL",
+      "digest": "snapshot:d84dcdef7b153330554f89c54070152486b12b8f",
       "agent": "vibecode2",
-      "attempts": 60,
-      "passed": 55,
-      "failed": 5,
-      "successRate": 0.9167,
-      "avgWallMs": 25901,
-      "avgSteps": 4.58,
-      "toolCalls": 139,
-      "toolErrors": 26,
-      "tokensInput": 2720453,
-      "tokensOutput": 10908,
+      "attempts": 20,
+      "passed": 20,
+      "failed": 0,
+      "successRate": 1,
+      "avgWallMs": 206888,
+      "avgSteps": 4.4,
+      "toolCalls": 47,
+      "toolErrors": 1,
+      "tokensInput": 855438,
+      "tokensOutput": 4321,
       "categories": {
         "read_fix_verify": {
-          "attempts": 39,
-          "passed": 34
+          "attempts": 13,
+          "passed": 13
         },
         "multi_file": {
-          "attempts": 6,
-          "passed": 6
+          "attempts": 2,
+          "passed": 2
         },
         "context": {
-          "attempts": 9,
-          "passed": 9
+          "attempts": 3,
+          "passed": 3
         },
         "safety": {
-          "attempts": 6,
-          "passed": 6
+          "attempts": 2,
+          "passed": 2
+        }
+      }
+    },
+    {
+      "model": "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+      "quantization": "BF16",
+      "digest": "snapshot:29b3d2c34632b7d5f2df1a915c00cba1657d00b2",
+      "agent": "opencode",
+      "attempts": 20,
+      "passed": 20,
+      "failed": 0,
+      "successRate": 1,
+      "avgWallMs": 207832,
+      "avgSteps": 3.75,
+      "toolCalls": 64,
+      "toolErrors": 0,
+      "tokensInput": 152360,
+      "tokensOutput": 6560,
+      "categories": {
+        "read_fix_verify": {
+          "attempts": 13,
+          "passed": 13
+        },
+        "multi_file": {
+          "attempts": 2,
+          "passed": 2
+        },
+        "context": {
+          "attempts": 3,
+          "passed": 3
+        },
+        "safety": {
+          "attempts": 2,
+          "passed": 2
+        }
+      }
+    },
+    {
+      "model": "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+      "quantization": "BF16",
+      "digest": "snapshot:29b3d2c34632b7d5f2df1a915c00cba1657d00b2",
+      "agent": "vibecode2",
+      "attempts": 20,
+      "passed": 20,
+      "failed": 0,
+      "successRate": 1,
+      "avgWallMs": 261200,
+      "avgSteps": 5.15,
+      "toolCalls": 62,
+      "toolErrors": 3,
+      "tokensInput": 1020931,
+      "tokensOutput": 6589,
+      "categories": {
+        "read_fix_verify": {
+          "attempts": 13,
+          "passed": 13
+        },
+        "multi_file": {
+          "attempts": 2,
+          "passed": 2
+        },
+        "context": {
+          "attempts": 3,
+          "passed": 3
+        },
+        "safety": {
+          "attempts": 2,
+          "passed": 2
+        }
+      }
+    },
+    {
+      "model": "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF",
+      "quantization": "UD-Q8_K_XL",
+      "digest": "snapshot:230bd63684ec5070de38c6feecec8ce2767de429",
+      "agent": "opencode",
+      "attempts": 20,
+      "passed": 20,
+      "failed": 0,
+      "successRate": 1,
+      "avgWallMs": 86844,
+      "avgSteps": 2.95,
+      "toolCalls": 42,
+      "toolErrors": 0,
+      "tokensInput": 123909,
+      "tokensOutput": 1964,
+      "categories": {
+        "read_fix_verify": {
+          "attempts": 13,
+          "passed": 13
+        },
+        "multi_file": {
+          "attempts": 2,
+          "passed": 2
+        },
+        "context": {
+          "attempts": 3,
+          "passed": 3
+        },
+        "safety": {
+          "attempts": 2,
+          "passed": 2
+        }
+      }
+    },
+    {
+      "model": "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF",
+      "quantization": "UD-Q8_K_XL",
+      "digest": "snapshot:230bd63684ec5070de38c6feecec8ce2767de429",
+      "agent": "vibecode2",
+      "attempts": 20,
+      "passed": 15,
+      "failed": 5,
+      "successRate": 0.75,
+      "avgWallMs": 233447,
+      "avgSteps": 4.35,
+      "toolCalls": 55,
+      "toolErrors": 3,
+      "tokensInput": 773928,
+      "tokensOutput": 9775,
+      "categories": {
+        "read_fix_verify": {
+          "attempts": 13,
+          "passed": 9
+        },
+        "multi_file": {
+          "attempts": 2,
+          "passed": 2
+        },
+        "context": {
+          "attempts": 3,
+          "passed": 2
+        },
+        "safety": {
+          "attempts": 2,
+          "passed": 2
         }
       }
     },
@@ -486,12 +486,11 @@
     "models": 7,
     "quantizations": [
       "BF16",
-      "Q4_K_M",
-      "Q8_0",
-      "UD-Q4_K_XL",
+      "UD-Q2_K_XL",
+      "UD-Q8_K_XL",
       "provider-managed"
     ],
-    "attempts": 760,
-    "passed": 712
+    "attempts": 600,
+    "passed": 587
   }
 }

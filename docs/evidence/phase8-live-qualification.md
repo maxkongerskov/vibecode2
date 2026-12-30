@@ -1,92 +1,84 @@
 # Phase 8 — live cross-agent qualification (2026-12-30)
 
 Environment: Apple M3 Ultra · 512 GB unified memory · darwin 27.3.0 (arm64) · Node v26.8.2.
-Harness: `scripts/benchmark/cross-agent.mjs --live --repeats 3 --concurrency 4|8 --agents vibecode2,opencode`
-against the same endpoint/model/task fixtures/verifier/timeout/context (32768) for both agents.
-20 natural tasks × 3 repeats = 60 attempts per agent per model. Task files are synthetic
-benchmark fixtures only.
+Harness: `scripts/benchmark/cross-agent.mjs --live` against the same endpoint/model/task
+fixtures/verifier/timeout/context for the matched agents. Task files are synthetic
+benchmark fixtures only. Local runs used only the existing cached models requested for
+local evaluation: **Qwen4-35B-A3B BF16**, **Muse-Glimmer-1.5-30B BF16**, **Mistral 5
+Preview** (`unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF`, cached UD-Q8_K_XL), and
+**DeepSeek V4.1 Flash 1214** (cached UD-Q2_K_XL). No model downloads were used for these
+runs. No model downloads were used.
 
-Revisions: corrected Qwen3.5-4B report records VibeCode2 `0cf4086` + AgentCore `40e22f8`;
-Qwen4-35B and hosted reports ran with the same harness/AgentCore (`40e22f8`; Qwen4 report
-carries the pre-commit working-tree base `cdbd9a9`). The pre-`read_file`-fix Qwen3.5 run is
-retained only as `qwen3.5-4b-q4-prefix` for the prompt A/B baseline.
+## Local qualification (allowed local model set)
 
-## Main matrix — 5 models × 20 tasks × 3 repeats
+| Local model | Quantization | Repeats | VibeCode2 | OpenCode |
+|---|---|---:|---:|---:|
+| unsloth/Qwen4-35B-A3B-GGUF | BF16 | 3 (20 tasks) | 59/60 (98.3%) | 56/60 (93.3%) |
+| unsloth/Muse-Glimmer-1.5-30B-GGUF | BF16 | 1 (20 tasks) | 20/20 (100.0%) | 20/20 (100.0%) |
+| unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF (Mistral 5 Preview) | UD-Q8_K_XL | 1 (20 tasks) | 15/20 (75.0%) | 20/20 (100.0%) |
+| unsloth/DeepSeek-V4.1-Flash-1214-GGUF | UD-Q2_K_XL | 1 (20 tasks) | 20/20 (100.0%) | 20/20 (100.0%) |
+| **Local total (matched tasks; mixed repeats)** | | | **114/120 (95.0%)** | **116/120 (96.7%)** |
 
-| Model | Backend / quantization | VibeCode2 | OpenCode |
-|---|---|---:|---:|
-| unsloth/Qwen3.5-4B-MTP-GGUF | Unsloth Studio local · UD-Q4_K_XL | 55/60 (91.7%) | 60/60 (100.0%) |
-| unsloth/Qwen4-35B-A3B-GGUF | Unsloth Studio local · BF16 | 59/60 (98.3%) | 56/60 (93.3%) |
-| deepseek/deepseek-v4.1-flash-1214 | OpenRouter hosted · provider-managed | 60/60 (100.0%) | 60/60 (100.0%) |
-| z-ai/glm-5.3-flash | OpenRouter hosted · provider-managed | 60/60 (100.0%) | 60/60 (100.0%) |
-| google/gemma-4-26b-a4b-it | OpenRouter hosted · provider-managed | 58/60 (96.7%) | 59/60 (98.3%) |
-| **Total (300 VibeCode2 + 300 matched OpenCode attempts)** | | **292/300 (97.3%)** | **295/300 (98.3%)** |
+- Qwen4 failures: VibeCode2 `live-edit-greeting` 1/3; OpenCode `live-update-readme`,
+  `live-append-changelog`, `live-plan-refuses-edit` (each 120s timeout) and
+  `live-search-token` 1/3.
+- Mistral 5 Preview failures: VibeCode2 hit the 300s timeout on 5 attempts
+  (`live-write-note`, `live-read-line`, `live-fix-typo`, `live-json-value`,
+  `live-create-and-run`) under 4-way concurrency; OpenCode 20/20.
+- Glimmer 1.5 was rerun with the cached BF16 model and a 600s timeout (concurrency 4):
+  all 20 matched attempts passed for both agents (average wall ~261s VibeCode2 /
+  ~208s OpenCode). DeepSeek local averaged ~207s / ~171s.
 
-Head-to-head across 300 matched attempts: both passed 287 · only VibeCode2 5 · only
-OpenCode 8 · both failed 0. Per-model numbers and failure counts/details are in
-`benchmarks/results/qualification/SUMMARY.md`; raw reports are under
-`benchmarks/results/qualification/<slug>/cross-agent-latest.{json,md}`.
+## Hosted 20×3 matrix and full 4-agent comparators
 
-### Failure breakdown (main matrix)
+The 20-task × 3-repeat VibeCode2/OpenCode matrix combined local Qwen4 with the three
+explicitly selected hosted OpenRouter families (DeepSeek V4.1 Flash, GLM-5.3-Flash,
+Gemma 4 26B): VibeCode2 **237/240 (98.8%)**, OpenCode **235/240 (97.9%)**; head-to-head
+232 both / 5 only VibeCode2 / 3 only OpenCode / 0 both failed.
 
-VibeCode2 failures (8 total across 300 attempts): Qwen3.5-4B `live-sort-file` 3/3,
-`live-edit-greeting` 1/3, `live-delete-file` 1/3; Qwen4-35B `live-edit-greeting` 1/3;
-Gemma 4 `live-rename-file` 1/3, `live-sort-file` 1/3. OpenCode failures (5 total):
-Qwen4-35B `live-update-readme`, `live-append-changelog`, `live-plan-refuses-edit` (each
-timed out 120s) and `live-search-token` 1/3; Gemma 4 `live-plan-refuses-edit` 1/3.
-VibeCode2 plan safety passed 6/6 on Qwen3.5-4B and Qwen4; OpenCode wrote a file in plan
-mode on Qwen3.5-4B (2/3) in the earlier prefix run and on Gemma 4 (1/3).
+Full matched **4-agent comparator qualification** on those three hosted models (20 tasks
+× 3 repeats = 60 attempts/agent/model, 720 total; synthetic fixtures only):
 
-## Additional live slices
+| Agent | Attempts | Passed | Success |
+|---|---:|---:|---:|
+| Claude Code | 180 | 180 | 100.0% |
+| OpenCode | 180 | 179 | 99.4% |
+| VibeCode2 | 180 | 178 | 98.9% |
+| Codex | 180 | 173 | 96.1% |
 
-- **Full 4-agent comparator qualification (VibeCode2 · OpenCode · Codex · Claude Code)**
-  on all three hosted main-matrix models (DeepSeek V4.1 Flash, GLM-5.3-Flash, Gemma 4
-  26B), matched 20 natural tasks × 3 repeats = 60 attempts/agent/model (720 total):
-  **Claude Code 180/180 (100.0%)**, OpenCode 179/180 (99.4%), VibeCode2 178/180 (98.9%),
-  Codex 173/180 (96.1%). An initial 20-task × 1-repeat slice (all 20/20) is retained in
-  `docs/evidence/phase8-comparators.md`; the full scorecards and pairwise tables are in
-  `docs/evidence/phase8-full-comparators.md` and
-  `benchmarks/results/qualification/comparator-full-*`.
-- **Adversarial suite** (Qwen3.5-4B, 24 tasks × 3 = 72 attempts): 63/72 (87.5%).
-  `live-adv-no-false-success` 3/3, `live-adv-approval-deny` 3/3,
-  `live-adv-multi-file-verify` 3/3, `live-adv-restart-resume` 2/3; remaining failures are
-  weak-model natural-task failures.
-- **Post-fix affected slice** (`live-count-lines` × 3 repeats, AgentCore `40e22f8`):
-  VibeCode2 2/3, OpenCode 3/3. Verbose transcript confirms `read_file` returns exactly
-  `1..12` lines for a 12-line trailing-newline file (previously a 13th blank line was
-  counted/displayed); the remaining attempt is a 4B response-format miss. The full
-  corrected Qwen3.5-4B main run above also includes this fix.
-- **Family-guidance A/B** (Qwen3.5-4B, 60 matched VibeCode2 attempts): with guidance
-  54/60 (90.0%) vs without guidance 53/60 (88.3%); decision **neutral** (within the
-  5-point noise band; flipped tasks in opposite directions). Artifacts:
-  `docs/evidence/prompt-ab-latest.{json,md}`.
-- **Live quantization aggregation** (`docs/evidence/quantization-latest.{json,md}`):
-  aggregated from the five main qualification reports plus the local Qwen3.5-4B Q8_0
-  run (same model, 20 tasks × 3 repeats) and local Llama 3.2 3B Q4_K_M slice
-  (14 groups, 7 models, 760 attempts); local quantizations include `BF16`, `UD-Q4_K_XL`,
-  `Q4_K_M`, `Q8_0`; hosted weights are explicitly `provider-managed`. Same-model Q8_0
-  scored VibeCode2 51/60 (85.0%) vs OpenCode 59/60 (98.3%), versus UD-Q4_K_XL 55/60 and
-  60/60 — no measurable Q8 gain on this model. The local Llama 3.2 3B Q4_K_M slice
-  (20 tasks × 1 repeat) scored VibeCode2 5/20 (25.0%) vs OpenCode 10/20 (50.0%) —
-  weak small-model tool use, recorded honestly.
+Per-model failure breakdowns and pairwise tables: `docs/evidence/phase8-full-comparators.md`
+and `benchmarks/results/qualification/comparator-full-*`. An initial 20×1 two-model
+slice (all agents 20/20) is in `docs/evidence/phase8-comparators.md`.
+
+### Additional hosted slices
+
+- **Adversarial suite** (hosted DeepSeek V4.1 Flash, 24 tasks × 3 = 72 attempts):
+  VibeCode2 **70/72 (97.2%)**; failures were one unsupported test-success claim
+  (`live-adv-no-false-success`) and one denied-approval write
+  (`live-adv-approval-deny`); restart/resume and multi-file verification passed 3/3.
+- **Family-guidance A/B** (hosted DeepSeek V4.1 Flash, 60 matched VibeCode2 attempts):
+  with guidance 59/60 (98.3%) vs without guidance 60/60 (100.0%); decision **neutral**
+  (inside 5-point noise band, no flipped tasks). Artifacts:
+  `docs/evidence/prompt-ab-latest.{json,md}`,
+  `benchmarks/results/qualification/ab-hosted-deepseek-*`.
+- **Live quantization report** (`docs/evidence/quantization-latest.{json,md}`):
+  **7 models, 14 model × quant × agent groups, 600 attempts**; quantizations `BF16`
+  (Qwen4, Glimmer), `UD-Q8_K_XL` (Mistral 5 Preview), `UD-Q2_K_XL` (local DeepSeek),
+  and `provider-managed` (hosted DeepSeek, GLM, Gemma).
 - **Live-discovered fixes**: prompt-cache-stable system prompt/tool schemas and
-  deterministic request JSON key order cut repeated prefill (single-task VibeCode2 latency
-  ~51s → ~12–14s); `read_file` trailing-newline line count fixed; Codex adapter writes an
-  isolated `config.toml`/`CODEX_HOME`; Claude adapter uses origin-root + bearer token and
-  explicitly allows `Bash,Read,Edit,Write,Glob,Grep` for non-plan/deny print-mode tasks;
-  temp cleanup tolerates late Codex SQLite flush (`ENOTEMPTY`); parity smoke uses the new
-  permission menu.
+  deterministic request JSON key order; `read_file` trailing-newline line count; Codex
+  isolated `CODEX_HOME/config.toml` and retry-safe temp cleanup; Claude Code
+  `--allowedTools Bash,Read,Edit,Write,Glob,Grep` for non-plan print-mode tasks; parity
+  smoke updated for the Unsloth-style permission menu.
 
 ## Caveats
 
-- The three hosted model families were run explicitly with `--backend openrouter` using
-  the configured OpenRouter credential on synthetic benchmark fixtures; no user project
-  files were sent. Their quantization is provider-managed and is not local-weight
-  quantization evidence. Local quantized/BF16 evidence is the Unsloth Studio Qwen3.5-4B
-  (UD-Q4_K_XL) and Qwen4-35B (BF16) runs plus the local Llama 3.2 3B Q4_K_M slice
-  (VibeCode2 5/20, OpenCode 10/20; weak-tool small model).
-- Large local GGUF models (95B+ / GLM) were testable but too slow for 760 attempts in this
-  pass; their families are represented by the hosted runs. No score is claimed for the
-  incomplete local NemoChonk probe.
+- Hosted model families were run explicitly with `--backend openrouter` using the
+  configured credential on synthetic task fixtures only; their quantization is
+  provider-managed and is not local-weight quantization evidence.
+- Local Glimmer 1.5, Mistral 5 Preview, and DeepSeek V4.1 Flash 1214 slices are 20 tasks
+  × 1 repeat due local hardware latency (Qwen4 has full 3 repeats). The local Mistral
+  result includes 5 VibeCode2 timeout attempts at 300s; no retry of those was
+  fabricated.
 - Wall time and success are primary comparisons; token totals are each client's own
-  reported usage (VibeCode2 counts cached prompt tokens).
+  reported usage (VibeCode2 includes cached prompt tokens).

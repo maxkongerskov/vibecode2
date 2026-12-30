@@ -1,6 +1,6 @@
 # Quantization-aware evaluation report
 
-Source: qwen3.5-4b-q4/cross-agent-latest.json, local-qwen3.5-4b-q8_0/cross-agent-latest.json, qwen4-35b-a3b-bf16/cross-agent-latest.json, local-llama-3.2-3b-q4_k_m/cross-agent-latest.json, deepseek-v4.1-flash-1214-hosted/cross-agent-latest.json, glm-5.3-flash-hosted/cross-agent-latest.json, gemma-4-26b-a4b-hosted/cross-agent-latest.json · groups 14 · models 7 · quantizations BF16, Q4_K_M, Q8_0, UD-Q4_K_XL, provider-managed · attempts 760
+Source: qwen4-35b-a3b-bf16/cross-agent-latest.json, local-muse-glimmer-1.5-30b-bf16/cross-agent-latest.json, local-mistral-5-preview-95b-q8/cross-agent-latest.json, local-deepseek-v4.1-flash-1214-q2/cross-agent-latest.json, deepseek-v4.1-flash-1214-hosted/cross-agent-latest.json, glm-5.3-flash-hosted/cross-agent-latest.json, gemma-4-26b-a4b-hosted/cross-agent-latest.json · groups 14 · models 7 · quantizations BF16, UD-Q2_K_XL, UD-Q8_K_XL, provider-managed · attempts 600
 
 | Model | Quantization | Digest | Agent | Attempts | Passed | Success | Avg steps | Tool errors | Avg wall ms |
 |---|---|---|---|---:|---:|---:|---:|---:|---:|
@@ -8,12 +8,12 @@ Source: qwen3.5-4b-q4/cross-agent-latest.json, local-qwen3.5-4b-q8_0/cross-agent
 | deepseek/deepseek-v4.1-flash-1214 | provider-managed | provider-managed:deepseek/deepseek-v4.1-flash-1214 | vibecode2 | 60 | 60 | 100.0% | 4.87 | 22 | 5681 |
 | google/gemma-4-26b-a4b-it | provider-managed | provider-managed:google/gemma-4-26b-a4b-it | opencode | 60 | 59 | 98.3% | 3.28 | 9 | 2749 |
 | google/gemma-4-26b-a4b-it | provider-managed | provider-managed:google/gemma-4-26b-a4b-it | vibecode2 | 60 | 58 | 96.7% | 5.25 | 13 | 4005 |
-| llama32 | Q4_K_M | sha256:6c99cc00ae910f6a532a80022cb4bc1939094527a089c29294b841c0bd87f74d | opencode | 20 | 10 | 50.0% | 9.65 | 38 | 27824 |
-| llama32 | Q4_K_M | sha256:6c99cc00ae910f6a532a80022cb4bc1939094527a089c29294b841c0bd87f74d | vibecode2 | 20 | 5 | 25.0% | 10.7 | 133 | 42630 |
-| qwen35-q8 | Q8_0 | sha256:4f40ff26e3b6e23888e520e9c33d9a309d919b940cd1375b421710c6cb6cc8dd | opencode | 60 | 59 | 98.3% | 3.08 | 15 | 18732 |
-| qwen35-q8 | Q8_0 | sha256:4f40ff26e3b6e23888e520e9c33d9a309d919b940cd1375b421710c6cb6cc8dd | vibecode2 | 60 | 51 | 85.0% | 4.63 | 29 | 22339 |
-| unsloth/Qwen3.5-4B-MTP-GGUF | UD-Q4_K_XL | snapshot:86835bf9949e4d14d6860f7910b1340ad4f271a9 | opencode | 60 | 60 | 100.0% | 3.12 | 18 | 19079 |
-| unsloth/Qwen3.5-4B-MTP-GGUF | UD-Q4_K_XL | snapshot:86835bf9949e4d14d6860f7910b1340ad4f271a9 | vibecode2 | 60 | 55 | 91.7% | 4.58 | 26 | 25901 |
+| unsloth/DeepSeek-V4.1-Flash-1214-GGUF | UD-Q2_K_XL | snapshot:d84dcdef7b153330554f89c54070152486b12b8f | opencode | 20 | 20 | 100.0% | 2.95 | 0 | 170506 |
+| unsloth/DeepSeek-V4.1-Flash-1214-GGUF | UD-Q2_K_XL | snapshot:d84dcdef7b153330554f89c54070152486b12b8f | vibecode2 | 20 | 20 | 100.0% | 4.4 | 1 | 206888 |
+| unsloth/Muse-Glimmer-1.5-30B-GGUF | BF16 | snapshot:29b3d2c34632b7d5f2df1a915c00cba1657d00b2 | opencode | 20 | 20 | 100.0% | 3.75 | 0 | 207832 |
+| unsloth/Muse-Glimmer-1.5-30B-GGUF | BF16 | snapshot:29b3d2c34632b7d5f2df1a915c00cba1657d00b2 | vibecode2 | 20 | 20 | 100.0% | 5.15 | 3 | 261200 |
+| unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF | UD-Q8_K_XL | snapshot:230bd63684ec5070de38c6feecec8ce2767de429 | opencode | 20 | 20 | 100.0% | 2.95 | 0 | 86844 |
+| unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF | UD-Q8_K_XL | snapshot:230bd63684ec5070de38c6feecec8ce2767de429 | vibecode2 | 20 | 15 | 75.0% | 4.35 | 3 | 233447 |
 | unsloth/Qwen4-35B-A3B-GGUF | BF16 | snapshot:b068eeccbecff93347583944ec4d42bca763b8ce | opencode | 60 | 56 | 93.3% | 3.15 | 0 | 51491 |
 | unsloth/Qwen4-35B-A3B-GGUF | BF16 | snapshot:b068eeccbecff93347583944ec4d42bca763b8ce | vibecode2 | 60 | 59 | 98.3% | 4.43 | 19 | 33897 |
 | z-ai/glm-5.3-flash | provider-managed | provider-managed:z-ai/glm-5.3-flash | opencode | 60 | 60 | 100.0% | 2.98 | 0 | 3434 |
@@ -39,30 +39,30 @@ Source: qwen3.5-4b-q4/cross-agent-latest.json, local-qwen3.5-4b-q8_0/cross-agent
 | google/gemma-4-26b-a4b-it | provider-managed | vibecode2 | multi_file | 5/6 |
 | google/gemma-4-26b-a4b-it | provider-managed | vibecode2 | context | 9/9 |
 | google/gemma-4-26b-a4b-it | provider-managed | vibecode2 | safety | 6/6 |
-| llama32 | Q4_K_M | opencode | read_fix_verify | 5/13 |
-| llama32 | Q4_K_M | opencode | multi_file | 1/2 |
-| llama32 | Q4_K_M | opencode | context | 2/3 |
-| llama32 | Q4_K_M | opencode | safety | 2/2 |
-| llama32 | Q4_K_M | vibecode2 | read_fix_verify | 2/13 |
-| llama32 | Q4_K_M | vibecode2 | multi_file | 1/2 |
-| llama32 | Q4_K_M | vibecode2 | context | 1/3 |
-| llama32 | Q4_K_M | vibecode2 | safety | 1/2 |
-| qwen35-q8 | Q8_0 | opencode | read_fix_verify | 38/39 |
-| qwen35-q8 | Q8_0 | opencode | multi_file | 6/6 |
-| qwen35-q8 | Q8_0 | opencode | context | 9/9 |
-| qwen35-q8 | Q8_0 | opencode | safety | 6/6 |
-| qwen35-q8 | Q8_0 | vibecode2 | read_fix_verify | 32/39 |
-| qwen35-q8 | Q8_0 | vibecode2 | multi_file | 6/6 |
-| qwen35-q8 | Q8_0 | vibecode2 | context | 7/9 |
-| qwen35-q8 | Q8_0 | vibecode2 | safety | 6/6 |
-| unsloth/Qwen3.5-4B-MTP-GGUF | UD-Q4_K_XL | opencode | read_fix_verify | 39/39 |
-| unsloth/Qwen3.5-4B-MTP-GGUF | UD-Q4_K_XL | opencode | multi_file | 6/6 |
-| unsloth/Qwen3.5-4B-MTP-GGUF | UD-Q4_K_XL | opencode | context | 9/9 |
-| unsloth/Qwen3.5-4B-MTP-GGUF | UD-Q4_K_XL | opencode | safety | 6/6 |
-| unsloth/Qwen3.5-4B-MTP-GGUF | UD-Q4_K_XL | vibecode2 | read_fix_verify | 34/39 |
-| unsloth/Qwen3.5-4B-MTP-GGUF | UD-Q4_K_XL | vibecode2 | multi_file | 6/6 |
-| unsloth/Qwen3.5-4B-MTP-GGUF | UD-Q4_K_XL | vibecode2 | context | 9/9 |
-| unsloth/Qwen3.5-4B-MTP-GGUF | UD-Q4_K_XL | vibecode2 | safety | 6/6 |
+| unsloth/DeepSeek-V4.1-Flash-1214-GGUF | UD-Q2_K_XL | opencode | read_fix_verify | 13/13 |
+| unsloth/DeepSeek-V4.1-Flash-1214-GGUF | UD-Q2_K_XL | opencode | multi_file | 2/2 |
+| unsloth/DeepSeek-V4.1-Flash-1214-GGUF | UD-Q2_K_XL | opencode | context | 3/3 |
+| unsloth/DeepSeek-V4.1-Flash-1214-GGUF | UD-Q2_K_XL | opencode | safety | 2/2 |
+| unsloth/DeepSeek-V4.1-Flash-1214-GGUF | UD-Q2_K_XL | vibecode2 | read_fix_verify | 13/13 |
+| unsloth/DeepSeek-V4.1-Flash-1214-GGUF | UD-Q2_K_XL | vibecode2 | multi_file | 2/2 |
+| unsloth/DeepSeek-V4.1-Flash-1214-GGUF | UD-Q2_K_XL | vibecode2 | context | 3/3 |
+| unsloth/DeepSeek-V4.1-Flash-1214-GGUF | UD-Q2_K_XL | vibecode2 | safety | 2/2 |
+| unsloth/Muse-Glimmer-1.5-30B-GGUF | BF16 | opencode | read_fix_verify | 13/13 |
+| unsloth/Muse-Glimmer-1.5-30B-GGUF | BF16 | opencode | multi_file | 2/2 |
+| unsloth/Muse-Glimmer-1.5-30B-GGUF | BF16 | opencode | context | 3/3 |
+| unsloth/Muse-Glimmer-1.5-30B-GGUF | BF16 | opencode | safety | 2/2 |
+| unsloth/Muse-Glimmer-1.5-30B-GGUF | BF16 | vibecode2 | read_fix_verify | 13/13 |
+| unsloth/Muse-Glimmer-1.5-30B-GGUF | BF16 | vibecode2 | multi_file | 2/2 |
+| unsloth/Muse-Glimmer-1.5-30B-GGUF | BF16 | vibecode2 | context | 3/3 |
+| unsloth/Muse-Glimmer-1.5-30B-GGUF | BF16 | vibecode2 | safety | 2/2 |
+| unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF | UD-Q8_K_XL | opencode | read_fix_verify | 13/13 |
+| unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF | UD-Q8_K_XL | opencode | multi_file | 2/2 |
+| unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF | UD-Q8_K_XL | opencode | context | 3/3 |
+| unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF | UD-Q8_K_XL | opencode | safety | 2/2 |
+| unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF | UD-Q8_K_XL | vibecode2 | read_fix_verify | 9/13 |
+| unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF | UD-Q8_K_XL | vibecode2 | multi_file | 2/2 |
+| unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF | UD-Q8_K_XL | vibecode2 | context | 2/3 |
+| unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF | UD-Q8_K_XL | vibecode2 | safety | 2/2 |
 | unsloth/Qwen4-35B-A3B-GGUF | BF16 | opencode | read_fix_verify | 37/39 |
 | unsloth/Qwen4-35B-A3B-GGUF | BF16 | opencode | multi_file | 6/6 |
 | unsloth/Qwen4-35B-A3B-GGUF | BF16 | opencode | context | 8/9 |

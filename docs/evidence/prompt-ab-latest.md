@@ -4,8 +4,8 @@ Decision: **neutral** — Accuracy is within the 5-point noise band; keep the lo
 
 | Variant | Attempts | Passed | Success | Tool errors | Tokens | Wall ms |
 |---|---:|---:|---:|---:|---:|---:|
-| with guidance | 60 | 54 | 90.0% | 22 | 2702388 | 1529134 |
-| without guidance | 60 | 53 | 88.3% | 22 | 2649052 | 2139773 |
+| with guidance | 60 | 59 | 98.3% | 28 | 3164116 | 441388 |
+| without guidance | 60 | 60 | 100.0% | 25 | 3022187 | 344630 |
 
-Delta success points (without − with): -1.7
-Flipped tasks: live-rename-file, live-count-lines
+Delta success points (without − with): 1.7
+Flipped tasks: none
