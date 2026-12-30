@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import {
   Composer,
+  composerModelDescription,
   PermissionMenu,
   PermissionsMenu,
   basicGroupState,
@@ -47,6 +48,23 @@ describe('contextLabel / modelDescription', () => {
     const qwen: ComposerModel = { id: 'qwen3-8b', contextLength: 32_768, thinking: detectThinking('qwen3-8b') }
     expect(modelDescription(qwen)).toBe('32K context · Thinking')
     expect(modelDescription({ id: 'mock-model', thinking: null })).toBe('Context unknown · No thinking')
+    expect(
+      composerModelDescription({
+        ...qwen,
+        provider: { kind: 'lmStudio', label: 'LM Studio', baseURL: 'http://127.0.0.1:1234/v1' },
+        loaded: true
+      })
+    ).toBe('LM Studio · Loaded · 32K context · Thinking')
+  })
+
+  it('shows a visible folder attachment chip with its own kind', () => {
+    const markup = html({
+      attachments: [{ path: '/Users/me/Notes', name: 'Notes', kind: 'folder' }],
+      onRemoveAttachment: () => undefined
+    })
+    expect(markup).toContain('data-kind="folder"')
+    expect(markup).toContain('Folder')
+    expect(markup).toContain('Notes')
   })
 })
 

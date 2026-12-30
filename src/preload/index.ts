@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import type { ServerMessage } from '@modules/protocol'
 import type { EngineBridge, EngineExitInfo, McpTaskView, VibeBridge, WorkspaceBridge } from './api'
 
@@ -70,6 +70,7 @@ const workspace: WorkspaceBridge = {
   listCommands: (root) => ipcRenderer.invoke('workspace:commands', root),
   listFiles: (root) => ipcRenderer.invoke('workspace:files', root),
   expandContext: (root, ref) => ipcRenderer.invoke('workspace:context', root, ref),
+  expandDroppedFolder: (path) => ipcRenderer.invoke('workspace:folder-context', path),
   pickAttachments: (root) => ipcRenderer.invoke('workspace:pick-attachments', root),
   readDoc: (root, kind) => ipcRenderer.invoke('workspace:doc:read', root, kind),
   writeDoc: (root, kind, content) => ipcRenderer.invoke('workspace:doc:write', root, kind, content),
@@ -147,6 +148,17 @@ const workspace: WorkspaceBridge = {
   }
 }
 
-const vibe: VibeBridge = Object.freeze({ platform: process.platform, engine, workspace })
+const vibe: VibeBridge = Object.freeze({
+  platform: process.platform,
+  engine,
+  workspace,
+  pathForFile: (file: File): string => {
+    try {
+      return webUtils.getPathForFile(file)
+    } catch {
+      return ''
+    }
+  }
+})
 
 contextBridge.exposeInMainWorld('vibe', vibe)

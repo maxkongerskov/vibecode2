@@ -403,11 +403,11 @@ const BuildGuardView = memo(function BuildGuardView({ block }: { block: BuildGua
 
 const CompactionView = memo(function CompactionView({ block, verbosity }: { block: CompactionBlock; verbosity: Verbosity }) {
   return (
-    <div className="vc-compaction" data-block="compaction" role="separator" aria-label="Context compacted">
+    <div className="vc-compaction" data-block="compaction" data-testid="compaction-line" role="separator" aria-label="Context compacted">
       <span className="vc-compaction__line" />
       <span className="vc-compaction__label">
         <Icon name="refresh" size={12} />
-        Context compacted · {block.droppedMessages} earlier message{block.droppedMessages === 1 ? '' : 's'} folded
+        Context compacted — {block.droppedMessages} earlier message{block.droppedMessages === 1 ? '' : 's'} summarized
       </span>
       <span className="vc-compaction__line" />
       {verbosity === 'verbose' && block.summaryPreview ? <div className="vc-compaction__preview">{block.summaryPreview}</div> : null}

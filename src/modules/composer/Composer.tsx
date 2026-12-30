@@ -34,11 +34,20 @@ import {
   type ThinkingCapability
 } from '@modules/modes'
 
+export interface ComposerModelProvider {
+  kind: string
+  baseURL?: string
+  label?: string
+}
+
 export interface ComposerModel {
   id: string
   displayName?: string
   contextLength?: number
   thinking: ThinkingCapability | null
+  /** Local provider this model was discovered from (models on this Mac). */
+  provider?: ComposerModelProvider
+  loaded?: boolean
 }
 
 export interface ConnectionView {
@@ -50,6 +59,7 @@ export interface ConnectionView {
 export interface ComposerAttachment {
   path: string
   name: string
+  kind?: 'image' | 'folder'
 }
 
 export interface ComposerWorktree {
@@ -78,7 +88,11 @@ export interface ComposerProps {
   capability: ThinkingCapability | null
   models: ComposerModel[]
   activeModelId: string | null
-  onPickModel?(id: string): void
+  onPickModel?(id: string, provider?: ComposerModelProvider): void
+  /** Provider the active chat is currently connected to, for selected-state comparison. */
+  activeProvider?: ComposerModelProvider
+  /** Called when the model menu opens so cross-provider loaded models can refresh. */
+  onModelMenuOpen?(): void
   connection?: ConnectionView | null
   onTestConnection?(): void
   /** Session worktree chip (Phase 6): clicking it opens the review sheet. */
@@ -105,6 +119,8 @@ export interface ComposerProps {
   onRemoveAttachment?(path: string): void
   /** A pasted/dropped image data URL. */
   onAttachImage?(dataUrl: string, name: string): void
+  /** A dropped folder (resolved filesystem path). */
+  onAttachFolder?(path: string, name?: string): void
   /** Running background jobs for the Activity popover. */
   jobs?: BackgroundJobView[]
   onKillJob?(id: string): void
@@ -133,6 +149,34 @@ export function modelDescription(model: ComposerModel): string {
   return `${contextLabel(model.contextLength)} · ${thinking}`
 }
 
+/** Provider-aware description for the cross-provider model menu. */
+export function composerModelDescription(model: ComposerModel): string {
+  const provider = model.provider
+  const prefix = provider
+    ? `${provider.label ?? provider.kind}${model.loaded ? ' · Loaded' : ''} · `
+    : ''
+  return `${prefix}${modelDescription(model)}`
+}
+
+function sameComposerProvider(a: ComposerModelProvider, b: ComposerModelProvider): boolean {
+  return (
+    a.kind === b.kind &&
+    (a.baseURL ?? '').replace(/\/+$/, '').toLowerCase() === (b.baseURL ?? '').replace(/\/+$/, '').toLowerCase()
+  )
+}
+
+function droppedPathForFile(file: File): string {
+  const vibe = (globalThis as unknown as { vibe?: { pathForFile?: (file: File) => string } }).vibe
+  try {
+    const path = vibe?.pathForFile?.(file)
+    if (typeof path === 'string' && path.length > 0) return path
+  } catch {
+    // fall through to legacy File.path
+  }
+  const legacy = (file as File & { path?: string }).path
+  return typeof legacy === 'string' ? legacy : ''
+}
+
 function connectionText(connection: ConnectionView | null | undefined, modelCount: number): string {
   if (!connection || connection.state === 'probing') return 'Connecting…'
   if (connection.state === 'error') return `Unreachable${connection.error ? ` · ${connection.error}` : ''}`
@@ -153,6 +197,8 @@ export function Composer({
   models,
   activeModelId,
   onPickModel,
+  activeProvider,
+  onModelMenuOpen,
   connection = null,
   onTestConnection,
   worktree = null,
@@ -170,6 +216,7 @@ export function Composer({
   attachments = [],
   onRemoveAttachment,
   onAttachImage,
+  onAttachFolder,
   jobs = [],
   onKillJob,
   onCommand,
@@ -349,13 +396,18 @@ export function Composer({
   const thinkLevels = thinkOptionValues(capability)
   const effectiveThink = effortForModel(modes.think, capability) ?? modes.think
 
-  const modelItems: ChipItem[] = models.map((model) => ({
-    id: model.id,
-    label: model.displayName ?? model.id,
-    description: modelDescription(model),
-    selected: model.id === activeModelId,
-    onSelect: () => onPickModel?.(model.id)
-  }))
+  const modelItems: ChipItem[] = models.map((model) => {
+    const providerId = model.provider ? `${model.provider.kind}\0${model.provider.baseURL ?? ''}\0` : ''
+    return {
+      id: `${providerId}${model.id}`,
+      label: model.displayName ?? model.id,
+      description: composerModelDescription(model),
+      selected:
+        model.id === activeModelId &&
+        (!activeProvider || !model.provider || sameComposerProvider(model.provider, activeProvider)),
+      onSelect: () => onPickModel?.(model.id, model.provider)
+    }
+  })
   const thinkItems: ChipItem[] = thinkLevels.map((level) => ({
     id: level,
     label: THINK_LABELS[level],
@@ -389,11 +441,19 @@ export function Composer({
   }
 
   const onDrop = (event: React.DragEvent<HTMLDivElement>): void => {
-    if (!onAttachImage) return
-    const files = Array.from(event.dataTransfer.files).filter((file) => file.type.startsWith('image/'))
-    if (files.length === 0) return
+    const dropped = Array.from(event.dataTransfer.files)
+    if (dropped.length === 0) return
+    const images = onAttachImage ? dropped.filter((file) => file.type.startsWith('image/')) : []
+    const others = onAttachFolder ? dropped.filter((file) => !file.type.startsWith('image/')) : []
+    if (images.length === 0 && others.length === 0) return
     event.preventDefault()
-    for (const file of files.slice(0, 4)) readImageFile(file)
+    for (const file of images.slice(0, 4)) readImageFile(file)
+    if (onAttachFolder) {
+      for (const file of others.slice(0, 4)) {
+        const path = droppedPathForFile(file)
+        if (path) onAttachFolder(path, file.name)
+      }
+    }
   }
 
   return (
@@ -409,8 +469,14 @@ export function Composer({
         {attachments.length > 0 ? (
           <div className="vc-attachments" data-testid="composer-attachments">
             {attachments.map((attachment) => (
-              <span className="vc-attachment" key={attachment.path} title={attachment.path}>
-                <Icon name="paperclip" size={12} />
+              <span
+                className={`vc-attachment${attachment.kind === 'folder' ? ' vc-attachment--folder' : ''}`}
+                key={attachment.path}
+                title={attachment.path}
+                data-kind={attachment.kind ?? 'image'}
+              >
+                <Icon name={attachment.kind === 'folder' ? 'folder' : 'paperclip'} size={12} />
+                {attachment.kind === 'folder' ? <span className="vc-attachment__tag">Folder</span> : null}
                 <span className="vc-attachment__name">{attachment.name}</span>
                 {onRemoveAttachment ? (
                   <button
@@ -538,8 +604,9 @@ export function Composer({
               label="Model"
               value={activeModel ? activeModel.displayName ?? activeModel.id : 'None'}
               items={modelItems}
-              menuTitle="Models from the active provider"
+              menuTitle="Models on this Mac"
               ariaLabel="Model"
+              onOpen={onModelMenuOpen}
               searchable
               searchPlaceholder="Search models…"
               searchLabel="Search models"

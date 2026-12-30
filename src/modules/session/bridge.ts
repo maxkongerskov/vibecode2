@@ -53,6 +53,8 @@ export interface DeskProbedModel {
   family?: string
   quantization?: string
   runtime?: string
+  /** Provider-reported loaded/resident state when available. */
+  loaded?: boolean
   profile?: DeskModelProfile
 }
 

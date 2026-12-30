@@ -38,6 +38,7 @@ import {
   createProjectSkill,
   defaultAgentTemplate,
   expandContextRef,
+  expandDroppedFolder,
   listProjectAgents,
   writeProjectAgent,
   isProjectDocKind,
@@ -108,6 +109,7 @@ const CHANNELS = [
   'workspace:commands',
   'workspace:files',
   'workspace:context',
+  'workspace:folder-context',
   'workspace:pick-attachments',
   'workspace:doc:read',
   'workspace:doc:write',
@@ -653,6 +655,13 @@ export function registerWorkspaceIpc(options: WorkspaceIpcOptions): WorkspaceIpc
     const result = win ? await dialog.showOpenDialog(win, dialogOptions) : await dialog.showOpenDialog(dialogOptions)
     if (result.canceled || result.filePaths.length === 0) return []
     return result.filePaths.slice(0, 4).map((path) => ({ path, name: basename(path) }))
+  })
+
+  ipcMain.handle('workspace:folder-context', async (_event, rawPath: unknown) => {
+    if (typeof rawPath !== 'string' || !rawPath.trim() || rawPath.length > 1200) {
+      return { ok: false, label: '@folder', error: 'Invalid folder path.' }
+    }
+    return expandDroppedFolder(rawPath)
   })
 
   ipcMain.handle('workspace:files', async (_event, rawRoot: unknown) => {

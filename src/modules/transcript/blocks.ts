@@ -880,7 +880,10 @@ export function isBlockHidden(block: TranscriptBlock, view: ViewOptions): boolea
       // Focus folds tool cards to the state line only; Quiet keeps a one-line receipt (the component decides).
       return view.focus
     case 'compaction':
-      return verbosity === 'quiet'
+      // A completed compaction is a structural event in the conversation: always show
+      // its clear separator line, even in Quiet/Focus, so the transcript stays honest
+      // about when earlier context was summarized.
+      return false
     case 'build-guard':
       return block.status === 'skipped' && verbosity === 'quiet'
     case 'approval':

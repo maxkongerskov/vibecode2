@@ -20,6 +20,7 @@ export {
   isEmbeddingModelId,
   parseLmStudioV0Models,
   parseLmStudioV1Models,
+  parseOllamaPs,
   parseOllamaShow,
   parseOllamaTags,
   resolveContextLength,

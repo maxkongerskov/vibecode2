@@ -343,6 +343,7 @@ export interface WorkspaceSearchResult {
 export interface WorkspaceAttachment {
   path: string
   name: string
+  kind?: 'image' | 'folder'
 }
 
 export interface WorkspaceContextExpansion {
@@ -381,6 +382,7 @@ export interface WorkspaceBridge {
   listCommands?(root: string): Promise<WorkspaceCommand[]>
   listFiles?(root: string): Promise<string[]>
   expandContext?(root: string, ref: string): Promise<WorkspaceContextExpansion>
+  expandDroppedFolder?(path: string): Promise<WorkspaceContextExpansion>
   pickAttachments?(root: string): Promise<WorkspaceAttachment[]>
   readDoc?(root: string, kind: ProjectDocKind): Promise<ProjectDoc>
   writeDoc?(root: string, kind: ProjectDocKind, content: string): Promise<ProjectDoc>

@@ -70,6 +70,7 @@ export {
   MAX_CONTEXT_CHARS,
   MAX_INDEX_FILES,
   expandContextRef,
+  expandDroppedFolder,
   listProjectFiles,
   saveImageAttachment,
   type ContextExpansion

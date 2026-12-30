@@ -111,6 +111,8 @@ export interface ChipProps {
   searchPlaceholder?: string
   searchLabel?: string
   onClick?: () => void
+  /** Called when the dropdown is about to open (e.g. refresh live model inventory). */
+  onOpen?: () => void
 }
 
 export function filterChipItems(items: ChipItem[], rawQuery: string): ChipItem[] {
@@ -135,7 +137,8 @@ export function Chip({
   searchable = false,
   searchPlaceholder = 'Search…',
   searchLabel,
-  onClick
+  onClick,
+  onOpen
 }: ChipProps) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -178,6 +181,7 @@ export function Chip({
         aria-controls={hasMenu && open ? menuId : undefined}
         onClick={() => {
           if (hasMenu) {
+            if (!open) onOpen?.()
             setQuery('')
             setOpen((v) => !v)
           }

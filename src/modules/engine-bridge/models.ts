@@ -45,6 +45,8 @@ export interface ProbedModel {
   quantization?: string
   /** Runtime hint discovered from the server's model metadata (e.g. "vllm"). */
   runtime?: string
+  /** Whether the provider advertises this model as currently loaded/resident. */
+  loaded?: boolean
   /** Detailed models.dev-style capability profile (catalog + runtime). */
   profile?: ModelCatalogProfile
 }
@@ -183,6 +185,27 @@ export function resolveContextLength(modelId: string, apiValue: number | undefin
   return knownContextLength(modelId)
 }
 
+/** Read a provider's loaded/resident hint without inventing one when it is absent. */
+function loadedFlagFromItem(item: Record<string, unknown>): boolean | undefined {
+  if (typeof item['loaded'] === 'boolean') return item['loaded']
+  const status = item['status']
+  if (status && typeof status === 'object' && !Array.isArray(status)) {
+    const value = (status as Record<string, unknown>)['value']
+    if (typeof value === 'string') {
+      const lower = value.trim().toLowerCase()
+      if (lower === 'loaded') return true
+      if (lower === 'unloaded' || lower === 'not-loaded' || lower === 'not loaded') return false
+    }
+  }
+  if (typeof item['state'] === 'string') {
+    const lower = item['state'].trim().toLowerCase()
+    if (lower === 'loaded' || lower === 'ready') return true
+    if (lower === 'unloaded' || lower === 'not-loaded' || lower === 'not loaded') return false
+  }
+  if (Array.isArray(item['loaded_instances'])) return item['loaded_instances'].length > 0
+  return undefined
+}
+
 /** Parse a /v1/models JSON body into model records. Accepts `{ data: [...] }` or an array. */
 export function parseModelsResponse(json: unknown): ProbedModel[] {
   const list = Array.isArray(json)
@@ -208,6 +231,8 @@ export function parseModelsResponse(json: unknown): ProbedModel[] {
     const vision = item['supports_vision'] ?? item['supportsVision']
     const owner = typeof item['owned_by'] === 'string' ? item['owned_by'].trim() : ''
     const model: ProbedModel = { id }
+    const loaded = loadedFlagFromItem(item)
+    if (loaded !== undefined) model.loaded = loaded
     if (typeof name === 'string' && name.trim() && name.trim() !== id) model.displayName = name.trim()
     if (contextLength !== undefined) model.contextLength = contextLength
     if (params !== undefined) model.parameterCountB = params
@@ -323,7 +348,9 @@ export function parseLmStudioV1Models(json: unknown): Array<{ id: string; patch:
     if (displayName && displayName !== id) patch.displayName = displayName
     const params = parseParameterCountB(item['params_string'] ?? item['paramsString'])
     const maxContext = intField(item, ['max_context_length', 'maxContextLength'])
-    const loaded = Array.isArray(item['loaded_instances']) ? item['loaded_instances'][0] : undefined
+    const loadedInstances = Array.isArray(item['loaded_instances']) ? item['loaded_instances'] : undefined
+    if (loadedInstances !== undefined) patch.loaded = loadedInstances.length > 0
+    const loaded = loadedInstances?.[0]
     const loadedConfig =
       loaded && typeof loaded === 'object' && !Array.isArray(loaded)
         ? (loaded as Record<string, unknown>)['config']
@@ -365,6 +392,11 @@ export function parseLmStudioV0Models(json: unknown): Array<{ id: string; patch:
     const type = typeof item['type'] === 'string' ? item['type'].toLowerCase() : ''
     if (type && type !== 'llm' && type !== 'vlm') continue
     const patch: Partial<ProbedModel> = {}
+    if (typeof item['state'] === 'string') {
+      const state = item['state'].trim().toLowerCase()
+      if (state === 'loaded' || state === 'ready') patch.loaded = true
+      else if (state === 'not-loaded' || state === 'unloaded' || state === 'not loaded') patch.loaded = false
+    }
     const context = intField(item, ['max_context_length', 'maxContextLength'])
     if (context !== undefined) patch.contextLength = context
     const quantization = quantizationLabel(item['quantization'])
@@ -401,6 +433,21 @@ export function parseOllamaTags(json: unknown): Array<{ id: string; patch: Parti
       if (family) patch.family = family
     }
     out.push({ id, patch })
+  }
+  return out
+}
+
+/** Ollama `/api/ps` — models currently resident in memory. */
+export function parseOllamaPs(json: unknown): string[] {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return []
+  const list = (json as { models?: unknown }).models
+  if (!Array.isArray(list)) return []
+  const out: string[] = []
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue
+    const item = entry as Record<string, unknown>
+    const id = stringField(item, ['name', 'model'])
+    if (id) out.push(id)
   }
   return out
 }
@@ -493,6 +540,11 @@ async function enrichOllama(
   const byId = new Map(models.map((model) => [model.id.toLowerCase(), model]))
   const tagged = parseOllamaTags(tags)
   for (const entry of tagged) upsertModel(models, byId, entry.id, entry.patch)
+  const ps = await fetchJson(fetchImpl, `${root}/api/ps`, headers, nativeTimeout)
+  if (ps !== null) {
+    const running = new Set(parseOllamaPs(ps).map((id) => id.toLowerCase()))
+    for (const model of models) model.loaded = running.has(model.id.toLowerCase())
+  }
 
   // Fetch `/api/show` for each installed model (bounded, small concurrency) to get
   // context length + tools/vision/thinking. A failed show never fails the probe.

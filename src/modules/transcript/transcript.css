@@ -658,10 +658,15 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  padding: 4px 10px;
+  border: var(--vc-hairline-width) solid var(--vc-hairline);
+  border-radius: 999px;
+  background: var(--vc-surface);
   white-space: nowrap;
   font-family: var(--vc-font-ui);
   font-size: 12px;
-  color: var(--vc-muted);
+  font-weight: 500;
+  color: var(--vc-ink-soft);
 }
 
 .vc-compaction__preview {

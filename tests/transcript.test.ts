@@ -196,7 +196,7 @@ describe('view policy', () => {
     expect(effectiveVerbosity({ verbose: 'standard', focus: true })).toBe('quiet')
   })
 
-  it('hides usage rows below Verbose, tool cards in Focus, and compaction in Quiet', () => {
+  it('hides usage rows below Verbose and tool cards in Focus, but always shows compaction lines', () => {
     const usageInfo = { kind: 'info', id: 'i1', turnId: 't1', tone: 'usage', message: '1 in · 2 out' } as const
     const noticeInfo = { kind: 'info', id: 'i2', turnId: 't1', tone: 'cap', message: 'cap' } as const
     expect(isBlockHidden(usageInfo, { verbose: 'standard', focus: false })).toBe(true)
@@ -210,7 +210,8 @@ describe('view policy', () => {
 
     const compaction = { kind: 'compaction', id: 'c1', turnId: 't1', summaryPreview: '', droppedMessages: 3 } as const
     expect(isBlockHidden(compaction, { verbose: 'standard', focus: false })).toBe(false)
-    expect(isBlockHidden(compaction, { verbose: 'quiet', focus: false })).toBe(true)
+    expect(isBlockHidden(compaction, { verbose: 'quiet', focus: false })).toBe(false)
+    expect(isBlockHidden(compaction, { verbose: 'quiet', focus: true })).toBe(false)
 
     const pendingApproval = {
       kind: 'approval',

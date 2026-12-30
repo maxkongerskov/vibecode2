@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Button, Icon, useToast } from '@modules/design-system'
 import { shortWorktreeBranch } from '@modules/composer'
-import type { BackendKind, EngineReport, EngineSettings, PermissionRule } from '@modules/protocol'
+import type { BackendConfig, BackendKind, EngineReport, EngineSettings, PermissionRule } from '@modules/protocol'
 import type { BlockedEntry } from '@modules/permissions'
 import {
   DeskController,
@@ -80,6 +80,8 @@ interface DeskHostProps {
   onForkTurn(turnId: string): void
   /** Bumped when the user explicitly switches the open chat's provider. */
   providerEpoch: number
+  /** Switch this chat to a model discovered on another local provider. */
+  onSwitchProviderModel?(backend: BackendConfig, modelId: string): void | Promise<void>
 }
 
 /** One chat's live desk: its own DeskController over the workspace mode store. */
@@ -105,6 +107,7 @@ function DeskHost({
   onOpenPermissions,
   onBlocked,
   onForkTurn,
+  onSwitchProviderModel,
   providerEpoch
 }: DeskHostProps) {
   // Freeze the connect inputs the chat was opened with. The desk checkpoints its active
@@ -166,6 +169,7 @@ function DeskHost({
       engine={engine}
       modelContext={modelContext}
       modelCompatibility={modelCompatibility}
+      onSwitchProviderModel={onSwitchProviderModel}
       sandbox={sandbox}
       onSandboxChange={onSandboxChange}
       onCapabilitiesReady={onCapabilitiesReady}
@@ -930,6 +934,13 @@ export function WorkspaceShell() {
     },
     [applyProviderChange, controller]
   )
+  const switchSessionProviderModel = useCallback(
+    async (sessionId: string, backend: BackendConfig, modelId: string): Promise<void> => {
+      const switched = await controller.setSessionBackend(sessionId, backend, modelId)
+      if (switched) setProviderEpoch((value) => value + 1)
+    },
+    [controller]
+  )
   const changeBackendURL = useCallback(
     (url: string) => {
       void applyProviderChange(() => controller.setBackendURL(url))
@@ -1097,6 +1108,9 @@ export function WorkspaceShell() {
             onOpenPermissions={() => setPermissionsOpen(true)}
             onBlocked={recordBlocked}
             providerEpoch={providerEpoch}
+            onSwitchProviderModel={(nextBackend, nextModelId) =>
+              switchSessionProviderModel(activeSession.id, nextBackend, nextModelId)
+            }
             onForkTurn={(turnId) => {
               void controller.forkSessionAtTurn(activeSession.id, turnId).then((result) => {
                 if (!result.ok) toast.push(result.error ?? 'Could not fork this chat.', 'err')

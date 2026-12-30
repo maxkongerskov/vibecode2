@@ -498,11 +498,15 @@ export class WorkspaceController {
    * Settings/Sidebar while a chat is open). The model is cleared so the new backend picks
    * its own first model on reconnect.
    */
-  async setSessionBackend(sessionId: string, backend: BackendConfig): Promise<boolean> {
+  async setSessionBackend(
+    sessionId: string,
+    backend: BackendConfig,
+    modelId: string | null = null
+  ): Promise<boolean> {
     const record = this.state.sessions.find((session) => session.id === sessionId)
     if (!record) return false
-    if (sameBackend(record.backend, backend) && record.modelId === null) return false
-    const next: WorkspaceSession = { ...record, backend: { ...backend }, modelId: null, updatedAt: this.now() }
+    if (sameBackend(record.backend, backend) && record.modelId === modelId) return false
+    const next: WorkspaceSession = { ...record, backend: { ...backend }, modelId, updatedAt: this.now() }
     this.replaceSession(next)
     if (this.bridge) await this.bridge.putSession(next).catch(() => false)
     return true

@@ -178,6 +178,28 @@ export async function expandContextRef(projectRoot: string, raw: string): Promis
   return { ok: true, label, content: body.text }
 }
 
+/**
+ * Expand a folder explicitly dropped/attached by the user (may live outside the bound
+ * project). Returns a bounded file listing; never reads file contents.
+ */
+export async function expandDroppedFolder(rawPath: string): Promise<ContextExpansion> {
+  const input = rawPath.trim()
+  if (!input) return { ok: false, label: '@folder', error: 'Empty folder path.' }
+  const target = resolve(input)
+  try {
+    const real = await realpath(target)
+    const info = await stat(real)
+    if (!info.isDirectory()) return { ok: false, label: `@folder:${basename(real)}`, error: 'Not a folder.' }
+    const files = await walkFiles(real)
+    const listed = files.slice(0, 200)
+    const lines = listed.map((file) => file)
+    if (files.length > listed.length) lines.push(`… ${files.length - listed.length} more files`)
+    return { ok: true, label: `@folder:${basename(real)}`, content: lines.join('\n') || '(empty folder)' }
+  } catch {
+    return { ok: false, label: `@folder:${basename(target)}`, error: 'Folder could not be read.' }
+  }
+}
+
 /** Relative path helper for UI labels. */
 export function workspaceRelative(root: string, absolute: string): string {
   const rel = relative(resolve(root), absolute).split(sep).join('/')

@@ -58,6 +58,13 @@ export {
   type SettingSearchEntry,
   type SettingsSearchGroup
 } from './settings-search'
+export {
+  discoverLocalProviderModels,
+  localProviderTargets,
+  providerKey,
+  type LocalProviderInfo,
+  type LocalProviderModel
+} from './local-providers'
 export { DeskView, type DeskRestore, type DeskViewProps, type DeskWorktreeView } from './DeskView'
 export { approvalDecisionFromRemote, patchDecisionFromRemote } from './remote-decision'
 export { acpStopReasonForOutcome } from './remote-outcome'

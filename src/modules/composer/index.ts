@@ -27,11 +27,13 @@ export {
 } from './mentions'
 export {
   Composer,
+  composerModelDescription,
   contextLabel,
   modelDescription,
   shortWorktreeBranch,
   type ComposerAttachment,
   type ComposerModel,
+  type ComposerModelProvider,
   type ComposerProps,
   type ComposerWorktree,
   type ConnectionView

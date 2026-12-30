@@ -342,6 +342,7 @@ export interface WorkspaceBridge {
   listCommands(root: string): Promise<SlashCommandView[]>
   listFiles(root: string): Promise<string[]>
   expandContext(root: string, ref: string): Promise<ContextExpansionView>
+  expandDroppedFolder(path: string): Promise<ContextExpansionView>
   pickAttachments(root: string): Promise<WorkspaceAttachmentView[]>
   readDoc(root: string, kind: ProjectDocKindView): Promise<ProjectDocView>
   writeDoc(root: string, kind: ProjectDocKindView, content: string): Promise<ProjectDocView>
@@ -514,6 +515,7 @@ export interface WorkspaceSearchResultView {
 }
 
 export interface WorkspaceAttachmentView {
+  kind?: 'image' | 'folder'
   path: string
   name: string
 }
@@ -538,4 +540,6 @@ export interface VibeBridge {
   readonly platform: string
   readonly engine: EngineBridge
   readonly workspace: WorkspaceBridge
+  /** Resolve the real filesystem path of a dropped/pasted File (Electron webUtils). */
+  pathForFile?(file: File): string
 }

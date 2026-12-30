@@ -13,7 +13,7 @@ import {
   matchingFiles,
   mentionQuery
 } from '@modules/composer'
-import { expandContextRef, listProjectFiles, saveImageAttachment } from '@modules/projects'
+import { expandContextRef, expandDroppedFolder, listProjectFiles, saveImageAttachment } from '@modules/projects'
 import { DEFAULT_MODES } from '@modules/modes'
 
 const tempDirs: string[] = []
@@ -104,6 +104,22 @@ describe('workspace file index and context expansion', () => {
     writeFileSync(join(root, 'ok.txt'), 'ok')
     expect(await expandContextRef(root, '../outside.txt')).toMatchObject({ ok: false })
     expect(await expandContextRef(root, 'missing.txt')).toMatchObject({ ok: false })
+  })
+
+  it('expands an explicitly dropped folder outside the workspace without reading files', async () => {
+    const root = tempDir()
+    const dropped = join(root, 'Dropped Notes')
+    mkdirSync(join(dropped, 'nested'), { recursive: true })
+    writeFileSync(join(dropped, 'a.txt'), 'private content')
+    writeFileSync(join(dropped, 'nested/b.txt'), 'more')
+    const expanded = await expandDroppedFolder(dropped)
+    expect(expanded).toEqual({
+      ok: true,
+      label: '@folder:Dropped Notes',
+      content: 'a.txt\nnested/b.txt'
+    })
+    expect(expanded.content).not.toContain('private content')
+    expect(await expandDroppedFolder(join(dropped, 'a.txt'))).toMatchObject({ ok: false })
   })
 })
 

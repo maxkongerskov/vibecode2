@@ -672,6 +672,24 @@ describe('WorkspaceController', () => {
     expect(controller.getSnapshot().saveError).toBeNull()
   })
 
+  it('switches a session backend and can pin the model chosen from another local provider', async () => {
+    const bridge = new FakeWorkspace()
+    const controller = makeController(bridge)
+    await controller.addProject(ROOT)
+    const id = (await controller.createSession()).session!.id
+    expect(await controller.setSessionBackend(id, { kind: 'lmStudio', baseURL: 'http://127.0.0.1:1234/v1' }, 'local-model')).toBe(true)
+    let record = controller.getSnapshot().sessions.find((session) => session.id === id)
+    expect(record?.backend).toEqual({ kind: 'lmStudio', baseURL: 'http://127.0.0.1:1234/v1' })
+    expect(record?.modelId).toBe('local-model')
+    expect(await controller.setSessionBackend(id, { kind: 'lmStudio', baseURL: 'http://127.0.0.1:1234/v1' }, 'other-model')).toBe(true)
+    record = controller.getSnapshot().sessions.find((session) => session.id === id)
+    expect(record?.modelId).toBe('other-model')
+    // Provider switches without a model keep clearing the model as before.
+    expect(await controller.setSessionBackend(id, { kind: 'ollama', baseURL: 'http://127.0.0.1:11434/v1' })).toBe(true)
+    record = controller.getSnapshot().sessions.find((session) => session.id === id)
+    expect(record?.modelId).toBeNull()
+  })
+
   it('exports the active chat after flushing and passes errors through', async () => {
     const bridge = new FakeWorkspace()
     const controller = makeController(bridge)

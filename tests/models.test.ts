@@ -18,6 +18,7 @@ import {
   isEmbeddingModelId,
   modelsEndpoint,
   normalizeBaseURL,
+  parseLmStudioV1Models,
   parseModelsResponse,
   parseParameterCountB,
   probeModels,
@@ -304,7 +305,8 @@ describe('runtime-aware native discovery (OpenCode parity slice)', () => {
         supportsVision: true,
         supportsThinking: true,
         family: 'gemma4',
-        quantization: 'Q4_K_M'
+        quantization: 'Q4_K_M',
+        loaded: false
       },
       {
         id: 'qwen3-8b',
@@ -661,5 +663,49 @@ describe('phase 3 discovery cache, embedding exclusion and vLLM runtime', () => 
     expect(stale).toMatchObject({ ok: false, stale: true, cachedAt: 1_000 })
     expect(stale.models.map((model) => model.id)).toEqual(['qwen3-8b'])
     expect(stale.error).toContain('connection refused')
+  })
+})
+
+describe('loaded/resident model metadata', () => {
+  it('parses loaded booleans and status objects from /v1/models', () => {
+    const models = parseModelsResponse({
+      data: [
+        { id: 'a', loaded: true },
+        { id: 'b', loaded: false },
+        { id: 'c', status: { value: 'loaded' } },
+        { id: 'd', status: { value: 'unloaded' } },
+        { id: 'e' }
+      ]
+    })
+    expect(models.find((model) => model.id === 'a')?.loaded).toBe(true)
+    expect(models.find((model) => model.id === 'b')?.loaded).toBe(false)
+    expect(models.find((model) => model.id === 'c')?.loaded).toBe(true)
+    expect(models.find((model) => model.id === 'd')?.loaded).toBe(false)
+    expect(models.find((model) => model.id === 'e')?.loaded).toBeUndefined()
+  })
+
+  it('marks LM Studio loaded_instances and Ollama /api/ps resident models', async () => {
+    const v1 = parseLmStudioV1Models({
+      models: [
+        { type: 'llm', key: 'loaded-model', loaded_instances: [{ config: { context_length: 32768 } }] },
+        { type: 'llm', key: 'cold-model', loaded_instances: [] }
+      ]
+    })
+    expect(v1.find((entry) => entry.id === 'loaded-model')?.patch).toMatchObject({ loaded: true, contextLength: 32768 })
+    expect(v1.find((entry) => entry.id === 'cold-model')?.patch).toMatchObject({ loaded: false })
+
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/v1/models')) return new Response(JSON.stringify({ data: [{ id: 'qwen3:8b' }, { id: 'llama3.2:3b' }] }), { status: 200 })
+      if (url.endsWith('/api/tags')) {
+        return new Response(JSON.stringify({ models: [{ name: 'qwen3:8b' }, { name: 'llama3.2:3b' }] }), { status: 200 })
+      }
+      if (url.endsWith('/api/ps')) return new Response(JSON.stringify({ models: [{ name: 'qwen3:8b' }] }), { status: 200 })
+      if (url.endsWith('/api/show')) return new Response(JSON.stringify({ capabilities: ['completion'] }), { status: 200 })
+      return new Response('{}', { status: 404 })
+    }) as typeof fetch
+    const probe = await probeModels('http://127.0.0.1:11434/v1', { kind: 'ollama', fetchImpl })
+    expect(probe.models.find((model) => model.id === 'qwen3:8b')?.loaded).toBe(true)
+    expect(probe.models.find((model) => model.id === 'llama3.2:3b')?.loaded).toBe(false)
   })
 })

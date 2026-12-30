@@ -4,12 +4,12 @@
 // instrument reducers. Phase 6 lets the shell hand in its own controller (so checkpoints
 // persist to VibeCode2's store), a session-title node, the worktree chip and a restored
 // transcript; the legacy #/desk gate route still builds its own controller.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
-import type { BackendConfig, EngineReport, EngineSettings, PermissionRule, ProviderCompatibility,
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import type { BackendConfig, BackendKind, EngineReport, EngineSettings, PermissionRule, ProviderCompatibility,
   EventMessage
 } from '@modules/protocol'
 import { Badge, Icon } from '@modules/design-system'
-import { Composer, TerminalPanel, expandContextRefs, type BackgroundJobView, type SlashCommand } from '@modules/composer'
+import { Composer, TerminalPanel, expandContextRefs, type BackgroundJobView, type ComposerModel, type ComposerModelProvider, type SlashCommand } from '@modules/composer'
 import { HudPill, StateLine, contextView, isInstrumentActive } from '@modules/instrument'
 import {
   THINK_EFFORTS,
@@ -25,8 +25,10 @@ import {
 } from '@modules/modes'
 import { Transcript, type PendingUserComment } from '@modules/transcript'
 import { upsertRule, type BlockedEntry } from '@modules/permissions'
-import { DeskController, activeModel, capabilityOf, modelLabel, type DeskControllerOptions } from './controller'
-import { backendLabel } from './defaults'
+import { DeskController, activeModel, capabilityOf, enrichModels, modelLabel, type DeskControllerOptions } from './controller'
+import { backendLabel, defaultBaseURL } from './defaults'
+import { windowBridge, type DeskProbedModel } from './bridge'
+import { discoverLocalProviderModels, providerKey, type LocalProviderModel } from './local-providers'
 import { windowWorkspace, type DiagnosticsReport, type WorkspaceAttachment } from './workspace-bridge'
 import { CheckpointsPanel } from './CheckpointsPanel'
 
@@ -74,6 +76,8 @@ export interface DeskViewProps {
   modelContext?: Record<string, number>
   /** User compatibility overrides per model id. */
   modelCompatibility?: Record<string, ProviderCompatibility>
+  /** Switch this chat to a model discovered on another local provider (shell wires reconnect). */
+  onSwitchProviderModel?(backend: BackendConfig, modelId: string): void | Promise<void>
   /** Effective sandbox setting for this chat (Settings or permission menu). */
   sandbox?: boolean
   /** Toggle the sandbox from the input-card permission menu (persisted by shell). */
@@ -124,6 +128,7 @@ export function DeskView({
   engine,
   modelContext,
   modelCompatibility,
+  onSwitchProviderModel,
   sandbox = true,
   onSandboxChange,
   onCapabilitiesReady,
@@ -198,6 +203,111 @@ export function DeskView({
   const rulesRef = useRef<string | null>(null)
   const firstMessageRef = useRef(onFirstMessage)
   firstMessageRef.current = onFirstMessage
+
+  // Cross-provider local model discovery: the picker lists models loaded on this Mac
+  // across every reachable local provider, not just the chat's current backend.
+  const activeBackend = state.backend ?? backend
+  const activeBackendKind = activeBackend.kind
+  const activeBackendBaseURL = activeBackend.baseURL
+  const [localModels, setLocalModels] = useState<LocalProviderModel[]>([])
+  const localModelsEpoch = useRef(0)
+  const refreshLocalModels = useCallback(() => {
+    const currentBridge = bridge === undefined ? windowBridge() : bridge
+    if (!currentBridge) return
+    const active: BackendConfig = {
+      kind: activeBackendKind,
+      ...(activeBackendBaseURL ? { baseURL: activeBackendBaseURL } : {})
+    }
+    const epoch = localModelsEpoch.current + 1
+    localModelsEpoch.current = epoch
+    void discoverLocalProviderModels((url, kind) => currentBridge.probe(url, kind), active)
+      .then((models) => {
+        if (localModelsEpoch.current === epoch) setLocalModels(models)
+      })
+      .catch(() => {
+        // Discovery is best-effort; the active provider's list still renders.
+      })
+  }, [bridge, activeBackendKind, activeBackendBaseURL])
+  useEffect(() => {
+    refreshLocalModels()
+  }, [refreshLocalModels])
+  const activeProvider = useMemo<ComposerModelProvider>(() => {
+    const active = state.backend ?? backend
+    return {
+      kind: active.kind,
+      baseURL: (active.baseURL ?? defaultBaseURL(active.kind) ?? '').replace(/\/+$/, ''),
+      label: backendLabel(active.kind)
+    }
+  }, [state.backend, backend])
+  const composerModels = useMemo<ComposerModel[]>(() => {
+    const merged: ComposerModel[] = []
+    const seen = new Set<string>()
+    if (localModels.length > 0) {
+      const baseModels: DeskProbedModel[] = localModels.map((entry) => {
+        const model = { ...entry } as Record<string, unknown>
+        delete model.provider
+        return model as unknown as DeskProbedModel
+      })
+      const enriched = enrichModels(baseModels, { modelContext, modelCompatibility })
+      enriched.forEach((model, index) => {
+        const source = localModels[index]!
+        const provider: ComposerModelProvider = {
+          kind: source.provider.kind,
+          baseURL: (source.provider.baseURL ?? '').replace(/\/+$/, ''),
+          label: source.provider.label
+        }
+        const key = `${providerKey(provider)}\0${model.id}`
+        if (seen.has(key)) return
+        seen.add(key)
+        merged.push({ ...model, provider, loaded: source.loaded })
+      })
+    }
+    for (const model of state.models) {
+      const key = `${providerKey(activeProvider)}\0${model.id}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      merged.push({ ...model, provider: activeProvider, ...(model.loaded !== undefined ? { loaded: model.loaded } : {}) })
+    }
+    return merged
+  }, [localModels, state.models, activeProvider, modelContext, modelCompatibility])
+  const pickComposerModel = (id: string, provider?: ComposerModelProvider): void => {
+    if (!provider || providerKey(provider) === providerKey(activeProvider)) {
+      void ctrl.chooseModel(id)
+      return
+    }
+    const nextBackend: BackendConfig = {
+      kind: provider.kind as BackendKind,
+      ...(provider.baseURL ? { baseURL: provider.baseURL } : {})
+    }
+    if (onSwitchProviderModel) {
+      void onSwitchProviderModel(nextBackend, id)
+      return
+    }
+    void ctrl.chooseModel(id)
+  }
+  const attachFolder = (path: string, name?: string): void => {
+    const workspace = windowWorkspace()
+    const fallback = name || path.split('/').filter(Boolean).pop() || 'Folder'
+    const add = (label: string): void => {
+      setAttachments((current) => {
+        if (current.some((entry) => entry.path === path)) return current
+        return [...current, { path, name: label, kind: 'folder' as const }].slice(0, 4)
+      })
+    }
+    if (!workspace?.expandDroppedFolder) {
+      add(fallback)
+      return
+    }
+    void workspace
+      .expandDroppedFolder(path)
+      .then((result) => {
+        if (!result.ok) return
+        add(name || result.label.replace(/^@folder:/, '') || fallback)
+      })
+      .catch(() => {
+        // An unreadable dropped path is ignored rather than shown as a valid attachment.
+      })
+  }
 
   useEffect(() => {
     const changedRoot = rootRef.current !== null && rootRef.current !== projectRoot
@@ -456,10 +566,30 @@ export function DeskView({
 
   const dispatch = (text: string): void => {
     const displayText = text
+    const folders = attachments.filter((entry) => entry.kind === 'folder')
+    const images = attachments.filter((entry) => entry.kind !== 'folder')
+    const expandFolders = async (input: string): Promise<{ text: string; attached: number }> => {
+      const workspace = windowWorkspace()
+      if (folders.length === 0 || !workspace?.expandDroppedFolder) return { text: input, attached: 0 }
+      const sections: string[] = []
+      for (const folder of folders) {
+        try {
+          const result = await workspace.expandDroppedFolder(folder.path)
+          if (result.ok && result.content !== undefined) sections.push(`${result.label}:\n${result.content}`)
+        } catch {
+          // Ignore an unreadable folder; keep any other attachments.
+        }
+      }
+      if (sections.length === 0) return { text: input, attached: 0 }
+      return {
+        text: `${input.trimEnd()}\n\n--- Attached Folder ---\n${sections.join('\n\n')}`,
+        attached: sections.length
+      }
+    }
     const send = (modelText: string, attached: number): void => {
       const options = {
         ...(attached > 0 ? { displayText } : {}),
-        ...(attachments.length > 0 ? { images: attachments.map((entry) => entry.path) } : {})
+        ...(images.length > 0 ? { images: images.map((entry) => entry.path) } : {})
       }
       void ctrl.send(modelText, options).then((result) => {
         if (result.ok) {
@@ -471,13 +601,14 @@ export function DeskView({
     }
     const workspace = windowWorkspace()
     const root = mainCheckout ?? projectRoot
-    if (!workspace?.expandContext || !text.includes('@')) {
-      send(text, 0)
-      return
-    }
-    void expandContextRefs(text, (ref) => workspace.expandContext!(root, ref))
-      .then(({ text: expanded, attached }) => send(expanded, attached))
-      .catch(() => send(text, 0))
+    const refs = workspace?.expandContext && text.includes('@')
+      ? expandContextRefs(text, (ref) => workspace.expandContext!(root, ref))
+      : Promise.resolve({ text, attached: 0 })
+    void refs
+      .then(({ text: expanded, attached }) => expandFolders(expanded).then((folded) => send(folded.text, attached + folded.attached)))
+      .catch(() => {
+        void expandFolders(text).then((folded) => send(folded.text, folded.attached))
+      })
   }
   const submit = (text: string): void => dispatch(text)
 
@@ -845,14 +976,15 @@ export function DeskView({
             sandbox={sandbox}
             {...(onSandboxChange ? { onSandboxChange: changeSandbox } : {})}
             capability={capability}
-            models={state.models}
+            models={composerModels}
             activeModelId={state.activeModelId}
-            onPickModel={(id) => {
-              void ctrl.chooseModel(id)
-            }}
+            onPickModel={pickComposerModel}
+            activeProvider={activeProvider}
+            onModelMenuOpen={refreshLocalModels}
             connection={state.connection}
             onTestConnection={() => {
               void ctrl.refreshModels()
+              refreshLocalModels()
             }}
             worktree={worktree}
             rules={rules ?? state.rules}
@@ -882,7 +1014,7 @@ export function DeskView({
               void workspace.pickAttachments(root).then((picked) => {
                 setAttachments((current) => {
                   const seen = new Set(current.map((entry) => entry.path))
-                  return [...current, ...picked.filter((entry) => !seen.has(entry.path))].slice(0, 4)
+                  return [...current, ...picked.filter((entry) => !seen.has(entry.path)).map((entry) => ({ ...entry, kind: 'image' as const }))].slice(0, 4)
                 })
               })
             }}
@@ -892,12 +1024,13 @@ export function DeskView({
               if (!workspace?.saveAttachment) return
               void workspace.saveAttachment(root, dataUrl, name).then((saved) => {
                 if (!saved.ok || !saved.path) return
-                const entry: WorkspaceAttachment = { path: saved.path, name: saved.name ?? name }
+                const entry: WorkspaceAttachment = { path: saved.path, name: saved.name ?? name, kind: 'image' }
                 setAttachments((current) =>
                   current.some((existing) => existing.path === entry.path) ? current : [...current, entry].slice(0, 4)
                 )
               })
             }}
+            onAttachFolder={attachFolder}
             onCommand={runCommand}
             onMention={() => {
               setDraft((current) => `${current}${current && !/\s$/.test(current) ? ' ' : ''}@`)
