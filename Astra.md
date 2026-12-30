@@ -557,3 +557,4 @@ I would address the document hierarchy and architectural contract first, leaving
 - [ ] **Dark theme ASAP** — Thread must ship with the dark theme as a first-class default, not light-only.
 - [ ] **Review-changes control** — replace the review card with a Claude Desktop-style **down arrow** disclosure control for reviewing changes.
 - [ ] **Answer timestamps on hover only** — remove timestamps above answers; show them only when hovering the answer, placed **under** the answer (Claude Desktop thread style).
+- [ ] **Schedule tab** — add a top-level Schedule tab for scheduled tasks/automations.
