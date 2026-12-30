@@ -35,6 +35,21 @@ npx vitest run tests/benchmark-cross-agent.test.ts
 
 API keys are read only from the named env var (`VIBECODE2_BENCH_API_KEY` or `--api-key-env NAME`); report target/config omit key material. `--strict` exits non-zero if any agent had failures (useful for qualification gates).
 
+Long runs can parallelize safely within one endpoint and checkpoint progress:
+
+```bash
+# 4 concurrent attempts; writes cross-agent-progress.json after each settled attempt
+... --repeats 3 --concurrency 4 --agents vibecode2,opencode --out benchmarks/results/qualification/<slug>
+
+# Resume an interrupted run against the same target/model/digest/quantization
+... --repeats 3 --concurrency 4 --resume --out benchmarks/results/qualification/<slug>
+```
+
+For Unsloth Studio models, `POST http://127.0.0.1:8888/models/load` with
+`{"model":"<catalog-id>"}` loads one cached model at a time; use the bearer token from the
+VibeCode2 Unsloth Studio provider key. Keep `--context-length 32768` (same budget for every
+agent) and record the GGUF snapshot commit as `--model-digest`.
+
 ## Qualification record template
 
 Each run writes `cross-agent-latest.json` and `.md`. Archive them with:

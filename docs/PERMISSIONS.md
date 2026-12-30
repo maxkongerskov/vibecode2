@@ -41,7 +41,7 @@ Default for new chats: **Approve for me** (Unsloth's safe default); existing sto
   `PolicyGuard.swift` holds the risk classifier.
 - AgentCore: `ExecutionMode.full` is the explicit unrestricted mode used for Full access (and the
   engine side of Approve/Run automatically), with path-confinement and dangerous-command checks
-  skipped only for that explicit mode (pinned revision `1869fa6`).
+  skipped only for that explicit mode (pinned revision `40e22f8`).
 - Sandbox launch: `host.ts` honors per-session `sandbox` override and environment flags.
 
 ## Verification

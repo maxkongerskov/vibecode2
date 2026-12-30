@@ -364,6 +364,7 @@ export function renderCrossAgentMarkdown(report) {
     '# VibeCode2 cross-agent benchmark',
     '',
     `Mode: ${report.mode}`,
+    `Revisions: VibeCode2 ${report.codeRevision ?? 'unknown'} · AgentCore ${report.agentCoreRevision ?? 'unknown'}`,
     `Target: ${report.target.backendKind} · ${report.target.baseURL} · model ${report.target.model}`,
     `Agents: ${report.agents.join(' vs ')}`,
     `Configuration: timeout ${report.configuration.timeoutMs}ms · context ${report.configuration.contextLength ?? 'model default'} · params ${report.configuration.parameterCountB ?? 'unset'} · repeats ${report.configuration.repeats ?? 1} · digest ${report.configuration.modelDigest ?? 'unset'} · quant ${report.configuration.quantization ?? 'unset'} · key ${report.configuration.apiKeyConfigured ? 'env' : 'none'}`,

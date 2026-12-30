@@ -35,7 +35,11 @@ if (reports.length === 0) {
   process.exit(1)
 }
 const report = aggregateQuantizationReports(reports, {
-  source: fixture ? 'offline-schema-fixture (not live model evidence)' : inputs.map((file) => basename(file)).join(', ')
+  source: fixture
+    ? 'offline-schema-fixture (not live model evidence)'
+    : inputs
+        .map((file) => `${basename(dirname(resolve(file)))}/${basename(file)}`)
+        .join(', ')
 })
 mkdirSync(outDir, { recursive: true })
 const jsonPath = join(outDir, 'quantization-latest.json')

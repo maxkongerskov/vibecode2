@@ -23,6 +23,10 @@
   family-guidance A/B switch and comparison tooling.
 - **Benchmark/qualification**: 20 natural + 4 adversarial tasks, restart/resume
   runner, optional Codex/Claude adapters, offline CI subset and runbook.
+- **Prompt-cache stability (AgentCore `40e22f8`)**: system prompt, transient nudges,
+  tool-schema pruning and deterministic request JSON key order keep the system+tools
+  prefix byte-identical across iterations, so llama.cpp/Unsloth prompt caching reuses
+  it instead of re-prefilling every step (large live latency reduction).
 - **Settings**: global settings search (jumps to matching groups/controls),
   sandbox can be disabled for new chats, detailed model capability display and
   per-model context/compatibility overrides.

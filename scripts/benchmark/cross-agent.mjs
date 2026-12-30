@@ -3,7 +3,7 @@
 // with the same endpoint/model, task fixture, prompt, verifier, timeout and repeat count.
 // Explicitly opt-in live mode (`--live` or VIBECODE2_BENCH_LIVE=1); API keys come from a named
 // environment variable and are never printed or written to the report.
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { arch, cpus, platform, release, tmpdir, totalmem } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -29,6 +29,27 @@ import {
 } from './cross-agent-lib.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+function gitRevision() {
+  if (process.env.VIBECODE2_BENCH_CODE_REVISION) return process.env.VIBECODE2_BENCH_CODE_REVISION
+  try {
+    return execFileSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim()
+  } catch {
+    return null
+  }
+}
+function agentCoreRevision() {
+  try {
+    const source = readFileSync(join(repoRoot, 'sidecar', 'Sources', 'vibecode2-headless', 'Sidecar.swift'), 'utf8')
+    return source.match(/engineRevision\s*=\s*"([0-9a-f]+)"/)?.[1] ?? null
+  } catch {
+    return null
+  }
+}
+const codeRevision = gitRevision()
+const pinnedAgentCoreRevision = agentCoreRevision()
 const sidecarBinary =
   process.env.VIBECODE2_SIDECAR_BIN ??
   join(repoRoot, 'sidecar', '.build', 'debug', 'vibecode2-headless')
@@ -37,11 +58,17 @@ const args = process.argv.slice(2)
 const verbose = args.includes('--verbose')
 const keep = args.includes('--keep')
 const strict = args.includes('--strict')
+const resume = args.includes('--resume')
 const outDir = resolve(flagValue(args, 'out') ?? process.env.VIBECODE2_BENCH_OUT ?? join(repoRoot, 'benchmarks', 'results'))
 const onlyId = flagValue(args, 'id')
 const category = flagValue(args, 'category')
 const limitRaw = flagValue(args, 'limit')
 const limit = limitRaw === undefined ? undefined : Number(limitRaw)
+const concurrencyRaw = flagValue(args, 'concurrency') ?? process.env.VIBECODE2_BENCH_CONCURRENCY ?? '1'
+const concurrency = Number(concurrencyRaw)
+if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 64) {
+  fail('--concurrency must be an integer between 1 and 64')
+}
 
 function fail(message) {
   console.error(`cross-agent FAIL: ${message}`)
@@ -443,11 +470,38 @@ async function runExternalAgentTask(agent, task, index) {
     environment.OPENAI_BASE_URL = liveConfig.baseURL
     if (liveConfig.apiKey) environment.OPENAI_API_KEY = liveConfig.apiKey
     else environment.OPENAI_API_KEY = 'local-benchmark-key'
+    environment.VIBECODE2_BENCH_CODEX_KEY = liveConfig.apiKey || 'local-benchmark-key'
     environment.CODEX_HOME = join(home, '.codex')
+    mkdirSync(environment.CODEX_HOME, { recursive: true })
+    // Codex CLI ignores OPENAI_BASE_URL for custom models; point an isolated
+    // provider at the same OpenAI-compatible endpoint the other agents use.
+    writeFileSync(
+      join(environment.CODEX_HOME, 'config.toml'),
+      [
+        `model = ${JSON.stringify(liveConfig.model)}`,
+        'model_provider = "vibecode2bench"',
+        'approval_policy = "never"',
+        '',
+        '[model_providers.vibecode2bench]',
+        'name = "VibeCode2 Benchmark"',
+        `base_url = ${JSON.stringify(liveConfig.baseURL)}`,
+        'env_key = "VIBECODE2_BENCH_CODEX_KEY"',
+        'wire_api = "responses"',
+        ''
+      ].join('\n')
+    )
   } else {
-    environment.ANTHROPIC_BASE_URL = liveConfig.baseURL
-    if (liveConfig.apiKey) environment.ANTHROPIC_API_KEY = liveConfig.apiKey
-    else environment.ANTHROPIC_API_KEY = 'local-benchmark-key'
+    // Anthropic SDK appends `/v1/messages`, so the base URL is the origin
+    // root rather than the OpenAI-style `.../v1` base. Prefer an auth token
+    // (Bearer) because some local Anthropic-compatible servers reject the
+    // x-api-key header Claude Code sends when only ANTHROPIC_API_KEY is set.
+    const root = new URL(liveConfig.baseURL)
+    root.pathname = root.pathname.replace(/\/v1\/?$/, '')
+    root.search = ''
+    root.hash = ''
+    environment.ANTHROPIC_BASE_URL = root.toString().replace(/\/$/, '')
+    delete environment.ANTHROPIC_API_KEY
+    environment.ANTHROPIC_AUTH_TOKEN = liveConfig.apiKey || 'local-benchmark-key'
   }
   const bin = agent === 'codex' ? codexBin : claudeBin
   const commandArgs = agent === 'codex' ? codexArgs({ config: liveConfig, task }) : claudeArgs({ config: liveConfig, task })
@@ -528,23 +582,84 @@ if (limit !== undefined) {
 if (selected.length === 0) fail('no tasks matched the filter')
 
 const startedAt = Date.now()
-const results = []
-let runIndex = 0
-for (const [index, task] of selected.entries()) {
-  for (const agent of agents) {
-    runIndex += 1
-    process.stdout.write(
-      `[${runIndex}/${selected.length * agents.length}] ${task.id}${task.attempt ? ` #${task.attempt}` : ''} · ${agent} … `
-    )
+const progressPath = join(outDir, 'cross-agent-progress.json')
+const resultKey = (agent, task) => `${agent}\u0000${task.id}\u0000${task.attempt ?? 1}`
+const jobResults = new Map()
+if (resume && existsSync(progressPath)) {
+  try {
+    const previous = JSON.parse(readFileSync(progressPath, 'utf8'))
+    const sameTarget =
+      previous?.target?.model === reportTargetModel() &&
+      (previous?.configuration?.modelDigest ?? null) === (liveConfig.modelDigest ?? null) &&
+      (previous?.configuration?.quantization ?? null) === (liveConfig.quantization ?? null) &&
+      Array.isArray(previous?.agents) &&
+      previous.agents.join(',') === agents.join(',')
+    if (!sameTarget) {
+      console.error('cross-agent: progress file belongs to a different target; starting fresh')
+    } else {
+      for (const row of previous.results ?? []) {
+        const key = resultKey(row.agent, { id: row.id, attempt: row.attempt ?? 1 })
+        if (selected.some((task) => resultKey(row.agent, task) === key)) {
+          jobResults.set(key, row)
+        }
+      }
+      console.error(`cross-agent: resuming with ${jobResults.size} completed attempt(s)`)
+    }
+  } catch (error) {
+    console.error(`cross-agent: ignoring unreadable progress file (${error instanceof Error ? error.message : String(error)})`)
+  }
+}
+function reportTargetModel() {
+  return liveConfig.model
+}
+function writeProgress() {
+  mkdirSync(outDir, { recursive: true })
+  writeFileSync(
+    progressPath,
+    `${JSON.stringify(
+      {
+        target: liveConfig.target,
+        agents,
+        configuration: {
+          timeoutMs: liveConfig.timeoutMs,
+          contextLength: liveConfig.contextLength,
+          parameterCountB: liveConfig.parameterCountB,
+          repeats: liveConfig.repeats,
+          modelDigest: liveConfig.modelDigest,
+          quantization: liveConfig.quantization
+        },
+        results: [...jobResults.values()]
+      },
+      null,
+      2
+    )}\n`
+  )
+}
+const jobs = selected.flatMap((task, index) => agents.map((agent) => ({ task, index, agent })))
+const pending = jobs.filter((job) => !jobResults.has(resultKey(job.agent, job.task)))
+let nextJob = 0
+let finished = jobs.length - pending.length
+async function runWorker() {
+  for (;;) {
+    const job = pending[nextJob++]
+    if (!job) return
+    const { task, index, agent } = job
+    const label = `${task.id}${task.attempt ? ` #${task.attempt}` : ''} · ${agent}`
+    process.stdout.write(`[start] ${label} …\n`)
     const result = agent === 'vibecode2'
       ? await runVibecode2Task(task, index)
       : agent === 'opencode'
         ? await runOpencodeTask(task, index)
         : await runExternalAgentTask(agent, task, index)
-    results.push({ ...result, attempt: task.attempt ?? 1 })
-    console.log(`${result.ok ? 'PASS' : 'FAIL'} (${result.wallMs}ms)${result.ok ? '' : ` — ${result.detail}`}`)
+    const stored = { ...result, attempt: task.attempt ?? 1 }
+    jobResults.set(resultKey(agent, task), stored)
+    finished += 1
+    writeProgress()
+    console.log(`[${finished}/${jobs.length}] ${label} ${stored.ok ? 'PASS' : 'FAIL'} (${stored.wallMs}ms)${stored.ok ? '' : ` — ${stored.detail}`}`)
   }
 }
+await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, pending.length)) }, () => runWorker()))
+const results = jobs.map((job) => jobResults.get(resultKey(job.agent, job.task))).filter(Boolean)
 
 const resultsByAgent = Object.fromEntries(
   agents.map((agent) => [agent, results.filter((result) => result.agent === agent)])
@@ -552,6 +667,8 @@ const resultsByAgent = Object.fromEntries(
 const report = {
   version: 1,
   mode: 'cross-agent',
+  codeRevision,
+  agentCoreRevision: pinnedAgentCoreRevision,
   target: liveConfig.target,
   agents,
   environment: {

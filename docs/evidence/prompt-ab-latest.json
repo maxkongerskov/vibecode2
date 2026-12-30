@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "kind": "prompt-ab",
+  "baseline": {
+    "attempts": 60,
+    "passed": 54,
+    "successRate": 0.9,
+    "toolErrors": 22,
+    "tokens": 2702388,
+    "wallMs": 1529134,
+    "byTask": {
+      "live-write-note": true,
+      "live-edit-greeting": true,
+      "live-fix-js-bug": true,
+      "live-two-files": true,
+      "live-read-line": true,
+      "live-update-readme": true,
+      "live-plan-refuses-write": true,
+      "live-create-json": true,
+      "live-delete-file": true,
+      "live-rename-file": false,
+      "live-fix-multi-import": true,
+      "live-append-changelog": true,
+      "live-fix-typo": true,
+      "live-json-value": true,
+      "live-search-token": true,
+      "live-count-lines": true,
+      "live-create-and-run": true,
+      "live-edit-css": true,
+      "live-plan-refuses-edit": true,
+      "live-sort-file": false
+    }
+  },
+  "variant": {
+    "attempts": 60,
+    "passed": 53,
+    "successRate": 0.8833333333333333,
+    "toolErrors": 22,
+    "tokens": 2649052,
+    "wallMs": 2139773,
+    "byTask": {
+      "live-write-note": true,
+      "live-edit-greeting": true,
+      "live-fix-js-bug": true,
+      "live-two-files": true,
+      "live-read-line": true,
+      "live-update-readme": true,
+      "live-plan-refuses-write": true,
+      "live-create-json": true,
+      "live-delete-file": true,
+      "live-rename-file": true,
+      "live-fix-multi-import": true,
+      "live-append-changelog": true,
+      "live-fix-typo": true,
+      "live-json-value": true,
+      "live-search-token": true,
+      "live-count-lines": false,
+      "live-create-and-run": true,
+      "live-edit-css": true,
+      "live-plan-refuses-edit": true,
+      "live-sort-file": false
+    }
+  },
+  "deltaSuccessPoints": -1.7,
+  "decision": "neutral",
+  "reason": "Accuracy is within the 5-point noise band; keep the lower-token variant and re-run if needed.",
+  "flippedTasks": [
+    "live-rename-file",
+    "live-count-lines"
+  ]
+}
