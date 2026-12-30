@@ -637,3 +637,92 @@ I cannot promise that a small local model will perform like a frontier model, or
 **I'd take that project on.** No money has been spent or code changed for this assessment.
 
 Source session: `ses_d3c1e7117ffe2FfbiCJjLM0qAd` (Astra).
+
+## TypeScript + Electron architecture assessment (msg 314)
+
+**Question:** "Is typescript + electron a good choice?"
+
+**Yes. I would absolutely keep TypeScript + Electron for VibeCode2.** Especially given your ambitions for a sophisticated, model-agnostic coding agent.
+
+I actually like your existing hybrid architecture.
+
+## My assessment
+
+| Technology | Assessment | Role |
+|---|---|---|
+| TypeScript | Excellent | Application logic, integrations, orchestration |
+| React | Excellent | Interactive desktop interface |
+| Electron | Very good | Desktop runtime and operating system integration |
+| Swift | Excellent for macOS | Agent execution, native capabilities, process management |
+| NDJSON protocol | Very good | Decoupling the application from the agent engine |
+
+## Why Electron makes sense
+
+- **Development velocity.** Rapid iteration with an enormous ecosystem of libraries.
+- **Code editing.** Excellent support for Monaco, CodeMirror, syntax highlighting, terminals and sophisticated diff viewers.
+- **AI ecosystem.** TypeScript has extensive support for model providers, MCP, streaming and agent infrastructure.
+- **Design freedom.** You can achieve exceptionally polished desktop interfaces.
+- **Portability.** The application shell can eventually support Windows and Linux.
+
+VS Code, Cursor, Claude Desktop and Discord are all examples of what Electron can achieve.
+
+## The disadvantages
+
+| Concern | Severity |
+|---|---|
+| Higher baseline memory consumption | Moderate |
+| Larger application bundle | Moderate |
+| Startup time | Moderate |
+| Battery consumption | Moderate |
+| Security boundary complexity | Significant |
+| Model intelligence or inference quality | Negligible direct impact |
+
+Your current implementation already enables renderer sandboxing, context isolation and disables Node integration in the renderer. Those are good architectural decisions.
+
+## What I would be more concerned about
+
+**The portability of your Swift agent engine.**
+
+Your current sidecar targets macOS 14 and uses AppKit, Darwin and WebKit. If you eventually want Windows and Linux support, that layer will require additional engineering.
+
+I would preserve the following separation:
+
+```text
+┌──────────────────────────────────────┐
+│        React + TypeScript            │
+│        User experience               │
+├──────────────────────────────────────┤
+│        Electron Main                 │
+│        Application orchestration     │
+├──────────────────────────────────────┤
+│        Versioned Agent Protocol      │
+├──────────────────────────────────────┤
+│        AgentCore                     │
+│        Reasoning and execution       │
+├──────────────────────────────────────┤
+│        Model Provider Adapters       │
+│        Local · LAN · Cloud           │
+└──────────────────────────────────────┘
+```
+
+The principle I would enforce is that **adding a new model should require zero changes to the application interface**, assuming it introduces no new user-facing capabilities.
+
+## My recommendation for your $1,000
+
+I would allocate **$0 to a framework migration.**
+
+Your competitive advantage will come from:
+
+- Context engineering
+- Model adaptability
+- Tool execution reliability
+- Long-horizon task completion
+- Recovery and self-correction
+- Intelligent verification
+- Real-world benchmarking
+
+TypeScript and Electron are entirely capable of supporting a world-class coding agent.
+
+**I would keep the stack, enforce clean architectural boundaries and invest aggressively in the intelligence of the agent harness.**
+
+Source session: `ses_d3c1e7117ffe2FfbiCJjLM0qAd` (Astra).
