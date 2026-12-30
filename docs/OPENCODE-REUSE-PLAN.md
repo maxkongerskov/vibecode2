@@ -26,8 +26,8 @@ and execution budget.
 | 2 | **Detailed model capability profiles + automatic configuration** — per-family profiles (Qwen/GLM/DeepSeek/Llama/Gemma/Mistral/Phi/MiniMax/GPT-OSS/Claude/GPT/Grok/Kimi/Command), balanced tier, metadata-driven thinking fallback/encoding, profile-driven context budgets, no-tool schema policy, family guidance, IPC metadata propagation | **Done** |
 | 3 | **Provider compatibility + capability-gated tools** — configurable OpenAI wire quirks in AgentCore (`maxTokensField`, `streamUsage`, `reasoningField`, `requireReasoning`, `requireAssistantAfterTool`, `requireFinishReason`), response reasoning aliases (`reasoning`, `reasoning_text`), sidecar auto-profiles for DeepSeek/Kimi/Mistral/cloud providers, explicit `ModelSpec.compatibility` overrides, and no-tool schema suppression for models reporting `supportsTools: false` | **Done** |
 | 4 | **Context compaction** — LLM-backed background summaries generated at 60% of the trigger and held until due; recent conversation retained by token budget (~15k, capped to ⅓ of smaller windows); synchronous fallback + extractive fail-open; manual `/compact` uses the same LLM summarizer + token retention; benchmark task added | **Done** |
-| 5 | **Cross-agent benchmark** — keep OpenCode as a permanent benchmark competitor under identical conditions | Next |
-| 6 | **Local-model specialization** — compatibility database, malformed tool-call recovery, quantization-aware evaluation, hardware-aware inference configuration | Planned |
+| 5 | **Cross-agent benchmark** — `npm run bench:cross-agent` runs the same 20 natural-prompt live tasks against VibeCode2 and OpenCode (same endpoint/model/fixtures/prompt/verifier/timeout/repeats), writes per-agent + head-to-head JSON/Markdown scorecards, isolates OpenCode config with no user-global state | **Done** |
+| 6 | **Local-model specialization** — compatibility database, malformed tool-call recovery, quantization-aware evaluation, hardware-aware inference configuration | Next |
 
 ## Repositories to study
 
@@ -123,3 +123,23 @@ and execution budget.
 - Tests: +2 sidecar round-trip (manual LLM summary + token retention; background summary
   prepared and swapped in before a turn); benchmark task `compact-background-retention`;
   `npm run check` → **435/435**; `npm run bench` → **34/34**.
+
+
+## Slice 5 evidence
+
+- `scripts/benchmark/live-tasks.mjs`: expanded to **20 natural-prompt tasks** (read/fix/verify,
+  multi-file, context, safety), with agent-neutral verifier helpers (`assistantText` /
+  `toolResults`) so OpenCode and VibeCode2 are graded against the same files.
+- `scripts/benchmark/cross-agent-lib.mjs` + `cross-agent.mjs` + `npm run bench:cross-agent`:
+  - Agents: `vibecode2` (real sidecar protocol) and `opencode` (real CLI, `--format json`,
+    isolated `HOME`/XDG temp config, provider `vibecode2bench` pointing at the exact same
+    base URL/model).
+  - Same fixtures/prompt/verifier/timeout/repeat count for both; temporary OpenCode config
+    removed before verification so workspaces match.
+  - Outputs `cross-agent-latest.json` / `.md` with per-agent metrics (passed, success rate,
+    avg wall/steps/tool calls/tool errors/tokens) and head-to-head both-passed / only-first /
+    only-second / both-failed.
+  - API keys come from a named env var, never appear in reports/logs.
+- Tests: `tests/benchmark-cross-agent.test.ts` (4 helper tests + real VibeCode2 + OpenCode
+  integration against a scripted mock endpoint — both agents execute the same task).
+- `npm run check` → 440/440 tests (see PLAN log); offline `npm run bench` unchanged at 34/34.

@@ -37,7 +37,8 @@
     "status": "node scripts/harness-status.mjs",
     "smoke:live": "node scripts/smoke-live.mjs",
     "smoke:parity": "node scripts/smoke-parity.mjs",
-    "bench": "node scripts/benchmark/run.mjs"
+    "bench": "node scripts/benchmark/run.mjs",
+    "bench:cross-agent": "node scripts/benchmark/cross-agent.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
