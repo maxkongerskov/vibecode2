@@ -26,7 +26,7 @@ export interface StateLineProps {
 }
 
 /**
- * Three-dot streaming indicator, matched to Claude Desktop: the terracotta dots
+ * Three-dot streaming indicator, matched to Claude Desktop: the accent dots
  * bunch, spread and orbit while the model is generating. Static layout under
  * reduced-motion (see stream-dots.css).
  */

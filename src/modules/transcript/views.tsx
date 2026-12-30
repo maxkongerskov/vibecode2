@@ -47,6 +47,14 @@ export interface TranscriptActions {
   onForkTurn?: (turnId: string) => void
 }
 
+export interface PendingUserComment {
+  id: string
+  content: string
+  state: 'queued' | 'steering' | 'steered'
+  onSteer?(): void
+  onDismiss?(): void
+}
+
 export interface TranscriptProps extends TranscriptActions {
   state: TranscriptState
   view: ViewOptions
@@ -56,6 +64,8 @@ export interface TranscriptProps extends TranscriptActions {
   empty?: ReactNode
   /** Live desk: follow new blocks at the bottom unless the reader scrolled up. */
   follow?: boolean
+  /** Follow-ups typed while a turn is running, shown beneath the transcript. */
+  pendingComments?: PendingUserComment[]
 }
 
 
@@ -174,6 +184,58 @@ const UserRow = memo(function UserRow({ block }: { block: UserBlock }) {
             {clock}
           </time>
         ) : null}
+      </div>
+    </div>
+  )
+})
+
+const PendingUserRow = memo(function PendingUserRow({ comment }: { comment: PendingUserComment }) {
+  return (
+    <div
+      className="vc-block vc-block--user vc-block--pending"
+      data-block="user"
+      data-pending={comment.state}
+      data-testid="pending-comment"
+    >
+      <div className="vc-user-bubble">
+        <div className="vc-user-text">{comment.content}</div>
+      </div>
+      <div className="vc-user-pending-actions">
+        {comment.state === 'queued' ? (
+          <>
+            <span className="vc-user-pending-label">Queued</span>
+            {comment.onSteer ? (
+              <button
+                type="button"
+                className="vc-user-steer"
+                data-testid="pending-comment-steer"
+                title="Stop the current turn and send this comment now"
+                onClick={comment.onSteer}
+              >
+                Steer
+              </button>
+            ) : null}
+            {comment.onDismiss ? (
+              <button
+                type="button"
+                className="vc-user-dismiss"
+                aria-label="Remove queued message"
+                title="Remove queued message"
+                onClick={comment.onDismiss}
+              >
+                <Icon name="close" size={12} />
+              </button>
+            ) : null}
+          </>
+        ) : comment.state === 'steering' ? (
+          <span className="vc-user-pending-label vc-user-pending-label--steered" data-testid="pending-comment-steering">
+            Stopping the agent…
+          </span>
+        ) : (
+          <span className="vc-user-pending-label vc-user-pending-label--steered">
+            Steered · applies at the next checkpoint
+          </span>
+        )}
       </div>
     </div>
   )
@@ -969,19 +1031,21 @@ export function Transcript({
   onDecidePatch,
   onAddRule,
   onForkTurn,
-  follow = false
+  follow = false,
+  pendingComments = []
 }: TranscriptProps) {
   const verbosity = effectiveVerbosity(view)
   const actions: TranscriptActions = { onAnswer, onDecideApproval, onDecidePatch, onAddRule, onForkTurn }
   const scrollerRef = useRef<HTMLDivElement>(null)
   const stuckRef = useRef(true)
+  const pendingKey = pendingComments.map((comment) => `${comment.id}:${comment.state}:${comment.content}`).join('|')
 
   // Live desk: stay at the bottom while content grows, unless the reader scrolled up.
   useEffect(() => {
     const node = scrollerRef.current
     if (!follow || !node || !stuckRef.current) return
     node.scrollTop = node.scrollHeight
-  }, [follow, state.blocks, state.running, view.focus, view.verbose])
+  }, [follow, state.blocks, state.running, view.focus, view.verbose, pendingKey])
 
   const onScroll = (): void => {
     const node = scrollerRef.current
@@ -989,7 +1053,7 @@ export function Transcript({
     stuckRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 96
   }
 
-  if (state.blocks.length === 0) {
+  if (state.blocks.length === 0 && pendingComments.length === 0) {
     return (
       <div className="vc-transcript vc-transcript--empty" data-testid="transcript" data-verbosity={verbosity} data-focus={view.focus ? 'on' : 'off'}>
         <div className="vc-transcript__inner">
@@ -1009,7 +1073,9 @@ export function Transcript({
     >
       <div className="vc-transcript__inner">
         {(() => {
-          const visible = state.blocks.filter((block) => !isBlockHidden(block, view))
+          const visible = state.blocks.filter(
+            (block) => !isBlockHidden(block, view) && !(block.kind === 'footer' && block.reason === 'cancelled')
+          )
           const entries: Array<{ key: string; turnId: string; node: ReactNode }> = []
           for (let index = 0; index < visible.length; index += 1) {
             const block = visible[index]!
@@ -1070,6 +1136,13 @@ export function Transcript({
                 {group.map((entry) => (
                   <Fragment key={entry.key}>{entry.node}</Fragment>
                 ))}
+              </div>
+            )
+          }
+          for (const comment of pendingComments) {
+            rows.push(
+              <div className="vc-turn vc-turn--pending" key={`pending-${comment.id}`}>
+                <PendingUserRow comment={comment} />
               </div>
             )
           }

@@ -1198,6 +1198,9 @@ actor Sidecar {
             }
         }()
         if !modeGuidance.isEmpty { hostBlocks.append(modeGuidance) }
+        if ProcessInfo.processInfo.environment["VIBECODE2_SESSION_SANDBOX"] == "1" {
+            hostBlocks.append("# Sandbox write fence\nFilesystem writes are limited to the current workspace folder and app temp/state paths. If the user asks to create or change files outside the workspace (for example Desktop or Documents), do not attempt the command and pretend it worked: tell them the sandbox blocks it and they can switch Permission to Full access or bind that folder as a project.")
+        }
         if let extraSkills = EngineSkills.extraIndex(
             projectRoot: snapshot.projectRoot,
             worktreeRoot: snapshot.conversation.worktreeRootURL,

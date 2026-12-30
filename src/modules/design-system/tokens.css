@@ -8,11 +8,11 @@
   color-scheme: light dark;
 
   /* Colour — Warm Instrument palette */
-  --vc-canvas: light-dark(#F5F3ED, #141311);
-  --vc-surface: light-dark(#FBFAF7, #1D1C19);
-  --vc-ink: light-dark(#1C1B18, #ECEAE2);
-  --vc-muted: light-dark(#716C62, #9D988C);
-  --vc-hairline: light-dark(#E5E0D5, #2F2D28);
+  --vc-canvas: light-dark(#FAFAFA, #09090B);
+  --vc-surface: light-dark(#FFFFFF, #18181B);
+  --vc-ink: light-dark(#18181B, #F4F4F5);
+  --vc-muted: light-dark(#71717A, #A1A1AA);
+  --vc-hairline: light-dark(#E4E4E7, #27272A);
   --vc-accent: light-dark(#3556F0, #8A9BFF); /* Signal */
   --vc-accent-ink: light-dark(#FFFFFF, #0F1020);
 
@@ -21,39 +21,39 @@
   --vc-warn: #B9761A;
   --vc-err: #C03A2C;
   --vc-think: #7C6BD9;
-  --vc-tool: #5B5648;
-  /* Streaming indicator — Claude Desktop's warm terracotta dots (light/dark tuned). */
-  --vc-stream-dot: light-dark(#C15F3C, #D97757);
+  --vc-tool: #52525B;
+  /* Streaming indicator — neutral accent dots (light/dark tuned). */
+  --vc-stream-dot: light-dark(#3556F0, #8A9BFF);
 
   /* Derived fills — quiet surfaces for state and hover, derived from the palette */
-  --vc-surface-hover: light-dark(#F1EEE7, #25241F);
-  --vc-surface-active: light-dark(#E9E5DC, #2B2A25);
-  --vc-ink-soft: light-dark(#3B3833, #CFCCC2);
+  --vc-surface-hover: light-dark(#F4F4F5, #202024);
+  --vc-surface-active: light-dark(#E4E4E7, #2A2A2F);
+  --vc-ink-soft: light-dark(#3F3F46, #D4D4D8);
   --vc-accent-soft: light-dark(#E7EBFF, #262C4A);
   --vc-ok-soft: light-dark(#E3F2E9, #1D2E25);
   --vc-warn-soft: light-dark(#FBF0DC, #342A19);
   --vc-err-soft: light-dark(#FBE6E2, #38211D);
   --vc-think-soft: light-dark(#EFECFB, #282542);
-  --vc-tool-soft: light-dark(#EFEDE6, #26251F);
-  --vc-code-bg: light-dark(#F0EDE6, #191816);
-  --vc-overlay: light-dark(rgba(28, 27, 24, 0.22), rgba(0, 0, 0, 0.54));
+  --vc-tool-soft: light-dark(#F4F4F5, #27272A);
+  --vc-code-bg: light-dark(#F4F4F5, #111113);
+  --vc-overlay: light-dark(rgba(24, 24, 27, 0.22), rgba(0, 0, 0, 0.56));
   --vc-selection: light-dark(rgba(53, 86, 240, 0.16), rgba(138, 155, 255, 0.24));
 
   /* Composer — flat solid surfaces (Claude-Desktop parity pass; no gradients) */
-  --vc-composer-bg: light-dark(#F6F4EE, #23221F);
-  --vc-composer-border: light-dark(#DCD6C9, #373530);
-  --vc-composer-border-hover: light-dark(#C9C2B2, #4A4740);
-  --vc-composer-hover: light-dark(#ECE9E1, #2C2B26);
-  --vc-composer-send-disabled: light-dark(#B8B2A5, #6E6A60);
-  --vc-sidebar-bg: light-dark(#F1EFE9, #181715);
-  --vc-sidebar-hover: light-dark(#E8E5DD, #23221E);
-  --vc-sidebar-active: light-dark(#DFDCD2, #2D2B26);
+  --vc-composer-bg: light-dark(#FAFAFA, #1C1C1F);
+  --vc-composer-border: light-dark(#E4E4E7, #333338);
+  --vc-composer-border-hover: light-dark(#D4D4D8, #4A4A52);
+  --vc-composer-hover: light-dark(#F4F4F5, #27272A);
+  --vc-composer-send-disabled: light-dark(#A1A1AA, #52525B);
+  --vc-sidebar-bg: light-dark(#F4F4F5, #111113);
+  --vc-sidebar-hover: light-dark(#ECECEE, #1F1F23);
+  --vc-sidebar-active: light-dark(#E4E4E7, #2A2A2F);
 
   /* Authored syntax colours for code blocks (DIRECTION §4 — not theme defaults) */
   --vc-syn-keyword: light-dark(#6D51C9, #A99BFF);
   --vc-syn-string: light-dark(#2F7D4F, #7BC79A);
   --vc-syn-number: light-dark(#B0611A, #E3A66A);
-  --vc-syn-comment: light-dark(#8C877C, #7C786E);
+  --vc-syn-comment: light-dark(#71717A, #8C8C96);
   --vc-syn-fn: light-dark(#2C56C9, #8FA8FF);
 
   /* Depth — border-first: shadow only under composer, sheets and toasts */

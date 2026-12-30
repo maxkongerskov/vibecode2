@@ -10,11 +10,11 @@ const tokens = readFileSync(tokensPath, 'utf8')
 // The values written in DIRECTION.md §4 — the design authority. If the token file and
 // the document disagree, one of them is wrong.
 const palettePairs: [string, string, string][] = [
-  ['--vc-canvas', '#F5F3ED', '#141311'],
-  ['--vc-surface', '#FBFAF7', '#1D1C19'],
-  ['--vc-ink', '#1C1B18', '#ECEAE2'],
-  ['--vc-muted', '#716C62', '#9D988C'],
-  ['--vc-hairline', '#E5E0D5', '#2F2D28'],
+  ['--vc-canvas', '#FAFAFA', '#09090B'],
+  ['--vc-surface', '#FFFFFF', '#18181B'],
+  ['--vc-ink', '#18181B', '#F4F4F5'],
+  ['--vc-muted', '#71717A', '#A1A1AA'],
+  ['--vc-hairline', '#E4E4E7', '#27272A'],
   ['--vc-accent', '#3556F0', '#8A9BFF'],
   ['--vc-accent-ink', '#FFFFFF', '#0F1020']
 ]
@@ -24,7 +24,7 @@ const semanticColors: [string, string][] = [
   ['--vc-warn', '#B9761A'],
   ['--vc-err', '#C03A2C'],
   ['--vc-think', '#7C6BD9'],
-  ['--vc-tool', '#5B5648']
+  ['--vc-tool', '#52525B']
 ]
 
 const scaleTokens = [

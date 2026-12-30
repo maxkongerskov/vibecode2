@@ -88,7 +88,7 @@ function createWindow(): BrowserWindow {
     show: false,
     title: 'VibeCode2',
     titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 18, y: 18 },
+    trafficLightPosition: { x: 18, y: 26 },
     backgroundColor: canvasColor(),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -437,7 +437,7 @@ async function runInstrumentSmoke(win: BrowserWindow): Promise<void> {
       done.timer === '00:15' &&
       done.footerRate === '5.7 tok/s' &&
       done.model === 'mock-coder-7b · 8K' &&
-      done.bodyBackground === 'rgb(20, 19, 17)' &&
+      done.bodyBackground === 'rgb(9, 9, 11)' &&
       interrupted?.phase === 'interrupted' &&
       interrupted.caret === 0 &&
       interrupted.footerReason === 'cancelled' &&

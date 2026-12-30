@@ -737,6 +737,24 @@ export class WorkspaceController {
     return true
   }
 
+  /** Pin/unpin several chats at once (sidebar multi-select). Returns true when any matched. */
+  async setSessionsPinned(sessionIds: string[], pinned: boolean): Promise<boolean> {
+    const wanted = new Set(sessionIds)
+    const matched = this.state.sessions.filter((session) => wanted.has(session.id))
+    if (matched.length === 0) return false
+    const changed = matched.filter((session) => Boolean(session.pinned) !== pinned)
+    if (changed.length === 0) return true
+    const changedIds = new Set(changed.map((session) => session.id))
+    const next = this.state.sessions.map((session) => (changedIds.has(session.id) ? { ...session, pinned } : session))
+    this.set({ sessions: sortSessions(next) })
+    if (this.bridge) {
+      for (const session of next.filter((entry) => changedIds.has(entry.id))) {
+        await this.bridge.putSession(session).catch(() => false)
+      }
+    }
+    return true
+  }
+
   /** Fork a full chat (whole stored transcript) into a new untitled fork chat. */
   async forkSession(sessionId: string): Promise<NewSessionResult> {
     const bridge = this.bridge
@@ -887,6 +905,46 @@ export class WorkspaceController {
         : {})
     })
     return true
+  }
+
+  /**
+   * Delete several chats at once (sidebar multi-select). Worktree chats whose checkout cannot
+   * be removed stay in the list and are reported as failed; the rest still go.
+   */
+  async deleteSessions(sessionIds: string[]): Promise<{ deleted: string[]; failed: string[] }> {
+    const bridge = this.bridge
+    const deleted: string[] = []
+    const failed: string[] = []
+    for (const sessionId of [...new Set(sessionIds)]) {
+      const record = this.state.sessions.find((session) => session.id === sessionId)
+      if (!record) continue
+      if (record.worktree && bridge) {
+        const discarded = await bridge.discardWorktree(sessionId).catch(() => ({ ok: false }))
+        if (!discarded.ok) {
+          failed.push(sessionId)
+          continue
+        }
+      }
+      this.pending.delete(sessionId)
+      this.running.delete(sessionId)
+      this.engineHistory.delete(sessionId)
+      this.lastBlocks.delete(sessionId)
+      this.lastHistory.delete(sessionId)
+      if (bridge) await bridge.deleteSession(sessionId).catch(() => false)
+      deleted.push(sessionId)
+    }
+    if (deleted.length > 0) {
+      const gone = new Set(deleted)
+      const sessions = this.state.sessions.filter((session) => !gone.has(session.id))
+      const wasActive = this.state.activeSessionId !== null && gone.has(this.state.activeSessionId)
+      this.set({
+        sessions,
+        ...(wasActive
+          ? { activeSessionId: sessions[0]?.id ?? null, activeProjectId: sessions[0]?.projectId ?? this.state.activeProjectId }
+          : {})
+      })
+    }
+    return { deleted, failed }
   }
 
   /** Stored transcript blocks for a chat (relaunch restore). */

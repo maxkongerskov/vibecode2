@@ -43,4 +43,4 @@ export { diffStats, highlight, parseUnifiedDiff, type DiffLine, type DiffLineKin
 export { Markdown, parseInline, parseMarkdown, type Inline, type MarkdownProps, type MdBlock } from './markdown'
 export { Gallery, type GalleryFixture, type GalleryProps } from './gallery'
 export { parsePlanChecklist, PLAN_TOOLS, type ParsedPlan } from './plan'
-export { Transcript, type TranscriptActions, type TranscriptProps } from './views'
+export { Transcript, type PendingUserComment, type TranscriptActions, type TranscriptProps } from './views'

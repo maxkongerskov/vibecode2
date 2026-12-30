@@ -60,6 +60,8 @@ interface DeskHostProps {
   initialBlocks: unknown[]
   initialHistory?: string
   title: ReactNode
+  /** Rendered inside the title bar so the sidebar toggle stays clickable above the drag region. */
+  sidebarToggle?: ReactNode
   onFirstMessage(text: string): void
   onReviewWorktree(): void
   rules: PermissionRule[]
@@ -88,6 +90,7 @@ function DeskHost({
   initialBlocks,
   initialHistory,
   title,
+  sidebarToggle,
   onFirstMessage,
   onReviewWorktree,
   rules,
@@ -151,6 +154,7 @@ function DeskHost({
       modelId={opened.modelId}
       restore={{ blocks: initialBlocks, ...(initialHistory ? { history: initialHistory } : {}) }}
       title={title}
+      leading={sidebarToggle}
       worktree={
         session.worktree
           ? { branch: session.worktree.branch, base: session.worktree.base, onReview: onReviewWorktree }
@@ -737,6 +741,14 @@ export function WorkspaceShell() {
     if (ok) notify(pinned ? 'Pinned chat.' : 'Unpinned chat.', 'ok')
   }
 
+  const setSessionsPinnedById = async (ids: string[], pinned: boolean): Promise<void> => {
+    const wanted = new Set(ids)
+    const count = ws.sessions.filter((entry) => wanted.has(entry.id)).length
+    if (count === 0) return
+    const ok = await controller.setSessionsPinned(ids, pinned)
+    if (ok) notify(pinned ? `Pinned ${count} chats.` : `Unpinned ${count} chats.`, 'ok')
+  }
+
   const duplicateSessionById = async (id: string): Promise<void> => {
     await controller.flush()
     const result = await controller.duplicateSession(id)
@@ -776,6 +788,30 @@ export function WorkspaceShell() {
       }
       notify(`Deleted “${title}”.`, 'ok')
     } else notify('Could not delete this chat — its worktree could not be removed.', 'err')
+  }
+
+  const deleteSessionsById = async (ids: string[]): Promise<void> => {
+    if (ids.length === 0) return
+    const titles = new Map(ws.sessions.map((entry) => [entry.id, entry.title]))
+    const result = await controller.deleteSessions(ids)
+    for (const id of result.deleted) {
+      const cached = desksRef.current.get(id)
+      if (!cached) continue
+      desksRef.current.delete(id)
+      await cached.close().catch(() => undefined)
+      cached.dispose()
+    }
+    if (result.deleted.length === 0) {
+      if (result.failed.length > 0) notify('Could not delete the selected chats — a worktree could not be removed.', 'err')
+      return
+    }
+    if (result.failed.length > 0) {
+      notify(`Deleted ${result.deleted.length} chats; ${result.failed.length} kept — worktree could not be removed.`, 'warn')
+    } else if (result.deleted.length === 1) {
+      notify(`Deleted “${titles.get(result.deleted[0]) ?? 'chat'}”.`, 'ok')
+    } else {
+      notify(`Deleted ${result.deleted.length} chats.`, 'ok')
+    }
   }
 
   const duplicateActive = async (): Promise<void> => {
@@ -973,6 +1009,18 @@ export function WorkspaceShell() {
   ]
 
   const restoreReady = activeSession !== null && restore?.sessionId === activeSession.id
+  const reopenSidebar = (inline: boolean): ReactNode => (
+    <button
+      type="button"
+      className={`vc-shell__sidebar-reopen${inline ? ' vc-shell__sidebar-reopen--inline' : ''}`}
+      data-testid="sidebar-reopen"
+      aria-label="Show sidebar"
+      title="Show sidebar"
+      onClick={() => setSidebarFolded(false)}
+    >
+      <Icon name="sidebar" size={15} />
+    </button>
+  )
 
   return (
     <div
@@ -1014,25 +1062,15 @@ export function WorkspaceShell() {
         }}
         onForkSession={(id) => void forkSessionById(id)}
         onTogglePin={(id) => void togglePinById(id)}
+        onSetSessionsPinned={(ids, pinned) => void setSessionsPinnedById(ids, pinned)}
         onRenameSession={(id, next) => void controller.renameSession(id, next)}
         onDuplicateSession={(id) => void duplicateSessionById(id)}
         onExportSession={(id) => void exportSessionById(id)}
         onCopySession={(id) => void copySessionById(id)}
         onDeleteSession={(id) => void deleteSessionById(id)}
+        onDeleteSessions={(ids) => void deleteSessionsById(ids)}
       />
       <main className="vc-shell__stage">
-        {sidebarFolded ? (
-          <button
-            type="button"
-            className="vc-shell__sidebar-reopen"
-            data-testid="sidebar-reopen"
-            aria-label="Show sidebar"
-            title="Show sidebar"
-            onClick={() => setSidebarFolded(false)}
-          >
-            <Icon name="sidebar" size={15} />
-          </button>
-        ) : null}
         {activeSession && restoreReady ? (
           <DeskHost
             key={activeSession.id}
@@ -1042,6 +1080,7 @@ export function WorkspaceShell() {
             initialBlocks={restore?.blocks ?? []}
             initialHistory={restore?.history}
             title={title}
+            sidebarToggle={sidebarFolded ? reopenSidebar(true) : undefined}
             onFirstMessage={(text) => {
               void controller.noteFirstMessage(activeSession.id, text)
             }}
@@ -1066,38 +1105,44 @@ export function WorkspaceShell() {
             }}
           />
         ) : activeSession ? (
-          <div className="vc-shell__restoring" data-testid="shell-restoring">
-            <div className="vc-shell__dragstrip" aria-hidden="true" />
-            <span>Opening chat…</span>
-          </div>
+          <>
+            {sidebarFolded ? reopenSidebar(false) : null}
+            <div className="vc-shell__restoring" data-testid="shell-restoring">
+              <div className="vc-shell__dragstrip" aria-hidden="true" />
+              <span>Opening chat…</span>
+            </div>
+          </>
         ) : (
-          <div className="vc-shell__empty" data-testid="shell-empty">
-            <div className="vc-shell__dragstrip" aria-hidden="true" />
-            <div className="vc-shell__hero">
-              <h1 className="vc-shell__hero-title">Start a chat on your own models</h1>
-              <p className="vc-shell__lede">
-                {ws.projects.length === 0
-                  ? 'No folder is required. Start a scratch chat now, or bind a project folder when you want file-aware work and worktrees.'
-                  : 'Your chats, modes and transcripts are saved in VibeCode2’s own store. Local by default; cloud providers are explicit opt-in.'}
-              </p>
-              <div className="vc-shell__hero-actions">
-                <Button variant="primary" icon="plus" data-testid="empty-new-chat" onClick={() => void startChat()}>
-                  New chat{activeProject ? ` in ${activeProject.name}` : ''}
-                </Button>
-                <Button variant="ghost" icon="folder-open" data-testid="empty-bind" onClick={() => void bindProject()}>
-                  {ws.projects.length === 0 ? 'Bind a project folder' : 'Bind another folder'}
-                </Button>
-              </div>
-              <div className="vc-shell__keys" aria-label="Shortcuts">
-                <span>
-                  <kbd>⌘K</kbd> command palette
-                </span>
-                <span>
-                  <kbd>↩</kbd> send
-                </span>
+          <>
+            {sidebarFolded ? reopenSidebar(false) : null}
+            <div className="vc-shell__empty" data-testid="shell-empty">
+              <div className="vc-shell__dragstrip" aria-hidden="true" />
+              <div className="vc-shell__hero">
+                <h1 className="vc-shell__hero-title">Start a chat on your own models</h1>
+                <p className="vc-shell__lede">
+                  {ws.projects.length === 0
+                    ? 'No folder is required. Start a scratch chat now, or bind a project folder when you want file-aware work and worktrees.'
+                    : 'Your chats, modes and transcripts are saved in VibeCode2’s own store. Local by default; cloud providers are explicit opt-in.'}
+                </p>
+                <div className="vc-shell__hero-actions">
+                  <Button variant="primary" icon="plus" data-testid="empty-new-chat" onClick={() => void startChat()}>
+                    New chat{activeProject ? ` in ${activeProject.name}` : ''}
+                  </Button>
+                  <Button variant="ghost" icon="folder-open" data-testid="empty-bind" onClick={() => void bindProject()}>
+                    {ws.projects.length === 0 ? 'Bind a project folder' : 'Bind another folder'}
+                  </Button>
+                </div>
+                <div className="vc-shell__keys" aria-label="Shortcuts">
+                  <span>
+                    <kbd>⌘K</kbd> command palette
+                  </span>
+                  <span>
+                    <kbd>↩</kbd> send
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
+          </>
         )}
       </main>
 

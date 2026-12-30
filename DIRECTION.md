@@ -84,17 +84,17 @@ not belong on screen.
 
 | Token | Light | Dark | Role |
 |---|---|---|---|
-| `surface` | `#FBFAF7` | `#1D1C19` | cards, composer |
-| `canvas` | `#F5F3ED` | `#141311` | window background |
-| `ink` | `#1C1B18` | `#ECEAE2` | primary text |
-| `muted` | `#716C62` | `#9D988C` | meta, timestamps, hints |
-| `hairline` | `#E5E0D5` | `#2F2D28` | borders, dividers |
+| `surface` | `#FFFFFF` | `#18181B` | cards, composer |
+| `canvas` | `#FAFAFA` | `#09090B` | window background |
+| `ink` | `#18181B` | `#F4F4F5` | primary text |
+| `muted` | `#71717A` | `#A1A1AA` | meta, timestamps, hints |
+| `hairline` | `#E4E4E7` | `#27272A` | borders, dividers |
 | `accent` (Signal) | `#3556F0` | `#8A9BFF` | focus ring, live counters, send |
 | `accent-ink` | `#FFFFFF` | `#0F1020` | text on accent |
 
 Semantic colors are separate from the brand accent and used only for state:
 `ok` `#2F8F5B`, `warn` `#B9761A` (approvals), `err` `#C03A2C`, `think` `#7C6BD9` (reasoning),
-`tool` `#5B5648` (tool cards, neutral).
+`tool` `#52525B` (tool cards, neutral).
 
 ### Typography
 

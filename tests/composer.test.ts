@@ -51,6 +51,16 @@ describe('contextLabel / modelDescription', () => {
 })
 
 describe('Composer chips', () => {
+  it('offers a labeled Behavior control grouped into Response and Guardrails', () => {
+    const markup = html({ onRulesChange: () => undefined, rules: [], ruleCount: 0 })
+    expect(markup).toContain('data-testid="composer-behavior"')
+    expect(markup).toContain('aria-label="Agent behavior"')
+    expect(markup).toContain('>Behavior<')
+    expect(markup).toContain('>Response<')
+    expect(markup).toContain('>Guardrails<')
+    expect(markup).not.toContain('data-testid="composer-more"')
+  })
+
   it('renders Think only for recognised thinking models, with the chip short value', () => {
     const thinking = html()
     expect(thinking).toContain('aria-label="Think"')
@@ -170,53 +180,27 @@ describe('Unsloth-style permission menu', () => {
 })
 
 describe('Composer actions and readouts', () => {
-  it('swaps Send for Stop while busy and shows the queue bar', () => {
-    const idle = html({ value: 'hello', queued: null })
+  it('keeps Send available and adds Stop while busy', () => {
+    const idle = html({ value: 'hello' })
     expect(idle).toContain('data-testid="composer-send"')
     expect(idle).toContain('data-busy="false"')
     expect(idle).not.toContain('data-testid="composer-stop"')
-    expect(idle).not.toContain('data-testid="queue-bar"')
 
-    const busy = html({ busy: true, onStop: () => undefined, queued: 'follow up' })
+    const busy = html({ busy: true, value: 'follow up', onStop: () => undefined })
+    expect(busy).toContain('data-testid="composer-send"')
     expect(busy).toContain('data-testid="composer-stop"')
     expect(busy).toContain('data-busy="true"')
-    expect(busy).toContain('data-testid="queue-bar"')
-    expect(busy).toContain('follow up')
+    expect(busy).toContain('Send follow-up')
   })
 
-  it('shows a Steer action while busy when steering is enabled', () => {
-    const markup = html({ busy: true, value: 'change course', onSteer: () => undefined, onStop: () => undefined })
-    expect(markup).toContain('data-testid="composer-steer"')
-    expect(markup).toContain('Steer')
-    expect(markup).toContain('next safe checkpoint')
-    expect(markup).toContain('data-testid="composer-stop"')
-    expect(markup).not.toContain('Interrupt and steer')
-    const empty = html({ busy: true, value: '   ', onSteer: () => undefined, onStop: () => undefined })
-    expect(empty).toContain('data-testid="composer-steer"')
+  it('keeps Steer actions out of the input card', () => {
+    const markup = html({ busy: true, value: 'change course', onStop: () => undefined })
+    expect(markup).not.toContain('data-testid="composer-steer"')
+    expect(markup).not.toContain('data-testid="steer-bar"')
+    expect(markup).not.toContain('data-testid="queue-bar"')
+    const empty = html({ busy: true, value: '   ', onStop: () => undefined })
+    expect(empty).toContain('data-testid="composer-send"')
     expect(empty).toContain('disabled=""')
-  })
-
-  it('shows calm pending steer feedback distinct from the queue bar and hides it at rest', () => {
-    const idle = html({ pendingSteer: 'focus on tests' })
-    expect(idle).not.toContain('data-testid="steer-bar"')
-    const pending = html({ busy: true, pendingSteer: 'focus on tests', onSteer: () => undefined, onStop: () => undefined })
-    expect(pending).toContain('data-testid="steer-bar"')
-    expect(pending).toContain('>Steered<')
-    expect(pending).toContain('focus on tests')
-    expect(pending).toContain('role="status"')
-    expect(pending).not.toContain('data-testid="queue-bar"')
-    // Queued wording stays on the queue bar only.
-    const both = html({
-      busy: true,
-      queued: 'after this turn',
-      pendingSteer: 'focus on tests',
-      onSteer: () => undefined,
-      onStop: () => undefined
-    })
-    expect(both).toContain('data-testid="steer-bar"')
-    expect(both).toContain('data-testid="queue-bar"')
-    expect(both).toContain('>Queued<')
-    expect(both).toContain('>Steered<')
   })
 
   it('shows the connection readout in each state with a test button', () => {

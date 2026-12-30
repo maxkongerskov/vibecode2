@@ -13,6 +13,7 @@
 }
 
 .vc-desk__bar {
+  flex: none;
   display: flex;
   align-items: center;
   gap: var(--vc-space-2);

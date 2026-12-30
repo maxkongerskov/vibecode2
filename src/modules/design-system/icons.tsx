@@ -26,6 +26,7 @@ export type IconName =
   | 'paperclip'
   | 'more'
   | 'menu'
+  | 'sliders'
   | 'trash'
   | 'pencil'
   | 'download'
@@ -118,6 +119,14 @@ const PATHS: Record<IconName, ReactNode> = {
       <circle cx="4.5" cy="9" r="1" />
       <circle cx="9" cy="9" r="1" />
       <circle cx="13.5" cy="9" r="1" />
+    </>
+  ),
+  sliders: (
+    <>
+      <path d="M3 5h4M11 5h4M3 9h7M14 9h1M3 13h2M9 13h6" />
+      <circle cx="9" cy="5" r="1.5" />
+      <circle cx="12" cy="9" r="1.5" />
+      <circle cx="7" cy="13" r="1.5" />
     </>
   ),
   menu: <path d="M3.5 5h11M3.5 9h11M3.5 13h11" />,

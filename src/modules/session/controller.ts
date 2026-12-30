@@ -124,6 +124,8 @@ export interface DeskState {
   queued: string | null
   /** A mid-turn steer accepted by the engine, waiting to be drained at the next checkpoint. */
   pendingSteer: string | null
+  /** True while a queued follow-up is stopping the current turn before sending. */
+  interrupting: boolean
   /** True while a manual `context.compact` request is in flight. */
   contextCompacting: boolean
   /** Last rejected command (send/cancel/approval); cleared by the next send. */
@@ -203,6 +205,7 @@ export function initialDeskState(): DeskState {
     capabilities: null,
     queued: null,
     pendingSteer: null,
+    interrupting: false,
     contextCompacting: false,
     lastError: null,
     engineHistory: null
@@ -481,7 +484,7 @@ export class DeskController {
     this.dispose()
     this.connectKey = null
     this.connectPromise = null
-    this.set({ status: 'idle', sessionId: null, queued: null, pendingSteer: null })
+    this.set({ status: 'idle', sessionId: null, queued: null, pendingSteer: null, interrupting: false })
   }
 
   private async command(command: DeskCommand): Promise<DeskCommandResult> {
@@ -595,6 +598,7 @@ export class DeskController {
       instrument: createInstrument(),
       queued: continuing ? this.state.queued : null,
       pendingSteer: null,
+      interrupting: false,
       contextCompacting: false,
       lastError: null,
       engineHistory: history ?? null
@@ -813,6 +817,38 @@ export class DeskController {
       return { ok: false, error: message }
     }
     this.set({ pendingSteer: trimmed, lastError: null })
+    return { ok: true }
+  }
+
+  /**
+   * Steer abruptly: stop the current turn, then send the queued comment as the next turn
+   * (drainQueue fires it as soon as turn.finished arrives). If the turn already ended,
+   * send it immediately.
+   */
+  async steerQueued(): Promise<DeskSendResult> {
+    const text = this.state.queued
+    if (text === null) return { ok: false, error: 'Nothing is queued' }
+    if (!this.bridge || this.state.status !== 'ready') return { ok: false, error: 'No session is open' }
+    if (!isInstrumentActive(this.state.instrument)) {
+      this.set({ queued: null })
+      return this.send(text)
+    }
+    if (this.state.interrupting) return { ok: true }
+    const before = this.state.instrument
+    const cancelled = requestCancel(before, this.now())
+    this.set({ interrupting: true, lastError: null, instrument: cancelled })
+    const result = await this.command({ type: 'cancel' })
+    if (!result.ok) {
+      const message = result.message ?? result.code ?? 'Could not stop the turn'
+      // A turn.finished event may have settled the cancel while the command was in flight.
+      if (!this.state.interrupting) return { ok: true }
+      this.set({
+        interrupting: false,
+        lastError: message,
+        ...(this.state.instrument === cancelled ? { instrument: before } : {})
+      })
+      return { ok: false, error: message }
+    }
     return { ok: true }
   }
 
@@ -1101,6 +1137,9 @@ export class DeskController {
       const draft = blockedFromToolResult(event.invocation.name, event.invocation.arguments, event.result.content)
       if (draft) this.recordBlocked(draft)
     }
+    if (event.type === 'turn.finished' || event.type === 'turn.error') {
+      if (this.state.interrupting) this.set({ interrupting: false })
+    }
     if (event.type === 'turn.finished' && !this.resumeSwitch()) this.drainQueue()
   }
 
@@ -1118,6 +1157,6 @@ export class DeskController {
     this.deferredSwitch = undefined
     if (this.state.status !== 'ready') return
     const detail = info.reason ?? `code ${info.code ?? 'null'}${info.signal ? `, signal ${info.signal}` : ''}`
-    this.set({ status: 'error', error: `The engine stopped unexpectedly (${detail})`, pendingSteer: null })
+    this.set({ status: 'error', error: `The engine stopped unexpectedly (${detail})`, pendingSteer: null, interrupting: false })
   }
 }

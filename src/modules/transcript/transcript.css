@@ -67,6 +67,78 @@
   font-variant-numeric: tabular-nums;
 }
 
+.vc-block--pending {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+}
+
+.vc-user-pending-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+}
+
+.vc-user-pending-label {
+  color: var(--vc-muted);
+  font-family: var(--vc-font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.vc-user-pending-label--steered {
+  color: var(--vc-accent);
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+
+.vc-user-steer {
+  height: 26px;
+  padding: 0 10px;
+  border: var(--vc-hairline-width) solid var(--vc-hairline);
+  border-radius: 8px;
+  background: var(--vc-surface);
+  color: var(--vc-ink-soft);
+  font-family: var(--vc-font-ui);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  transition:
+    background-color var(--vc-t-fast) var(--vc-ease),
+    color var(--vc-t-fast) var(--vc-ease);
+}
+
+.vc-user-steer:hover {
+  background: var(--vc-surface-hover);
+  color: var(--vc-ink);
+}
+
+.vc-user-steer:focus-visible {
+  outline: 2px solid var(--vc-accent);
+  outline-offset: 1px;
+}
+
+.vc-user-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vc-muted);
+  cursor: pointer;
+}
+
+.vc-user-dismiss:hover {
+  background: var(--vc-surface-hover);
+  color: var(--vc-ink);
+}
+
 /* ── Assistant prose ────────────────────────────────────────────────────────── */
 
 .vc-block--assistant {

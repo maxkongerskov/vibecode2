@@ -404,9 +404,10 @@ describe('transcript renderer (SSR)', () => {
     expect(tidyEngineText(undefined)).toBeUndefined()
   })
 
-  it('renders the interrupted and failed turns with the right footer states', () => {
+  it('keeps cancelled turns quiet in the transcript and renders failed turns normally', () => {
     const cancel = render(replayFixture('cancel-turn'), { verbose: 'standard', focus: false })
-    expect(cancel).toContain('Interrupted')
+    expect(cancel).not.toContain('Interrupted')
+    expect(cancel).not.toContain('data-reason="cancelled"')
     const failed = render(replayFixture('error-turn'), { verbose: 'standard', focus: false })
     expect(failed).toContain('vc-error')
     expect(failed).toContain('Turn failed')
@@ -600,5 +601,57 @@ describe('Thread UI refinements', () => {
     expect(html).not.toContain('vc-assistant-signature')
     expect(html).not.toContain('vc-assistant-mark')
     expect(html).not.toContain('>VibeCode2<')
+  })
+})
+
+describe('pending user comments', () => {
+  it('renders a queued follow-up under the transcript with a Steer action until steered', () => {
+    const state = applyEvent(emptyTranscript(), {
+      type: 'message.user',
+      id: 'u-1',
+      content: 'first ask',
+      timestamp: '2026-01-01T00:00:00Z'
+    } as EventMessage, 0)
+    const queued = renderToStaticMarkup(
+      createElement(Transcript, {
+        state,
+        view: { verbose: 'standard', focus: false },
+        pendingComments: [
+          {
+            id: 'queue',
+            content: 'change course',
+            state: 'queued',
+            onSteer: () => undefined,
+            onDismiss: () => undefined
+          }
+        ]
+      })
+    )
+    expect(queued).toContain('data-testid="pending-comment"')
+    expect(queued).toContain('change course')
+    expect(queued).toContain('Queued')
+    expect(queued).toContain('data-testid="pending-comment-steer"')
+    expect(queued).toContain('>Steer<')
+
+    const steering = renderToStaticMarkup(
+      createElement(Transcript, {
+        state,
+        view: { verbose: 'standard', focus: false },
+        pendingComments: [{ id: 'queue', content: 'change course', state: 'steering' }]
+      })
+    )
+    expect(steering).toContain('Stopping the agent')
+    expect(steering).toContain('data-testid="pending-comment-steering"')
+    expect(steering).not.toContain('data-testid="pending-comment-steer"')
+
+    const steered = renderToStaticMarkup(
+      createElement(Transcript, {
+        state,
+        view: { verbose: 'standard', focus: false },
+        pendingComments: [{ id: 'steer', content: 'change course', state: 'steered' }]
+      })
+    )
+    expect(steered).toContain('Steered')
+    expect(steered).not.toContain('data-testid="pending-comment-steer"')
   })
 })

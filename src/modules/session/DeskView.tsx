@@ -23,7 +23,7 @@ import {
   type ThinkEffort,
   type Verbosity
 } from '@modules/modes'
-import { Transcript } from '@modules/transcript'
+import { Transcript, type PendingUserComment } from '@modules/transcript'
 import { upsertRule, type BlockedEntry } from '@modules/permissions'
 import { DeskController, activeModel, capabilityOf, modelLabel, type DeskControllerOptions } from './controller'
 import { backendLabel } from './defaults'
@@ -62,6 +62,8 @@ export interface DeskViewProps {
   controller?: DeskController
   /** Session title node (the shell wraps it in the title menu). */
   title?: ReactNode
+  /** Optional control rendered first in the title bar (e.g. reopen sidebar). */
+  leading?: ReactNode
   /** Worktree chip on the composer row; clicking it opens the review sheet. */
   worktree?: DeskWorktreeView | null
   /** Permission rules for this project (Phase 7); pushed to the engine on change. */
@@ -116,6 +118,7 @@ export function DeskView({
   now,
   controller,
   title = 'New session',
+  leading,
   worktree = null,
   rules,
   engine,
@@ -451,19 +454,18 @@ export function DeskView({
     [lastPromptTokens, contextLength, lastCompactedAtMs, state.engineHistory]
   )
 
-  const dispatch = (text: string, mode: 'send' | 'steer'): void => {
+  const dispatch = (text: string): void => {
     const displayText = text
     const send = (modelText: string, attached: number): void => {
       const options = {
         ...(attached > 0 ? { displayText } : {}),
         ...(attachments.length > 0 ? { images: attachments.map((entry) => entry.path) } : {})
       }
-      const pending = mode === 'steer' ? ctrl.steer(modelText, options) : ctrl.send(modelText, options)
-      void pending.then((result) => {
+      void ctrl.send(modelText, options).then((result) => {
         if (result.ok) {
           setDraft((current) => (current.trim() === displayText.trim() ? '' : current))
-          if (mode === 'send' && !result.queued && attachments.length > 0) setAttachments([])
-          if (mode === 'send') firstMessageRef.current?.(displayText)
+          if (!result.queued && attachments.length > 0) setAttachments([])
+          firstMessageRef.current?.(displayText)
         }
       })
     }
@@ -477,8 +479,7 @@ export function DeskView({
       .then(({ text: expanded, attached }) => send(expanded, attached))
       .catch(() => send(text, 0))
   }
-  const submit = (text: string): void => dispatch(text, 'send')
-  const steer = (text: string): void => dispatch(text, 'steer')
+  const submit = (text: string): void => dispatch(text)
 
   const refreshDiagnostics = (): void => {
     const workspace = windowWorkspace()
@@ -551,6 +552,20 @@ export function DeskView({
     }
   }
 
+  const pendingComments: PendingUserComment[] = []
+  if (state.pendingSteer) {
+    pendingComments.push({ id: 'steer', content: state.pendingSteer, state: 'steered' })
+  }
+  if (state.queued) {
+    pendingComments.push({
+      id: 'queue',
+      content: state.queued,
+      state: state.interrupting ? 'steering' : 'queued',
+      ...(busy && !state.interrupting ? { onSteer: () => void ctrl.steerQueued() } : {}),
+      ...(state.interrupting ? {} : { onDismiss: () => ctrl.clearQueue() })
+    })
+  }
+
   return (
     <div
       className="vc-desk"
@@ -567,6 +582,7 @@ export function DeskView({
       data-rules={state.rules.length}
     >
       <header className="vc-desk__bar">
+        {leading}
         <span className="vc-desk__crumb">
           <Icon name="folder" size={14} className="vc-desk__crumb-icon" />
           <span className="vc-desk__project">{projectLabel}</span>
@@ -752,6 +768,7 @@ export function DeskView({
           state={state.transcript}
           view={view}
           follow
+          pendingComments={pendingComments}
           modelName={displayModel}
           empty={
             state.status === 'connecting'
@@ -818,10 +835,7 @@ export function DeskView({
             value={draft}
             onChange={setDraft}
             onSubmit={submit}
-            onSteer={steer}
-            queued={state.queued}
-            pendingSteer={state.pendingSteer}
-            onClearQueue={() => ctrl.clearQueue()}
+            onQueue={submit}
             busy={busy}
             onStop={() => {
               void ctrl.stop()

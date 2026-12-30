@@ -491,6 +491,39 @@ describe('WorkspaceController', () => {
     expect(controller.getSnapshot().sessions[0]?.id).toBe(forked.session?.id)
   })
 
+  it('batch-pins and batch-deletes chats for sidebar multi-select', async () => {
+    const bridge = new FakeWorkspace()
+    const controller = makeController(bridge)
+    await controller.addProject(GIT_ROOT)
+    const project = controller.getSnapshot().projects[0]!
+    await controller.setProjectIsolation(project.id, false)
+    const a = (await controller.createSession({ title: 'A' })).session!
+    const b = (await controller.createSession({ title: 'B' })).session!
+    const c = (await controller.createSession({ title: 'C' })).session!
+
+    expect(await controller.setSessionsPinned([a.id, b.id], true)).toBe(true)
+    expect(await controller.setSessionsPinned([], true)).toBe(false)
+    expect(controller.getSnapshot().sessions.slice(0, 2).map((session) => session.pinned)).toEqual([true, true])
+    expect(bridge.store.sessions.filter((session) => session.pinned).map((session) => session.id).sort()).toEqual([a.id, b.id].sort())
+
+    // A worktree chat whose checkout refuses to go stays in the list; the rest still delete.
+    await controller.setProjectIsolation(project.id, true)
+    const isolated = (await controller.createSession({ title: 'D' })).session!
+    expect(isolated.worktree).not.toBeNull()
+    bridge.discardError = 'git is stuck'
+    expect(await controller.deleteSessions([a.id, isolated.id])).toEqual({ deleted: [a.id], failed: [isolated.id] })
+    expect(controller.getSnapshot().sessions.map((session) => session.id)).toContain(isolated.id)
+    expect(controller.getSnapshot().sessions.some((session) => session.id === a.id)).toBe(false)
+
+    bridge.discardError = null
+    expect(await controller.deleteSessions([isolated.id, b.id, c.id])).toEqual({
+      deleted: [isolated.id, b.id, c.id],
+      failed: []
+    })
+    expect(controller.getSnapshot().sessions).toEqual([])
+    expect(controller.getSnapshot().activeSessionId).toBeNull()
+  })
+
   it('isolates, reviews, merges and discards worktrees; refuses to orphan one on delete', async () => {
     const bridge = new FakeWorkspace()
     const controller = makeController(bridge)

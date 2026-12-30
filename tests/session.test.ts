@@ -507,6 +507,45 @@ describe('DeskController turns', () => {
     controller.dispose()
   })
 
+  it('steers by abruptly stopping the running turn, then sends the queued follow-up as a new turn', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    await controller.send('first')
+    bridge.emit(event('turn.started', { turnId: 'turn-1' }))
+    expect(await controller.send('change course')).toEqual({ ok: true, queued: true })
+    expect(await controller.steerQueued()).toEqual({ ok: true })
+    expect(bridge.ofType('cancel')).toHaveLength(1)
+    expect(bridge.ofType('user.steer')).toHaveLength(0)
+    expect(controller.getSnapshot().interrupting).toBe(true)
+    expect(controller.getSnapshot().queued).toBe('change course')
+    bridge.emit(event('turn.finished', { reason: 'cancelled' }))
+    await flush()
+    expect(controller.getSnapshot().interrupting).toBe(false)
+    expect(controller.getSnapshot().queued).toBeNull()
+    expect(bridge.ofType('user.message')).toEqual([
+      { type: 'user.message', text: 'first' },
+      { type: 'user.message', text: 'change course' }
+    ])
+    controller.dispose()
+  })
+
+  it('keeps the queue when stopping the running turn for a steer fails', async () => {
+    const bridge = new FakeBridge()
+    bridge.commandResult = (command) =>
+      command.type === 'cancel' ? { ok: false, code: 'invalid_state', message: 'could not cancel' } : { ok: true }
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
+    await controller.send('first')
+    bridge.emit(event('turn.started', { turnId: 'turn-1' }))
+    await controller.send('change course')
+    expect(await controller.steerQueued()).toEqual({ ok: false, error: 'could not cancel' })
+    expect(controller.getSnapshot().queued).toBe('change course')
+    expect(controller.getSnapshot().interrupting).toBe(false)
+    expect(controller.getSnapshot().lastError).toBe('could not cancel')
+    controller.dispose()
+  })
+
   it('clearQueue drops the pending follow-up without sending it', async () => {
     const bridge = new FakeBridge()
     const controller = makeController(bridge)

@@ -1,8 +1,8 @@
 // Composer (DIRECTION §6–7): multiline input, Return send / Shift-Return newline,
-// ⌘. stop, queue bar for a follow-up typed mid-turn, attachment + mention affordances,
-// and the mode chips left of Send: Model, Think, Verbose, Focus, Permission.
+// ⌘. stop, attachment + mention affordances, and the mode chips left of Send: Model,
+// Think, Verbose, Focus, Permission. Follow-ups typed while busy render in the transcript.
 // Verbose and Focus are presentation-only; Think and Permission reach the engine.
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { Chip, Icon, IconButton, type ChipItem, type IconName } from '@modules/design-system'
 import type { PermissionRule } from '@modules/protocol'
 import type { ContextView } from '@modules/instrument'
@@ -67,16 +67,10 @@ export function shortWorktreeBranch(branch: string): string {
 export interface ComposerProps {
   value: string
   onChange(value: string): void
-  /** Send the draft (not called while busy — that path uses onQueue). */
+  /** Send the draft. */
   onSubmit(text: string): void
   /** Queue a follow-up while a turn is running. */
   onQueue?(text: string): void
-  /** Steer the running turn at its next safe checkpoint (keeps live context). */
-  onSteer?(text: string): void
-  queued?: string | null
-  /** A mid-turn steer the engine accepted and will drain at the next checkpoint. */
-  pendingSteer?: string | null
-  onClearQueue?(): void
   busy: boolean
   onStop?(): void
   modes: ModesState
@@ -151,10 +145,6 @@ export function Composer({
   onChange,
   onSubmit,
   onQueue,
-  onSteer,
-  queued = null,
-  pendingSteer = null,
-  onClearQueue,
   busy,
   onStop,
   modes,
@@ -194,7 +184,9 @@ export function Composer({
   const [slashIndex, setSlashIndex] = useState(0)
   const [slashDismissed, setSlashDismissed] = useState<string | null>(null)
   const [mentionIndex, setMentionIndex] = useState(0)
-  const [moreOpen, setMoreOpen] = useState(false)
+  const [behaviorOpen, setBehaviorOpen] = useState(false)
+  const behaviorRef = useRef<HTMLDivElement>(null)
+  const behaviorId = useId()
   const [mentionDismissed, setMentionDismissed] = useState<string | null>(null)
   const trimmed = value.trim()
   const activeModel = models.find((model) => model.id === activeModelId) ?? null
@@ -222,6 +214,23 @@ export function Composer({
     node.style.overflowY = node.scrollHeight > 168 ? 'auto' : 'hidden'
     setMultiline(node.scrollHeight > 32)
   }, [value])
+
+  useEffect(() => {
+    if (!behaviorOpen) return
+    const onPointer = (event: PointerEvent): void => {
+      if (behaviorRef.current?.contains(event.target as Node)) return
+      setBehaviorOpen(false)
+    }
+    const onKey = (event: globalThis.KeyboardEvent): void => {
+      if (event.key === 'Escape') setBehaviorOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointer)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onPointer)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [behaviorOpen])
 
   // ⌘. stops the active turn from anywhere in the window (DIRECTION §6 / Phase 5).
   useEffect(() => {
@@ -256,8 +265,8 @@ export function Composer({
       if (command?.template !== undefined) {
         const expanded = expandCommandTemplate(command.template, parsed.args)
         if (busy) {
-          if (onSteer) onSteer(expanded)
-          else onQueue?.(expanded)
+          if (onQueue) onQueue(expanded)
+          else onSubmit(expanded)
         } else {
           onSubmit(expanded)
         }
@@ -270,8 +279,8 @@ export function Composer({
       }
     }
     if (busy) {
-      if (onSteer) onSteer(trimmed)
-      else onQueue?.(trimmed)
+      if (onQueue) onQueue(trimmed)
+      else onSubmit(trimmed)
       return
     }
     onSubmit(trimmed)
@@ -389,28 +398,6 @@ export function Composer({
 
   return (
     <div className={className ? `vc-composer-wrap ${className}` : 'vc-composer-wrap'}>
-      {busy && pendingSteer !== null ? (
-        <div
-          className="vc-queue vc-queue--steer"
-          data-testid="steer-bar"
-          role="status"
-          title="Steered — applies at the next safe checkpoint"
-        >
-          <span className="vc-queue__label">Steered</span>
-          <span className="vc-queue__text" title={pendingSteer}>
-            {pendingSteer}
-          </span>
-        </div>
-      ) : null}
-      {queued !== null ? (
-        <div className="vc-queue" data-testid="queue-bar">
-          <span className="vc-queue__label">Queued</span>
-          <span className="vc-queue__text" title={queued}>
-            {queued}
-          </span>
-          {onClearQueue ? <IconButton icon="close" label="Remove queued message" size="sm" onClick={onClearQueue} /> : null}
-        </div>
-      ) : null}
       <div
         className="vc-composer"
         data-testid="composer"
@@ -507,45 +494,30 @@ export function Composer({
           <div className="vc-composer__actions">
             {onAttach ? <IconButton icon={attachAffordance} label="Attach a file" size="sm" onClick={onAttach} /> : null}
             {onMention ? <IconButton icon="at" label="Mention a file" size="sm" onClick={onMention} /> : null}
+            <button
+              type="button"
+              className="vc-composer__send"
+              aria-label={busy ? 'Send follow-up' : 'Send'}
+              title={busy ? 'Send follow-up' : 'Send'}
+              onClick={submitDraft}
+              disabled={disabled || trimmed.length === 0}
+              data-testid="composer-send"
+            >
+              <Icon name="arrow-up" size={18} />
+            </button>
             {busy ? (
-              <>
-                {onSteer ? (
-                  <button
-                    type="button"
-                    className="vc-composer__steer"
-                    onClick={submitDraft}
-                    disabled={disabled || trimmed.length === 0}
-                    title="Steer the running turn at the next safe checkpoint (keeps context)"
-                    data-testid="composer-steer"
-                  >
-                    Steer
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="vc-composer__send vc-composer__send--stop"
-                  aria-label="Stop"
-                  title="Stop"
-                  onClick={onStop}
-                  disabled={!onStop}
-                  data-testid="composer-stop"
-                >
-                  <Icon name="stop" size={15} />
-                </button>
-              </>
-            ) : (
               <button
                 type="button"
-                className="vc-composer__send"
-                aria-label="Send"
-                title="Send"
-                onClick={submitDraft}
-                disabled={disabled || trimmed.length === 0}
-                data-testid="composer-send"
+                className="vc-composer__send vc-composer__send--stop"
+                aria-label="Stop"
+                title="Stop"
+                onClick={onStop}
+                disabled={!onStop}
+                data-testid="composer-stop"
               >
-                <Icon name="arrow-up" size={18} />
+                <Icon name="stop" size={15} />
               </button>
-            )}
+            ) : null}
           </div>
         </div>
       </div>
@@ -576,56 +548,91 @@ export function Composer({
               disabled={models.length === 0}
             />
           ) : null}
-          <button
-            type="button"
-            className="vc-composer__more-toggle"
-            data-testid="composer-more"
-            aria-label="More controls"
-            aria-expanded={moreOpen}
-            title="More controls"
-            onClick={() => setMoreOpen((value) => !value)}
-          >
-            <Icon name="more" size={15} />
-          </button>
+          <div className="vc-composer__behavior-wrap" ref={behaviorRef}>
+            <button
+              type="button"
+              className="vc-composer__behavior-toggle"
+              data-testid="composer-behavior"
+              aria-label="Agent behavior"
+              aria-haspopup="dialog"
+              aria-expanded={behaviorOpen}
+              aria-controls={behaviorId}
+              title="Agent behavior"
+              onClick={() => setBehaviorOpen((value) => !value)}
+            >
+              <Icon name="sliders" size={15} />
+              <span>Behavior</span>
+              {modes.verbose !== 'standard' || modes.focus ? (
+                <span className="vc-composer__behavior-dot" aria-hidden="true" />
+              ) : null}
+            </button>
+            <div
+              id={behaviorId}
+              className="vc-composer__behavior-panel"
+              role="dialog"
+              aria-label="Agent behavior"
+              data-testid="composer-behavior-panel"
+              hidden={!behaviorOpen}
+            >
+              <div className="vc-composer__behavior-head">
+                <span className="vc-composer__behavior-title">Behavior</span>
+                <span className="vc-composer__behavior-sub">How the agent replies and acts</span>
+              </div>
+              <div className="vc-composer__behavior-section">
+                <span className="vc-composer__behavior-section-title">Response</span>
+                <div className="vc-composer__behavior-row">
+                  {capability && thinkLevels.length > 0 ? (
+                    <Chip
+                      label="Think"
+                      value={THINK_CHIP_VALUES[effectiveThink]}
+                      items={thinkItems}
+                      menuTitle={`${capability.label} effort`}
+                      ariaLabel="Think"
+                      up
+                      tone={effectiveThink === 'off' ? 'default' : 'accent'}
+                    />
+                  ) : null}
+                  <Chip
+                    label="Verbose"
+                    value={verboseLabel(modes.verbose)}
+                    items={verboseItems}
+                    menuTitle="What the transcript shows"
+                    ariaLabel="Verbose"
+                    up
+                  />
+                  <Chip
+                    icon="focus"
+                    label="Focus"
+                    active={modes.focus}
+                    onClick={() => onModesChange(toggleFocus(modes))}
+                    ariaLabel="Focus"
+                  />
+                </div>
+              </div>
+              <div className="vc-composer__behavior-section">
+                <span className="vc-composer__behavior-section-title">Guardrails</span>
+                <div className="vc-composer__behavior-row">
+                  {onRulesChange ? (
+                    <PermissionsMenu
+                      rules={rules}
+                      ruleCount={ruleCount}
+                      onChange={onRulesChange}
+                      {...(onOpenPermissions ? { onOpenPermissions } : {})}
+                    />
+                  ) : onOpenPermissions ? (
+                    <Chip
+                      icon="shield"
+                      label="Rules"
+                      value={ruleCount > 0 ? `${ruleCount}` : 'None'}
+                      onClick={onOpenPermissions}
+                      ariaLabel="Rules"
+                    />
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          </div>
           <JobsButton jobs={jobs} {...(onKillJob ? { onKill: onKillJob } : {})} />
-        </div>
-        <div className="vc-composer__more" hidden={!moreOpen}>
-          {capability && thinkLevels.length > 0 ? (
-            <Chip
-              label="Think"
-              value={THINK_CHIP_VALUES[effectiveThink]}
-              items={thinkItems}
-              menuTitle={`${capability.label} effort`}
-              ariaLabel="Think"
-              up
-              tone={effectiveThink === 'off' ? 'default' : 'accent'}
-            />
-          ) : null}
-          <Chip
-            label="Verbose"
-            value={verboseLabel(modes.verbose)}
-            items={verboseItems}
-            menuTitle="What the transcript shows"
-            ariaLabel="Verbose"
-            up
-          />
-          <Chip icon="focus" label="Focus" active={modes.focus} onClick={() => onModesChange(toggleFocus(modes))} ariaLabel="Focus" />
-          {onRulesChange ? (
-            <PermissionsMenu
-              rules={rules}
-              ruleCount={ruleCount}
-              onChange={onRulesChange}
-              {...(onOpenPermissions ? { onOpenPermissions } : {})}
-            />
-          ) : onOpenPermissions ? (
-            <Chip
-              icon="shield"
-              label="Rules"
-              value={ruleCount > 0 ? `${ruleCount}` : 'None'}
-              onClick={onOpenPermissions}
-              ariaLabel="Rules"
-            />
-          ) : null}
         </div>
         <div className="vc-composer__meta-permission">
           {context ? (

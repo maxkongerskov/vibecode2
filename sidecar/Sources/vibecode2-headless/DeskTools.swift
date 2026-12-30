@@ -551,6 +551,11 @@ enum DeskShell {
         )
         var combined = result.stdout
         if !result.stderr.isEmpty { combined += "\n--- stderr ---\n" + result.stderr }
+        if result.exitCode != 0,
+           ProcessInfo.processInfo.environment["VIBECODE2_SESSION_SANDBOX"] == "1",
+           combined.contains("Operation not permitted") {
+            combined += "\n--- note ---\nThe sandbox blocked a filesystem write outside the workspace. Tell the user to switch Permission to Full access or bind the destination folder as a project."
+        }
         combined = OutputBudget.trim(combined, maxBytes: maxBytes)
         var body = "$ \(command)\n[seatbelt: session]\n[exit \(result.exitCode)]\n" + combined
         if GitHubPRStatusPolicy.shouldAnnotateShellCommand(command) {
