@@ -554,10 +554,10 @@ I would address the document hierarchy and architectural contract first, leaving
 
 ### Thread concept — user review changes (2026-12-30)
 
-- [ ] **Dark theme ASAP** — Thread must ship with the dark theme as a first-class default, not light-only.
-- [ ] **Review-changes control** — replace the review card with a Claude Desktop-style **down arrow** disclosure control for reviewing changes.
-- [ ] **Answer timestamps on hover only** — remove timestamps above answers; show them only when hovering the answer, placed **under** the answer (Claude Desktop thread style).
-- [ ] **Schedule tab** — add a top-level Schedule tab for scheduled tasks/automations.
-- [ ] **Activity panel** — hamburger menu in the top-right corner opening an activity panel, Claude Desktop-style.
-- [ ] **Sidebar panel** — sidebar panel matching Claude Desktop one-to-one.
-- [ ] **Context meter popover** — clicking the circular context meter must not navigate to a landing page; it opens a pop-up/popover above the meter showing all relevant context bits.
+- [x] **Dark theme ASAP** — Thread must ship with the dark theme as a first-class default, not light-only.
+- [x] **Review-changes control** — replace the review card with a Claude Desktop-style **down arrow** disclosure control for reviewing changes.
+- [x] **Answer timestamps on hover only** — remove timestamps above answers; show them only when hovering the answer, placed **under** the answer (Claude Desktop thread style).
+- [x] **Schedule tab** — add a top-level Schedule tab for scheduled tasks/automations.
+- [x] **Activity panel** — hamburger menu in the top-right corner opening an activity panel, Claude Desktop-style.
+- [x] **Sidebar panel** — sidebar panel matching Claude Desktop one-to-one.
+- [x] **Context meter popover** — clicking the circular context meter must not navigate to a landing page; it opens a pop-up/popover above the meter showing all relevant context bits.

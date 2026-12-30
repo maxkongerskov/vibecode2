@@ -25,6 +25,7 @@ export type IconName =
   | 'sidebar'
   | 'paperclip'
   | 'more'
+  | 'menu'
   | 'trash'
   | 'pencil'
   | 'download'
@@ -118,6 +119,7 @@ const PATHS: Record<IconName, ReactNode> = {
       <circle cx="13.5" cy="9" r="1" />
     </>
   ),
+  menu: <path d="M3.5 5h11M3.5 9h11M3.5 13h11" />,
   trash: <path d="M3.5 5h11M6 5V3.5h6V5M5 5l.7 9.2a1.3 1.3 0 0 0 1.3 1.3h4a1.3 1.3 0 0 0 1.3-1.3L13 5M7.5 8v4M10.5 8v4" />,
   pencil: <path d="M3.5 14.5 4 11.8l8.2-8.2a1.4 1.4 0 0 1 2 0l.2.2a1.4 1.4 0 0 1 0 2L6.2 14l-2.7.5ZM11 4.7l2.3 2.3" />,
   download: <path d="M9 3v8.5M5.5 8.5 9 12l3.5-3.5M3.5 15h11" />,

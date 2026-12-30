@@ -12,13 +12,15 @@ import {
   filterSessions,
   relativeTimeLabel,
   sortSessions,
+  scheduleLabel,
+  type Automation,
   type WorkspaceProject,
   type WorkspaceSearchResult,
   type WorkspaceSession,
   type WorkspaceState
 } from '@modules/session'
 
-export type SidebarSection = 'chats' | 'projects' | 'models'
+export type SidebarSection = 'chats' | 'projects' | 'schedule' | 'models'
 
 export interface SidebarProps {
   state: WorkspaceState
@@ -44,11 +46,18 @@ export interface SidebarProps {
   onCopySession(id: string): void
   onDeleteSession(id: string): void
   searchResults?: WorkspaceSearchResult[]
+  automations?: Automation[]
+  onToggleAutomation?(id: string, enabled: boolean): void
+  onRunAutomation?(task: Automation): void
+  onOpenScheduleSettings?(): void
+  folded?: boolean
+  onToggleFold?(): void
 }
 
-const TABS: { id: SidebarSection; label: string; icon: 'chat' | 'folder' | 'cpu' }[] = [
+const TABS: { id: SidebarSection; label: string; icon: 'chat' | 'folder' | 'clock' | 'cpu' }[] = [
   { id: 'chats', label: 'Chats', icon: 'chat' },
   { id: 'projects', label: 'Projects', icon: 'folder' },
+  { id: 'schedule', label: 'Schedule', icon: 'clock' },
   { id: 'models', label: 'Models', icon: 'cpu' }
 ]
 
@@ -440,6 +449,70 @@ function ProjectsList({
   )
 }
 
+function ScheduleList({
+  state,
+  automations = [],
+  onToggleAutomation,
+  onRunAutomation,
+  onOpenScheduleSettings
+}: Pick<SidebarProps, 'state' | 'automations' | 'onToggleAutomation' | 'onRunAutomation' | 'onOpenScheduleSettings'>) {
+  void state
+  return (
+    <div className="vc-sidebar__list" data-testid="schedule-list">
+      <div className="vc-sidebar__list-head">
+        <span className="vc-sidebar__eyebrow">Schedule</span>
+        {onOpenScheduleSettings ? (
+          <Button variant="ghost" size="sm" icon="settings" data-testid="open-schedule-settings" onClick={onOpenScheduleSettings}>
+            Manage
+          </Button>
+        ) : null}
+      </div>
+      {automations.length === 0 ? (
+        <div className="vc-sidebar__empty">
+          <p className="vc-sidebar__empty-text">Scheduled prompts run while VibeCode2 is open.</p>
+          {onOpenScheduleSettings ? (
+            <Button variant="ghost" size="sm" icon="plus" onClick={onOpenScheduleSettings}>
+              Add automation
+            </Button>
+          ) : null}
+        </div>
+      ) : (
+        <ul className="vc-schedule">
+          {automations.map((task) => (
+            <li key={task.id} className="vc-schedule__item" data-testid="schedule-row" data-automation={task.id}>
+              <div className="vc-schedule__body">
+                <span className="vc-schedule__name">{task.name}</span>
+                <span className="vc-schedule__meta">{scheduleLabel(task)}{task.lastRunAt ? ' · ran' : ''}</span>
+              </div>
+              <div className="vc-schedule__actions">
+                <button
+                  type="button"
+                  className={`vc-schedule__toggle${task.enabled ? ' is-on' : ''}`}
+                  role="switch"
+                  aria-checked={task.enabled}
+                  aria-label={`${task.enabled ? 'Disable' : 'Enable'} ${task.name}`}
+                  onClick={() => onToggleAutomation?.(task.id, !task.enabled)}
+                >
+                  <span aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="vc-schedule__run"
+                  title="Run now"
+                  aria-label={`Run ${task.name} now`}
+                  onClick={() => onRunAutomation?.(task)}
+                >
+                  <Icon name="bolt" size={13} />
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function ModelsList({
   state,
   onDefaultBackend
@@ -498,10 +571,21 @@ function ModelsList({
 }
 
 export function Sidebar(props: SidebarProps) {
-  const { state, section, onSection, query, onQuery, onOpenSettings, onNewChat, binding, onBindProject, searchResults } = props
+  const { state, section, onSection, query, onQuery, onOpenSettings, onNewChat, binding, onBindProject, searchResults, folded = false, onToggleFold } = props
   return (
-    <aside className="vc-sidebar" data-testid="sidebar" aria-label="Workspace">
-      <div className="vc-sidebar__top" aria-hidden="true" />
+    <aside className="vc-sidebar" data-testid="sidebar" aria-label="Workspace" data-folded={folded ? 'true' : 'false'}>
+      <div className="vc-sidebar__top">
+        <button
+          type="button"
+          className="vc-sidebar__fold"
+          data-testid="sidebar-fold"
+          aria-label={folded ? 'Show sidebar' : 'Hide sidebar'}
+          title={folded ? 'Show sidebar' : 'Hide sidebar'}
+          onClick={() => onToggleFold?.()}
+        >
+          <Icon name="sidebar" size={15} />
+        </button>
+      </div>
 
       <button
         type="button"
@@ -558,6 +642,8 @@ export function Sidebar(props: SidebarProps) {
           <ChatsList {...props} searchResults={searchResults} />
         ) : section === 'projects' ? (
           <ProjectsList {...props} />
+        ) : section === 'schedule' ? (
+          <ScheduleList {...props} />
         ) : (
           <ModelsList {...props} />
         )}

@@ -529,3 +529,49 @@ describe('computer activity grouping', () => {
     expect(live).toContain('data-block="tool"')
   })
 })
+
+describe('Thread UI refinements', () => {
+  it('renders pending review changes as a collapsed down-arrow disclosure', () => {
+    let state = emptyTranscript()
+    state = applyEvent(state, { type: 'turn.started', turnId: 't1' }, 0)
+    state = applyEvent(
+      state,
+      { type: 'patch.requested', id: 'pa-1', path: 'a.ts', diff: '--- a/a.ts\n+++ b/a.ts\n@@\n-old\n+new', fileCount: 1 },
+      10
+    )
+    const html = render(state, { verbose: 'standard', focus: false })
+    expect(html).toContain('data-block="patch"')
+    expect(html).toContain('data-pending="true"')
+    expect(html).toContain('data-testid="review-changes-toggle"')
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain('Review changes')
+    expect(html).toContain('Accept changes')
+    expect(html).not.toContain('vc-patch__diff')
+  })
+
+  it('renders the answer timestamp under the assistant block for hover reveal', () => {
+    let state = emptyTranscript()
+    state = applyEvent(state, { type: 'turn.started', turnId: 't1' }, 0)
+    state = applyEvent(
+      state,
+      { type: 'message.user', id: 'u1', content: 'Hi', timestamp: '2026-12-30T10:00:00Z' },
+      10
+    )
+    state = applyEvent(
+      state,
+      {
+        type: 'message.assistant',
+        id: 'a1',
+        content: 'Hello.',
+        reasoningContent: '',
+        toolCalls: [],
+        timestamp: '2026-12-30T10:00:02Z'
+      },
+      20
+    )
+    const html = render(state, { verbose: 'standard', focus: false })
+    expect(html).toContain('vc-answer-time')
+    expect(html).toContain('vc-answer-time')
+    expect(html).toMatch(/vc-answer-time[^>]*dateTime="2026-12-30T10:00:02Z"/)
+  })
+})

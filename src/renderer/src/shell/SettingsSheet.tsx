@@ -55,6 +55,7 @@ export type SettingsGroup =
 
 export interface SettingsSheetProps {
   open: boolean
+  initialGroup?: SettingsGroup
   onClose(): void
   state: WorkspaceState
   projectName: string | null
@@ -163,6 +164,7 @@ function NoProject(): JSX.Element {
 
 export function SettingsSheet({
   open,
+  initialGroup,
   onClose,
   state,
   projectName,
@@ -209,6 +211,10 @@ export function SettingsSheet({
     ...(state.browseLogPath[projectRoot] ? { browseLogPath: state.browseLogPath[projectRoot] } : {}),
     onClearBrowse: () => onClearBrowse(projectRoot)
   }
+
+  useEffect(() => {
+    if (open && initialGroup) setGroup(initialGroup)
+  }, [open, initialGroup])
 
   // The endpoint field follows the stored choice; a probe result belongs to the endpoint it ran on.
   useEffect(() => {

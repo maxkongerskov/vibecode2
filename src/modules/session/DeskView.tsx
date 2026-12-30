@@ -137,6 +137,9 @@ export function DeskView({
   const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([])
   const [attachments, setAttachments] = useState<WorkspaceAttachment[]>([])
   const [jobs, setJobs] = useState<BackgroundJobView[]>([])
+  const [activityOpen, setActivityOpen] = useState(false)
+  const activityRef = useRef<HTMLDivElement>(null)
+  const activityButtonRef = useRef<HTMLButtonElement>(null)
   const [terminalOpen, setTerminalOpen] = useState(false)
   const [problemsOpen, setProblemsOpen] = useState(false)
   const [checkpointsOpen, setCheckpointsOpen] = useState(false)
@@ -313,6 +316,27 @@ export function DeskView({
       window.clearInterval(timer)
     }
   }, [ctrl, state.status])
+
+  useEffect(() => {
+    if (!activityOpen) return
+    const onPointer = (event: PointerEvent): void => {
+      if (!activityRef.current?.contains(event.target as Node) && !activityButtonRef.current?.contains(event.target as Node)) {
+        setActivityOpen(false)
+      }
+    }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        setActivityOpen(false)
+        activityButtonRef.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', onPointer)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onPointer)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [activityOpen])
 
   const changeRules = (next: PermissionRule[]): void => {
     void ctrl.setRules(next)
@@ -492,6 +516,100 @@ export function DeskView({
           <span>Terminal</span>
         </button>
         {ready ? <HudPill state={state.instrument} nowMs={nowMs} compact={state.modes.focus} /> : null}
+        <button
+          ref={activityButtonRef}
+          type="button"
+          className={`vc-desk__activity-toggle${activityOpen ? ' is-active' : ''}`}
+          data-testid="activity-toggle"
+          aria-label="Activity"
+          title="Activity"
+          aria-haspopup="dialog"
+          aria-expanded={activityOpen}
+          aria-controls="vc-activity-panel"
+          onClick={() => setActivityOpen((value) => !value)}
+        >
+          <Icon name="menu" size={16} />
+        </button>
+        {activityOpen ? (
+          <div
+            ref={activityRef}
+            id="vc-activity-panel"
+            className="vc-activity-panel"
+            data-testid="activity-panel"
+            role="dialog"
+            aria-label="Activity"
+          >
+            <div className="vc-activity-panel__head">
+              <span className="vc-activity-panel__title">Activity</span>
+              <button
+                type="button"
+                className="vc-activity-panel__close"
+                aria-label="Close activity"
+                onClick={() => setActivityOpen(false)}
+              >
+                <Icon name="close" size={13} />
+              </button>
+            </div>
+            <div className="vc-activity-panel__section">
+              <span className="vc-activity-panel__label">Current run</span>
+              <div className="vc-activity-panel__row">
+                <span className={`vc-activity-panel__phase vc-activity-panel__phase--${state.instrument.phase}`}>
+                  {state.instrument.phase}
+                </span>
+                {state.instrument.activeToolLabel ? (
+                  <span className="vc-activity-panel__detail">{state.instrument.activeToolLabel}</span>
+                ) : null}
+              </div>
+              <div className="vc-activity-panel__stats">
+                <span>Σ {(state.instrument.promptTokens + state.instrument.completionTokens).toLocaleString('en-US')}</span>
+                <span>ctx {context.percent === null ? '—' : `${context.percent}%`}</span>
+                {displayModel ? <span>{displayModel}</span> : null}
+              </div>
+            </div>
+            <div className="vc-activity-panel__section">
+              <span className="vc-activity-panel__label">Background jobs</span>
+              {jobs.length === 0 ? (
+                <span className="vc-activity-panel__empty">No background jobs.</span>
+              ) : (
+                <div className="vc-activity-panel__jobs">
+                  {jobs.map((job) => (
+                    <div className="vc-activity-panel__job" key={job.id} data-testid="activity-job">
+                      <span className="vc-activity-panel__detail">{job.command || job.kind}</span>
+                      <span className="vc-activity-panel__job-meta">{job.status}</span>
+                      {job.status === 'running' ? (
+                        <button
+                          type="button"
+                          className="vc-activity-panel__stop"
+                          onClick={() => {
+                            void ctrl.killJob(job.id).then((ok) => {
+                              if (ok) void ctrl.listJobs().then(setJobs)
+                            })
+                          }}
+                        >
+                          Stop
+                        </button>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="vc-activity-panel__section">
+              <span className="vc-activity-panel__label">Recent tools</span>
+              {state.transcript.blocks.filter((block) => block.kind === 'tool').slice(-5).reverse().map((block) =>
+                block.kind === 'tool' ? (
+                  <div className="vc-activity-panel__job" key={block.id}>
+                    <span className="vc-activity-panel__detail">{block.label}</span>
+                    <span className="vc-activity-panel__job-meta">{block.state}</span>
+                  </div>
+                ) : null
+              )}
+              {state.transcript.blocks.every((block) => block.kind !== 'tool') ? (
+                <span className="vc-activity-panel__empty">No tool activity yet.</span>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
       </header>
       <div className="vc-desk__main">
         {state.status === 'error' ? (

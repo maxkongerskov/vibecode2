@@ -1778,3 +1778,159 @@
 .vc-sidebar__context-danger:focus-visible {
   background: var(--vc-err-soft);
 }
+
+/* ── Thread: foldable sidebar, Schedule tab ─────────────────────────────────── */
+
+.vc-sidebar__fold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--vc-muted);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background-color var(--vc-t-fast) var(--vc-ease), color var(--vc-t-fast) var(--vc-ease);
+}
+
+.vc-sidebar__fold:hover {
+  background: var(--vc-sidebar-hover);
+  color: var(--vc-ink);
+}
+
+.vc-shell--folded .vc-sidebar {
+  display: none;
+}
+
+.vc-shell__sidebar-reopen {
+  position: absolute;
+  top: 9px;
+  left: 12px;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: var(--vc-hairline-width) solid var(--vc-hairline);
+  border-radius: 8px;
+  background: var(--vc-surface);
+  color: var(--vc-muted);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.vc-shell__stage {
+  position: relative;
+}
+
+.vc-shell__sidebar-reopen:hover {
+  background: var(--vc-surface-hover);
+  color: var(--vc-ink);
+}
+
+.vc-schedule {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.vc-schedule__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px;
+  border-radius: 8px;
+}
+
+.vc-schedule__item:hover {
+  background: var(--vc-sidebar-hover);
+}
+
+.vc-schedule__body {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vc-schedule__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--vc-ink);
+}
+
+.vc-schedule__meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--vc-muted);
+}
+
+.vc-schedule__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.vc-schedule__toggle {
+  position: relative;
+  width: 26px;
+  height: 15px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--vc-hairline);
+  cursor: pointer;
+  transition: background-color var(--vc-t-fast) var(--vc-ease);
+}
+
+.vc-schedule__toggle span {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--vc-surface);
+  transition: transform var(--vc-t-fast) var(--vc-ease);
+}
+
+.vc-schedule__toggle.is-on {
+  background: var(--vc-accent);
+}
+
+.vc-schedule__toggle.is-on span {
+  transform: translateX(11px);
+}
+
+.vc-schedule__run {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vc-muted);
+  cursor: pointer;
+}
+
+.vc-schedule__run:hover {
+  background: var(--vc-sidebar-active);
+  color: var(--vc-ink);
+}

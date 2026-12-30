@@ -96,7 +96,7 @@ const PROBE_SHELL = `(() => {
     tools: document.querySelectorAll('[data-block="tool"]').length,
     pendingApprovals: document.querySelectorAll('[data-block="approval"][data-pending="true"]').length,
     recent: Array.from(document.querySelectorAll('[data-testid="recent-session"]')).map((node) => node.textContent.replace(/\\s+/g, ' ').trim()),
-    rows: document.querySelectorAll('.vc-transcript__inner > *').length
+    rows: document.querySelectorAll('.vc-transcript__inner [data-block]').length
   }
 })()`
 

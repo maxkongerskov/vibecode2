@@ -1675,3 +1675,98 @@
     transition: none;
   }
 }
+
+/* ── Thread: hover-only answer timestamps + down-arrow review disclosure ───── */
+
+.vc-answer-time {
+  display: block;
+  margin-top: 7px;
+  font-family: var(--vc-font-mono);
+  font-size: 11px;
+  color: var(--vc-muted);
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  transition: opacity var(--vc-t-fast) var(--vc-ease);
+}
+
+.vc-block--assistant:hover .vc-answer-time,
+.vc-block--assistant:focus-within .vc-answer-time {
+  opacity: 1;
+}
+
+.vc-patch-disclosure {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.vc-patch-disclosure__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.vc-patch-disclosure__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 4px 8px 4px 6px;
+  border: var(--vc-hairline-width) solid var(--vc-hairline);
+  border-radius: var(--vc-radius-control);
+  background: var(--vc-surface);
+  color: var(--vc-ink);
+  font-family: var(--vc-font-ui);
+  font-size: 13px;
+  font-weight: 550;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--vc-t-fast) var(--vc-ease), border-color var(--vc-t-fast) var(--vc-ease);
+}
+
+.vc-patch-disclosure__toggle:hover,
+.vc-patch-disclosure__toggle[aria-expanded='true'] {
+  background: var(--vc-surface-hover);
+}
+
+.vc-patch-disclosure__toggle:focus-visible {
+  outline: 2px solid var(--vc-focus-ring);
+  outline-offset: 2px;
+}
+
+.vc-patch-disclosure__caret {
+  flex: none;
+  color: var(--vc-muted);
+  transform: rotate(-90deg);
+  transition: transform var(--vc-t-fast) var(--vc-ease);
+}
+
+.vc-patch-disclosure__caret.is-open {
+  transform: rotate(0deg);
+}
+
+.vc-patch-disclosure__title {
+  font-weight: 600;
+  color: var(--vc-ink);
+}
+
+.vc-patch-disclosure__count {
+  font-family: var(--vc-font-mono);
+  font-size: 11px;
+  color: var(--vc-muted);
+}
+
+.vc-patch-disclosure__actions {
+  margin-left: auto;
+}
+
+.vc-patch-disclosure .vc-patch__diff {
+  max-height: 320px;
+  overflow: auto;
+  border: var(--vc-hairline-width) solid var(--vc-hairline);
+  border-radius: var(--vc-radius-control);
+}

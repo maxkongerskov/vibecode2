@@ -193,6 +193,7 @@ const AssistantProse = memo(function AssistantProse({ block, verbosity }: { bloc
             : undefined
         ].filter(Boolean)
       : []
+  const clock = block.timestamp ? formatClock(block.timestamp) : null
   return (
     <div className="vc-block vc-block--assistant" data-block="assistant" data-streaming={block.streaming}>
       <Markdown
@@ -200,6 +201,11 @@ const AssistantProse = memo(function AssistantProse({ block, verbosity }: { bloc
         className={`vc-prose vc-prose--${verbosity}${block.streaming ? ' vc-prose--streaming' : ''}`}
       />
       {meta.length > 0 ? <div className="vc-assistant-meta">{meta.join(' · ')}</div> : null}
+      {clock && !block.streaming ? (
+        <time className="vc-answer-time" dateTime={block.timestamp} title={block.timestamp}>
+          {clock}
+        </time>
+      ) : null}
     </div>
   )
 })
@@ -512,6 +518,7 @@ const PatchView = memo(function PatchView({
 }) {
   const pending = block.decision === undefined
   const accepted = block.decision === 'acceptAll'
+  const [open, setOpen] = useState(false)
   if (!pending && verbosity === 'quiet') {
     return (
       <div className="vc-approval-receipt vc-patch-receipt" data-block="patch" data-decision={block.decision}>
@@ -522,30 +529,40 @@ const PatchView = memo(function PatchView({
   }
   return (
     <div
-      className={`vc-approval vc-patch${pending ? ' vc-approval--pending vc-patch--pending' : ' vc-approval--settled vc-patch--settled'}`}
+      className={`vc-patch-disclosure${pending ? ' vc-patch-disclosure--pending' : ' vc-patch-disclosure--settled'}`}
       data-block="patch"
       data-pending={pending}
       data-decision={block.decision ?? 'pending'}
+      data-open={open ? 'true' : 'false'}
     >
-      <div className="vc-approval__head">
-        <Icon name="file" size={15} className="vc-approval__glyph" />
-        <span className="vc-approval__title">{patchDecisionLabel(block.decision, block.path)}</span>
-        {pending ? <span className="vc-approval__reason">{block.fileCount === 1 ? '1 file' : `${block.fileCount} files`}</span> : null}
-        {!pending ? <Badge tone={accepted ? 'ok' : 'err'}>{accepted ? 'Accepted' : 'Rejected'}</Badge> : null}
+      <div className="vc-patch-disclosure__row">
+        <button
+          type="button"
+          className="vc-patch-disclosure__toggle"
+          data-testid="review-changes-toggle"
+          aria-expanded={open}
+          aria-label={open ? 'Hide changes' : 'Review changes'}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <Icon name="chevron-down" size={14} className={`vc-patch-disclosure__caret${open ? ' is-open' : ''}`} />
+          <span className="vc-patch-disclosure__title">{patchDecisionLabel(block.decision, block.path)}</span>
+          <span className="vc-patch-disclosure__count">{block.fileCount === 1 ? '1 file' : `${block.fileCount} files`}</span>
+          {!pending ? <Badge tone={accepted ? 'ok' : 'err'}>{accepted ? 'Accepted' : 'Rejected'}</Badge> : null}
+        </button>
+        {pending ? (
+          <div className="vc-approval__actions vc-patch-disclosure__actions">
+            <Button size="sm" onClick={() => onDecide?.(block.requestId, 'rejectAll')}>
+              Reject
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => onDecide?.(block.requestId, 'acceptAll')}>
+              Accept changes
+            </Button>
+          </div>
+        ) : null}
       </div>
-      {block.diff ? (
+      {open && block.diff ? (
         <div className="vc-patch__diff">
           <DiffBlock path={block.path} text={block.diff} />
-        </div>
-      ) : null}
-      {pending ? (
-        <div className="vc-approval__actions">
-          <Button size="sm" onClick={() => onDecide?.(block.requestId, 'rejectAll')}>
-            Reject
-          </Button>
-          <Button size="sm" variant="primary" onClick={() => onDecide?.(block.requestId, 'acceptAll')}>
-            Accept changes
-          </Button>
         </div>
       ) : null}
     </div>

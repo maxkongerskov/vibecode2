@@ -3,7 +3,7 @@
 // (title menu, ⌘K palette, Settings, worktree review). It owns the WorkspaceController;
 // each chat's DeskHost owns one DeskController and checkpoints it into the store.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { Button, useToast } from '@modules/design-system'
+import { Button, Icon, useToast } from '@modules/design-system'
 import { shortWorktreeBranch } from '@modules/composer'
 import type { BackendKind, EngineReport, EngineSettings, PermissionRule } from '@modules/protocol'
 import type { BlockedEntry } from '@modules/permissions'
@@ -30,7 +30,7 @@ import {
 import { Palette, type PaletteAction } from './Palette'
 import { PermissionsSheet } from './PermissionsSheet'
 import { ReviewSheet } from './ReviewSheet'
-import { SettingsSheet } from './SettingsSheet'
+import { SettingsSheet, type SettingsGroup } from './SettingsSheet'
 import { Sidebar, type SidebarSection } from './Sidebar'
 import { TitleMenu } from './TitleMenu'
 import './shell.css'
@@ -173,6 +173,8 @@ export function WorkspaceShell() {
   const toast = useToast()
   const now = useClock(30_000)
   const [section, setSection] = useState<SidebarSection>('chats')
+  const [sidebarFolded, setSidebarFolded] = useState(false)
+  const [settingsInitialGroup, setSettingsInitialGroup] = useState<SettingsGroup | undefined>(undefined)
   const [query, setQuery] = useState('')
   const [searchResults, setSearchResults] = useState<WorkspaceSearchResult[]>([])
   const [automations, setAutomations] = useState<Automation[]>(() => loadAutomations())
@@ -960,7 +962,12 @@ export function WorkspaceShell() {
   const restoreReady = activeSession !== null && restore?.sessionId === activeSession.id
 
   return (
-    <div className="vc-shell" data-testid="shell" data-loaded="true" data-session={activeSession?.id ?? ''}>
+    <div
+      className={`vc-shell${sidebarFolded ? ' vc-shell--folded' : ''}`}
+      data-testid="shell"
+      data-loaded="true"
+      data-session={activeSession?.id ?? ''}
+    >
       <Sidebar
         state={ws}
         now={now}
@@ -969,6 +976,17 @@ export function WorkspaceShell() {
         query={query}
         onQuery={setQuery}
         searchResults={searchResults}
+        automations={automations}
+        onToggleAutomation={(id, enabled) =>
+          setAutomations((current) => current.map((entry) => (entry.id === id ? { ...entry, enabled } : entry)))
+        }
+        onRunAutomation={runAutomationNow}
+        onOpenScheduleSettings={() => {
+          setSettingsInitialGroup('automations')
+          setSettingsOpen(true)
+        }}
+        folded={sidebarFolded}
+        onToggleFold={() => setSidebarFolded((value) => !value)}
         binding={binding}
         onNewChat={() => void startChat()}
         onSelectSession={pickSession}
@@ -977,7 +995,10 @@ export function WorkspaceShell() {
         onSetActiveProject={(id) => controller.setActiveProject(id)}
         onSetIsolation={(id, isolate) => void setIsolation(id, isolate)}
         onDefaultBackend={switchProvider}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => {
+          setSettingsInitialGroup(undefined)
+          setSettingsOpen(true)
+        }}
         onForkSession={(id) => void forkSessionById(id)}
         onTogglePin={(id) => void togglePinById(id)}
         onRenameSession={(id, next) => void controller.renameSession(id, next)}
@@ -987,6 +1008,18 @@ export function WorkspaceShell() {
         onDeleteSession={(id) => void deleteSessionById(id)}
       />
       <main className="vc-shell__stage">
+        {sidebarFolded ? (
+          <button
+            type="button"
+            className="vc-shell__sidebar-reopen"
+            data-testid="sidebar-reopen"
+            aria-label="Show sidebar"
+            title="Show sidebar"
+            onClick={() => setSidebarFolded(false)}
+          >
+            <Icon name="sidebar" size={15} />
+          </button>
+        ) : null}
         {activeSession && restoreReady ? (
           <DeskHost
             key={activeSession.id}
@@ -1062,7 +1095,11 @@ export function WorkspaceShell() {
       />
       <SettingsSheet
         open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
+        initialGroup={settingsInitialGroup}
+        onClose={() => {
+          setSettingsOpen(false)
+          setSettingsInitialGroup(undefined)
+        }}
         state={ws}
         projectName={activeProject?.name ?? null}
         projectRoot={rulesRoot}
