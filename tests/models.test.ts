@@ -494,6 +494,7 @@ describe('runtime-aware native discovery (OpenCode parity slice)', () => {
       {
         id: 'llama3.2:3b',
         contextLength: 131_072,
+        contextFromCatalog: true,
         parameterCountB: 3.2,
         family: 'llama',
         quantization: 'Q4_0'
