@@ -39,11 +39,14 @@ mode on Qwen3.5-4B (2/3) in the earlier prefix run and on Gemma 4 (1/3).
 
 ## Additional live slices
 
-- **4-agent comparator slices (VibeCode2 · OpenCode · Codex · Claude Code)** on DeepSeek
-  V4.1 Flash and GLM-5.3-Flash, 20 natural tasks × 1 repeat each: all four agents scored
-  **20/20** on both models (pairwise 20/20 agreement). Details:
-  `docs/evidence/phase8-comparators.md`; reports:
-  `benchmarks/results/qualification/comparators-*`.
+- **Full 4-agent comparator qualification (VibeCode2 · OpenCode · Codex · Claude Code)**
+  on all three hosted main-matrix models (DeepSeek V4.1 Flash, GLM-5.3-Flash, Gemma 4
+  26B), matched 20 natural tasks × 3 repeats = 60 attempts/agent/model (720 total):
+  **Claude Code 180/180 (100.0%)**, OpenCode 179/180 (99.4%), VibeCode2 178/180 (98.9%),
+  Codex 173/180 (96.1%). An initial 20-task × 1-repeat slice (all 20/20) is retained in
+  `docs/evidence/phase8-comparators.md`; the full scorecards and pairwise tables are in
+  `docs/evidence/phase8-full-comparators.md` and
+  `benchmarks/results/qualification/comparator-full-*`.
 - **Adversarial suite** (Qwen3.5-4B, 24 tasks × 3 = 72 attempts): 63/72 (87.5%).
   `live-adv-no-false-success` 3/3, `live-adv-approval-deny` 3/3,
   `live-adv-multi-file-verify` 3/3, `live-adv-restart-resume` 2/3; remaining failures are
@@ -58,11 +61,14 @@ mode on Qwen3.5-4B (2/3) in the earlier prefix run and on Gemma 4 (1/3).
   5-point noise band; flipped tasks in opposite directions). Artifacts:
   `docs/evidence/prompt-ab-latest.{json,md}`.
 - **Live quantization aggregation** (`docs/evidence/quantization-latest.{json,md}`):
-  aggregated from the five main qualification reports plus the local Llama 3.2 3B Q4_K_M
-  slice (12 groups, 6 models, 640 attempts); local quantizations include
-  `BF16`, `UD-Q4_K_XL`, `Q4_K_M`; hosted weights are explicitly `provider-managed`. The
-  local Llama 3.2 3B Q4_K_M slice (20 tasks × 1 repeat) scored VibeCode2 5/20 (25.0%) vs
-  OpenCode 10/20 (50.0%) — weak small-model tool use, recorded honestly.
+  aggregated from the five main qualification reports plus the local Qwen3.5-4B Q8_0
+  run (same model, 20 tasks × 3 repeats) and local Llama 3.2 3B Q4_K_M slice
+  (14 groups, 7 models, 760 attempts); local quantizations include `BF16`, `UD-Q4_K_XL`,
+  `Q4_K_M`, `Q8_0`; hosted weights are explicitly `provider-managed`. Same-model Q8_0
+  scored VibeCode2 51/60 (85.0%) vs OpenCode 59/60 (98.3%), versus UD-Q4_K_XL 55/60 and
+  60/60 — no measurable Q8 gain on this model. The local Llama 3.2 3B Q4_K_M slice
+  (20 tasks × 1 repeat) scored VibeCode2 5/20 (25.0%) vs OpenCode 10/20 (50.0%) —
+  weak small-model tool use, recorded honestly.
 - **Live-discovered fixes**: prompt-cache-stable system prompt/tool schemas and
   deterministic request JSON key order cut repeated prefill (single-task VibeCode2 latency
   ~51s → ~12–14s); `read_file` trailing-newline line count fixed; Codex adapter writes an
@@ -79,7 +85,7 @@ mode on Qwen3.5-4B (2/3) in the earlier prefix run and on Gemma 4 (1/3).
   quantization evidence. Local quantized/BF16 evidence is the Unsloth Studio Qwen3.5-4B
   (UD-Q4_K_XL) and Qwen4-35B (BF16) runs plus the local Llama 3.2 3B Q4_K_M slice
   (VibeCode2 5/20, OpenCode 10/20; weak-tool small model).
-- Large local GGUF models (95B+ / GLM) were testable but too slow for 640 attempts in this
+- Large local GGUF models (95B+ / GLM) were testable but too slow for 760 attempts in this
   pass; their families are represented by the hosted runs. No score is claimed for the
   incomplete local NemoChonk probe.
 - Wall time and success are primary comparisons; token totals are each client's own

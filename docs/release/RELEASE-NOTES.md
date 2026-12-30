@@ -25,9 +25,10 @@
   runner, optional Codex/Claude adapters, offline CI subset and runbook. Live
   qualification completed on 5 models × 20 tasks × 3 repeats: VibeCode2 292/300
   (97.3%) vs OpenCode 295/300 (98.3%); adversarial slice 63/72; live quantization
-  report 640 attempts (incl. local Llama 3.2 3B Q4_K_M slice); prompt guidance A/B neutral; 4-agent comparator slices (incl.
-  Codex and Claude Code) 20/20 for all agents on two hosted models
-  (`docs/evidence/phase8-live-qualification.md`, `docs/evidence/phase8-comparators.md`).
+  report 760 attempts (incl. same-model Qwen3.5-4B Q8_0 and local Llama 3.2 3B Q4_K_M slice); prompt guidance A/B neutral; full 4-agent comparator qualification (VibeCode2 · OpenCode · Codex · Claude Code)
+  on 3 hosted models × 20 tasks × 3 repeats: Claude Code 180/180, OpenCode 179/180,
+  VibeCode2 178/180, Codex 173/180 (`docs/evidence/phase8-live-qualification.md`,
+  `docs/evidence/phase8-full-comparators.md`).
 - **Prompt-cache stability (AgentCore `40e22f8`)**: system prompt, transient nudges,
   tool-schema pruning and deterministic request JSON key order keep the system+tools
   prefix byte-identical across iterations, so llama.cpp/Unsloth prompt caching reuses

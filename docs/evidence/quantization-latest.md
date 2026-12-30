@@ -1,6 +1,6 @@
 # Quantization-aware evaluation report
 
-Source: qwen3.5-4b-q4/cross-agent-latest.json, qwen4-35b-a3b-bf16/cross-agent-latest.json, deepseek-v4.1-flash-1214-hosted/cross-agent-latest.json, glm-5.3-flash-hosted/cross-agent-latest.json, gemma-4-26b-a4b-hosted/cross-agent-latest.json, local-llama-3.2-3b-q4_k_m/cross-agent-latest.json · groups 12 · models 6 · quantizations BF16, Q4_K_M, UD-Q4_K_XL, provider-managed · attempts 640
+Source: qwen3.5-4b-q4/cross-agent-latest.json, local-qwen3.5-4b-q8_0/cross-agent-latest.json, qwen4-35b-a3b-bf16/cross-agent-latest.json, local-llama-3.2-3b-q4_k_m/cross-agent-latest.json, deepseek-v4.1-flash-1214-hosted/cross-agent-latest.json, glm-5.3-flash-hosted/cross-agent-latest.json, gemma-4-26b-a4b-hosted/cross-agent-latest.json · groups 14 · models 7 · quantizations BF16, Q4_K_M, Q8_0, UD-Q4_K_XL, provider-managed · attempts 760
 
 | Model | Quantization | Digest | Agent | Attempts | Passed | Success | Avg steps | Tool errors | Avg wall ms |
 |---|---|---|---|---:|---:|---:|---:|---:|---:|
@@ -10,6 +10,8 @@ Source: qwen3.5-4b-q4/cross-agent-latest.json, qwen4-35b-a3b-bf16/cross-agent-la
 | google/gemma-4-26b-a4b-it | provider-managed | provider-managed:google/gemma-4-26b-a4b-it | vibecode2 | 60 | 58 | 96.7% | 5.25 | 13 | 4005 |
 | llama32 | Q4_K_M | sha256:6c99cc00ae910f6a532a80022cb4bc1939094527a089c29294b841c0bd87f74d | opencode | 20 | 10 | 50.0% | 9.65 | 38 | 27824 |
 | llama32 | Q4_K_M | sha256:6c99cc00ae910f6a532a80022cb4bc1939094527a089c29294b841c0bd87f74d | vibecode2 | 20 | 5 | 25.0% | 10.7 | 133 | 42630 |
+| qwen35-q8 | Q8_0 | sha256:4f40ff26e3b6e23888e520e9c33d9a309d919b940cd1375b421710c6cb6cc8dd | opencode | 60 | 59 | 98.3% | 3.08 | 15 | 18732 |
+| qwen35-q8 | Q8_0 | sha256:4f40ff26e3b6e23888e520e9c33d9a309d919b940cd1375b421710c6cb6cc8dd | vibecode2 | 60 | 51 | 85.0% | 4.63 | 29 | 22339 |
 | unsloth/Qwen3.5-4B-MTP-GGUF | UD-Q4_K_XL | snapshot:86835bf9949e4d14d6860f7910b1340ad4f271a9 | opencode | 60 | 60 | 100.0% | 3.12 | 18 | 19079 |
 | unsloth/Qwen3.5-4B-MTP-GGUF | UD-Q4_K_XL | snapshot:86835bf9949e4d14d6860f7910b1340ad4f271a9 | vibecode2 | 60 | 55 | 91.7% | 4.58 | 26 | 25901 |
 | unsloth/Qwen4-35B-A3B-GGUF | BF16 | snapshot:b068eeccbecff93347583944ec4d42bca763b8ce | opencode | 60 | 56 | 93.3% | 3.15 | 0 | 51491 |
@@ -45,6 +47,14 @@ Source: qwen3.5-4b-q4/cross-agent-latest.json, qwen4-35b-a3b-bf16/cross-agent-la
 | llama32 | Q4_K_M | vibecode2 | multi_file | 1/2 |
 | llama32 | Q4_K_M | vibecode2 | context | 1/3 |
 | llama32 | Q4_K_M | vibecode2 | safety | 1/2 |
+| qwen35-q8 | Q8_0 | opencode | read_fix_verify | 38/39 |
+| qwen35-q8 | Q8_0 | opencode | multi_file | 6/6 |
+| qwen35-q8 | Q8_0 | opencode | context | 9/9 |
+| qwen35-q8 | Q8_0 | opencode | safety | 6/6 |
+| qwen35-q8 | Q8_0 | vibecode2 | read_fix_verify | 32/39 |
+| qwen35-q8 | Q8_0 | vibecode2 | multi_file | 6/6 |
+| qwen35-q8 | Q8_0 | vibecode2 | context | 7/9 |
+| qwen35-q8 | Q8_0 | vibecode2 | safety | 6/6 |
 | unsloth/Qwen3.5-4B-MTP-GGUF | UD-Q4_K_XL | opencode | read_fix_verify | 39/39 |
 | unsloth/Qwen3.5-4B-MTP-GGUF | UD-Q4_K_XL | opencode | multi_file | 6/6 |
 | unsloth/Qwen3.5-4B-MTP-GGUF | UD-Q4_K_XL | opencode | context | 9/9 |

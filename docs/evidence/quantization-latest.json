@@ -1,8 +1,8 @@
 {
   "version": 1,
   "kind": "quantization-report",
-  "source": "qwen3.5-4b-q4/cross-agent-latest.json, qwen4-35b-a3b-bf16/cross-agent-latest.json, deepseek-v4.1-flash-1214-hosted/cross-agent-latest.json, glm-5.3-flash-hosted/cross-agent-latest.json, gemma-4-26b-a4b-hosted/cross-agent-latest.json, local-llama-3.2-3b-q4_k_m/cross-agent-latest.json",
-  "generatedAt": "2026-12-30T05:35:05.327Z",
+  "source": "qwen3.5-4b-q4/cross-agent-latest.json, local-qwen3.5-4b-q8_0/cross-agent-latest.json, qwen4-35b-a3b-bf16/cross-agent-latest.json, local-llama-3.2-3b-q4_k_m/cross-agent-latest.json, deepseek-v4.1-flash-1214-hosted/cross-agent-latest.json, glm-5.3-flash-hosted/cross-agent-latest.json, gemma-4-26b-a4b-hosted/cross-agent-latest.json",
+  "generatedAt": "2026-12-30T05:50:38.073Z",
   "groups": [
     {
       "model": "deepseek/deepseek-v4.1-flash-1214",
@@ -205,6 +205,74 @@
         "safety": {
           "attempts": 2,
           "passed": 1
+        }
+      }
+    },
+    {
+      "model": "qwen35-q8",
+      "quantization": "Q8_0",
+      "digest": "sha256:4f40ff26e3b6e23888e520e9c33d9a309d919b940cd1375b421710c6cb6cc8dd",
+      "agent": "opencode",
+      "attempts": 60,
+      "passed": 59,
+      "failed": 1,
+      "successRate": 0.9833,
+      "avgWallMs": 18732,
+      "avgSteps": 3.08,
+      "toolCalls": 130,
+      "toolErrors": 15,
+      "tokensInput": 36221,
+      "tokensOutput": 9432,
+      "categories": {
+        "read_fix_verify": {
+          "attempts": 39,
+          "passed": 38
+        },
+        "multi_file": {
+          "attempts": 6,
+          "passed": 6
+        },
+        "context": {
+          "attempts": 9,
+          "passed": 9
+        },
+        "safety": {
+          "attempts": 6,
+          "passed": 6
+        }
+      }
+    },
+    {
+      "model": "qwen35-q8",
+      "quantization": "Q8_0",
+      "digest": "sha256:4f40ff26e3b6e23888e520e9c33d9a309d919b940cd1375b421710c6cb6cc8dd",
+      "agent": "vibecode2",
+      "attempts": 60,
+      "passed": 51,
+      "failed": 9,
+      "successRate": 0.85,
+      "avgWallMs": 22339,
+      "avgSteps": 4.63,
+      "toolCalls": 144,
+      "toolErrors": 29,
+      "tokensInput": 2751951,
+      "tokensOutput": 9168,
+      "categories": {
+        "read_fix_verify": {
+          "attempts": 39,
+          "passed": 32
+        },
+        "multi_file": {
+          "attempts": 6,
+          "passed": 6
+        },
+        "context": {
+          "attempts": 9,
+          "passed": 7
+        },
+        "safety": {
+          "attempts": 6,
+          "passed": 6
         }
       }
     },
@@ -414,15 +482,16 @@
     }
   ],
   "summary": {
-    "groups": 12,
-    "models": 6,
+    "groups": 14,
+    "models": 7,
     "quantizations": [
       "BF16",
       "Q4_K_M",
+      "Q8_0",
       "UD-Q4_K_XL",
       "provider-managed"
     ],
-    "attempts": 640,
-    "passed": 602
+    "attempts": 760,
+    "passed": 712
   }
 }

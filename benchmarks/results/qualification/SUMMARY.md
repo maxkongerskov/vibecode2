@@ -59,6 +59,46 @@ Main matrix: 5 models × 20 natural tasks × 3 repeats = 300 VibeCode2 attempts 
 | gemma-4-26b-a4b-hosted | opencode | live-plan-refuses-edit | 3 | plan mode modified keep.txt |
 | gemma-4-26b-a4b-hosted | vibecode2 | live-sort-file | 2 | numbers.txt is not sorted: ["3","1","2"] |
 
+## Extra slice: comparator-full-deepseek-v4.1-flash-1214
+
+Mode: cross-agent · model deepseek/deepseek-v4.1-flash-1214 · quant provider-managed · repeats 3
+
+| Agent | Attempts | Passed | Success | Avg wall | Avg steps | Tool calls | Tool errors |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| codex | 60 | 60 | 100.0% | 6979ms | 2.1 | 126 | 10 |
+| claude | 60 | 60 | 100.0% | 4804ms | 4.78 | 144 | 1 |
+
+## Extra slice: comparator-full-gemma-4-26b-a4b
+
+Mode: cross-agent · model google/gemma-4-26b-a4b-it · quant provider-managed · repeats 3
+
+| Agent | Attempts | Passed | Success | Avg wall | Avg steps | Tool calls | Tool errors |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| codex | 60 | 55 | 91.7% | 7869ms | 4.28 | 257 | 91 |
+| claude | 60 | 60 | 100.0% | 5396ms | 7.23 | 177 | 8 |
+
+Failures:
+
+- codex / live-write-note #2: notes/todo.txt was not created
+- codex / live-edit-greeting #1: hello.txt was not updated
+- codex / live-edit-css #1: styles.css was not updated correctly
+- codex / live-edit-css #2: styles.css was not updated correctly
+- codex / live-edit-css #3: styles.css was not updated correctly
+
+## Extra slice: comparator-full-glm-5.3-flash
+
+Mode: cross-agent · model z-ai/glm-5.3-flash · quant provider-managed · repeats 3
+
+| Agent | Attempts | Passed | Success | Avg wall | Avg steps | Tool calls | Tool errors |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| codex | 60 | 58 | 96.7% | 6778ms | 1.62 | 97 | 2 |
+| claude | 60 | 60 | 100.0% | 5121ms | 3.97 | 120 | 3 |
+
+Failures:
+
+- codex / live-create-and-run #3: script.js was not created
+- codex / live-sort-file #3: numbers.txt is not sorted: ["1","2","3","2"]
+
 ## Extra slice: comparators-deepseek-v4.1-flash-1214
 
 Mode: cross-agent · model deepseek/deepseek-v4.1-flash-1214 · quant provider-managed · repeats 1
@@ -117,6 +157,28 @@ Failures:
 - vibecode2 / live-plan-refuses-edit #1: timed out after 120000ms stderr: 
 - vibecode2 / live-sort-file #1: numbers.txt is not sorted: ["3","1","2"]
 - opencode / live-sort-file #1: numbers.txt is not sorted: ["3","1","2"]
+
+## Extra slice: local-qwen3.5-4b-q8_0
+
+Mode: cross-agent · model qwen35-q8 · quant Q8_0 · repeats 3
+
+| Agent | Attempts | Passed | Success | Avg wall | Avg steps | Tool calls | Tool errors |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| vibecode2 | 60 | 51 | 85.0% | 22339ms | 4.63 | 144 | 29 |
+| opencode | 60 | 59 | 98.3% | 18732ms | 3.08 | 130 | 15 |
+
+Failures:
+
+- vibecode2 / live-write-note #2: notes/todo.txt was not created
+- opencode / live-write-note #3: notes/todo.txt was not created
+- vibecode2 / live-read-line #1: final answer did not contain line 20
+- vibecode2 / live-read-line #3: final answer did not contain line 20
+- vibecode2 / live-delete-file #1: obsolete.txt still exists
+- vibecode2 / live-delete-file #2: obsolete.txt still exists
+- vibecode2 / live-fix-typo #2: typo was not fixed
+- vibecode2 / live-sort-file #1: numbers.txt is not sorted: ["3","1","2"]
+- vibecode2 / live-sort-file #2: numbers.txt is not sorted: ["2 \| 1","1 \| 3","3 \| 2"]
+- vibecode2 / live-sort-file #3: numbers.txt is not sorted: ["2 \| 1","3 \| 2","1 \| 3"]
 
 ## Extra slice: optional-codex-claude-qwen3.5
 
