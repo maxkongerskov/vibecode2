@@ -52,8 +52,10 @@ export interface MockOptions {
 export interface MockModel {
   /** Base URL including /v1 — pass verbatim as backend.baseURL. */
   url: string
-  /** POST /v1/chat/completions requests, in order. */
+  /** POST /v1/chat/completions requests, in order (background compaction summaries excluded). */
   requests: MockRequest[]
+  /** Background compaction summary requests (identified by the sidecar marker). */
+  summaryRequests: MockRequest[]
   /** How many GET /v1/models probes the server has answered (with the key, when one is set). */
   readonly modelProbes: number
   /** How many requests were turned away with 401 for a missing or wrong key. */
@@ -108,8 +110,13 @@ function usageJson(modelId: string, usage: { prompt: number; completion: number 
   }
 }
 
+export const COMPACTION_SUMMARY_MARKER = '[vibecode2-compaction-summary]'
+const COMPACTION_SUMMARY_REPLY =
+  '1. Primary Request and Intent:\n   Mock summary of earlier conversation.\n\n8. Current Work:\n   Continue from the most recent request.'
+
 export async function startMockModel(modelId: string, script: MockReply[], options: MockOptions = {}): Promise<MockModel> {
   const requests: MockRequest[] = []
+  const summaryRequests: MockRequest[] = []
   const sockets = new Set<Socket>()
   let nextReply = 0
   let modelProbes = 0
@@ -143,6 +150,20 @@ export async function startMockModel(modelId: string, script: MockReply[], optio
           body = JSON.parse(raw)
         } catch {
           // keep raw text for diagnostics
+        }
+        const isSummary = raw.includes(COMPACTION_SUMMARY_MARKER)
+        if (isSummary) {
+          summaryRequests.push({ method: req.method, path, body, authorized })
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream',
+            'Cache-Control': 'no-cache',
+            Connection: 'keep-alive'
+          })
+          writeSse(res, { ...chunkJson(modelId, { content: COMPACTION_SUMMARY_REPLY }), choices: [{ index: 0, delta: { content: COMPACTION_SUMMARY_REPLY }, finish_reason: null }] })
+          writeSse(res, { id: 'chatcmpl-mock', object: 'chat.completion.chunk', created: 0, model: modelId, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })
+          res.write('data: [DONE]\n\n')
+          res.end()
+          return
         }
         requests.push({ method: req.method, path, body, authorized })
         const reply = script[nextReply]
@@ -190,6 +211,7 @@ export async function startMockModel(modelId: string, script: MockReply[], optio
   return {
     url: `http://127.0.0.1:${port}/v1`,
     requests,
+    summaryRequests,
     get modelProbes() {
       return modelProbes
     },

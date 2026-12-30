@@ -230,6 +230,81 @@ describe('sidecar protocol conformance', () => {
     }
   })
 
+  it('uses an LLM summary and token-budget retention for manual compaction', async () => {
+    const history = JSON.stringify(
+      Array.from({ length: 10 }, (_, index) => ({
+        role: index % 2 === 0 ? 'user' : 'assistant',
+        content: `marker-${index} ` + 'x'.repeat(1600)
+      }))
+    )
+    const scenario = await startScenario([], 'build', undefined, {
+      history,
+      model: { id: 'mock-model', contextLength: 3000 }
+    })
+    try {
+      const { client, mock } = scenario
+      const ack = await client.request(
+        { type: 'context.compact', id: 3, sessionId: SESSION },
+        (m) => m.type === 'ack' && m.replyTo === 3
+      )
+      expect(ack).toMatchObject({ type: 'ack' })
+      expect(mock.summaryRequests.length).toBeGreaterThanOrEqual(1)
+      expect(JSON.stringify(mock.summaryRequests[0]?.body ?? '')).toContain('[vibecode2-compaction-summary]')
+      const historyEvent = client.transcript.find((m) => m.type === 'session.history') as
+        | Extract<ServerMessage, { type: 'session.history' }>
+        | undefined
+      const messages = JSON.parse(historyEvent?.messages ?? '[]') as Array<{ role?: string; content?: string }>
+      const boundaryIndex = messages.findIndex(
+        (message) => message.role === 'system' && message.content?.startsWith('[Compacted:')
+      )
+      expect(boundaryIndex).toBeGreaterThanOrEqual(0)
+      expect(messages[boundaryIndex]?.content).toContain('Mock summary of earlier conversation')
+      // Recent retention is token-bounded (contextLength 3000 → ~1000 tokens), so fewer
+      // than the legacy six messages remain verbatim.
+      expect(messages.length - boundaryIndex - 1).toBeLessThan(6)
+      expect(messages.length - boundaryIndex - 1).toBeGreaterThanOrEqual(1)
+      const compacted = client.transcript.find((m) => m.type === 'context.compacted') as
+        | Extract<ServerMessage, { type: 'context.compacted' }>
+        | undefined
+      expect(compacted?.droppedMessages).toBeGreaterThan(0)
+      await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('prepares a background summary and swaps it in before a turn at the trigger', async () => {
+    const history = JSON.stringify(
+      Array.from({ length: 12 }, (_, index) => ({
+        role: index % 2 === 0 ? 'user' : 'assistant',
+        content:
+          (index === 0 ? 'OLDEST_MARKER ' : index === 11 ? 'RECENT_MARKER ' : `msg-${index} `) +
+          'context '.repeat(625)
+      }))
+    )
+    const scenario = await startScenario(
+      [{ chunks: [{ content: 'After background compaction.' }, { finish: 'stop' }] }],
+      'yolo',
+      undefined,
+      { history, model: { id: 'mock-model', contextLength: 16_000 } }
+    )
+    try {
+      const { client, mock } = scenario
+      await runTurn(client, 3, 'Continue')
+      expect(mock.summaryRequests.length).toBeGreaterThanOrEqual(1)
+      expect(JSON.stringify(mock.summaryRequests[0]?.body ?? '')).toContain('[vibecode2-compaction-summary]')
+      const compacted = client.transcript.filter((m) => m.type === 'context.compacted')
+      expect(compacted.length).toBeGreaterThanOrEqual(1)
+      const body = requestBodyText(mock, 0)
+      expect(body).toContain('Mock summary of earlier conversation')
+      expect(body).not.toContain('OLDEST_MARKER')
+      expect(body).toContain('RECENT_MARKER')
+      await closeSession(client, 4)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
   it('carries an optional /compact focus into the boundary and keeps it for later turns', async () => {
     const history = JSON.stringify(
       Array.from({ length: 10 }, (_, index) => ({

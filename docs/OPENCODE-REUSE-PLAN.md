@@ -25,8 +25,8 @@ and execution budget.
 | 1 | **Runtime-aware model discovery** — native Ollama (`/api/tags` + `/api/show`) and LM Studio (`/api/v1/models`, `/api/v0/models` fallback) metadata enrichment: context window, parameter count, quantization, family, tools/vision/thinking capabilities; surfaced in Settings → Models and fed into session `ModelSpec` | **Done** |
 | 2 | **Detailed model capability profiles + automatic configuration** — per-family profiles (Qwen/GLM/DeepSeek/Llama/Gemma/Mistral/Phi/MiniMax/GPT-OSS/Claude/GPT/Grok/Kimi/Command), balanced tier, metadata-driven thinking fallback/encoding, profile-driven context budgets, no-tool schema policy, family guidance, IPC metadata propagation | **Done** |
 | 3 | **Provider compatibility + capability-gated tools** — configurable OpenAI wire quirks in AgentCore (`maxTokensField`, `streamUsage`, `reasoningField`, `requireReasoning`, `requireAssistantAfterTool`, `requireFinishReason`), response reasoning aliases (`reasoning`, `reasoning_text`), sidecar auto-profiles for DeepSeek/Kimi/Mistral/cloud providers, explicit `ModelSpec.compatibility` overrides, and no-tool schema suppression for models reporting `supportsTools: false` | **Done** |
-| 4 | **Context compaction** — background summaries with recent-conversation retention (~15k kept), benchmarked against AgentCore's compactor | Next |
-| 5 | **Cross-agent benchmark** — keep OpenCode as a permanent benchmark competitor under identical conditions | Planned |
+| 4 | **Context compaction** — LLM-backed background summaries generated at 60% of the trigger and held until due; recent conversation retained by token budget (~15k, capped to ⅓ of smaller windows); synchronous fallback + extractive fail-open; manual `/compact` uses the same LLM summarizer + token retention; benchmark task added | **Done** |
+| 5 | **Cross-agent benchmark** — keep OpenCode as a permanent benchmark competitor under identical conditions | Next |
 | 6 | **Local-model specialization** — compatibility database, malformed tool-call recovery, quantization-aware evaluation, hardware-aware inference configuration | Planned |
 
 ## Repositories to study
@@ -97,3 +97,29 @@ and execution budget.
 - VibeCode2 sidecar tests **+3** (explicit overrides, auto DeepSeek reasoning replay, auto
   Mistral tool/user assistant insertion); engine-bridge sanitizer coverage expanded.
 - `npm run check` → **433/433 tests** in 46 files.
+
+
+## Slice 4 evidence
+
+- AgentCore `b26a0a8` (pinned): `FullReplaceCompactor` accepts `keepRecentTokens`; `safeCutIndex`
+  keeps recent turns within a token budget (never cutting at a tool result), falls back to
+  message-count retention for short histories, and preserves the short-history compaction
+  no-op. Token-retention tests **4/4** + existing compaction tests 56/56 green.
+- Sidecar `BackgroundCompaction.swift`:
+  - `LLMHistorySummarizer` uses the session backend/model with no tools and the
+    `[vibecode2-compaction-summary]` marker; bounded transcript + prompt tokens; cancellation
+    cancels the backend stream; empty/error responses fail open to AgentCore's extractive
+    summary.
+  - `CompactionPolicy`: retention = min(15,000, window/3) (min 512); background prepare at
+    60% of the per-profile trigger; held summary reusable while its prefix is intact and
+    post-summary growth stays within 45% of the trigger.
+  - `Sidecar`: schedules a background summary after turns/session start at the prepare
+    threshold; at a turn start waits for an in-flight summary when due, swaps it in with a
+    persisted compaction boundary + `context.compacted` event, or synthesizes synchronously
+    when a large user turn jumps straight past the trigger; `/compact` uses the LLM summarizer
+    with token retention; model/session changes and close cancel/invalidate held state.
+- Mock backend auto-answers marked summary requests (`summaryRequests` recorded separately)
+  so scripted turns and benchmarks remain deterministic.
+- Tests: +2 sidecar round-trip (manual LLM summary + token retention; background summary
+  prepared and swapped in before a turn); benchmark task `compact-background-retention`;
+  `npm run check` → **435/435**; `npm run bench` → **34/34**.

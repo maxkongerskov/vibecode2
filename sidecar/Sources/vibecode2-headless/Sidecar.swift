@@ -8,7 +8,7 @@ import VibeCode2Protocol
 actor Sidecar {
     static let version = "0.0.1"
     /// The AgentCore revision this sidecar was pinned to when built.
-    static let engineRevision = "599063a70bad9559d4ee089e7cb1fd56fe768395"
+    static let engineRevision = "b26a0a8e8617919807fb7e87c4ab950c11c0b23b"
 
     private struct LiveSession: Sendable {
         let id: String
@@ -41,6 +41,10 @@ actor Sidecar {
     /// The turn's emitter while a turn runs — how the browser driver raises `browser.visit` and
     /// its approval rows. Mirrors `activeTurnId`: set in `runTurn`, cleared in `finishTurn`.
     private var currentEmitter: EventEmitter?
+    /// Background compaction: a summary held ahead of the trigger for the current session.
+    private var heldCompaction: HeldCompactionSummary?
+    private var backgroundCompactionTask: Task<Void, Never>?
+    private var backgroundCompactionToken: UUID?
 
     // MARK: - stdio loop
 
@@ -77,6 +81,7 @@ actor Sidecar {
             await desk.cancelAll()
             await task.value
         }
+        resetBackgroundCompaction()
         await clearPluginTools()
         if let live = session {
             try? FileManager.default.removeItem(at: live.scratchDirectory)
@@ -303,6 +308,7 @@ actor Sidecar {
             replyTo: replyTo ?? 0,
             sessionId: request.sessionId,
             thinkingSupported: thinkingSupported))
+        scheduleBackgroundCompactionIfNeeded()
     }
 
     private func clearPluginTools() async {
@@ -319,6 +325,7 @@ actor Sidecar {
         }
         activeTask = nil
         activeTurnId = nil
+        resetBackgroundCompaction()
         await clearPluginTools()
         if let live = session {
             try? FileManager.default.removeItem(at: live.scratchDirectory)
@@ -370,6 +377,7 @@ actor Sidecar {
             session?.backend = backend
             session?.settings.backend = Self.agentBackend(backend.kind)
         }
+        resetBackgroundCompaction()
         ack(replyTo)
     }
 
@@ -643,12 +651,16 @@ actor Sidecar {
             sendError(replyTo, .turn_active, "wait for turn.finished before compacting")
             return
         }
+        resetBackgroundCompaction()
         let active = live.conversation.activeMessages
+        let capabilities = ModelCapabilityProfile.detect(live.model)
         let result = await FullReplaceCompactor.compact(
             active,
             systemPromptTokens: 0,
             budgetTokens: 0,
-            keepRecent: 6)
+            keepRecent: 6,
+            keepRecentTokens: CompactionPolicy.retentionTokens(for: capabilities),
+            summarizer: summarizer(for: live))
         guard result.droppedCount > 0 else {
             sendError(replyTo, .invalid_state, "Not enough conversation to compact")
             return
@@ -675,6 +687,183 @@ actor Sidecar {
             outbox.send(ProtocolV0.SessionHistoryEvent(messages: json))
         }
         ack(replyTo)
+    }
+
+    // MARK: - background compaction
+
+    private func resetBackgroundCompaction() {
+        backgroundCompactionTask?.cancel()
+        backgroundCompactionTask = nil
+        backgroundCompactionToken = nil
+        heldCompaction = nil
+    }
+
+    private func summarizer(for live: LiveSession) -> LLMHistorySummarizer {
+        let capabilities = ModelCapabilityProfile.detect(live.model)
+        let compatibility = ProviderCompatibility.resolve(
+            backend: live.backend,
+            model: live.model,
+            capabilities: capabilities)
+        let backend = Self.makeBackend(
+            live.backend,
+            modelID: live.model.id,
+            compatibility: compatibility)
+        let model = Self.modelDescriptor(live.model, backend: live.backend)
+        return LLMHistorySummarizer(backend: backend, model: model)
+    }
+
+    /// Start generating a summary ahead of time once the active conversation reaches 60% of
+    /// the compaction trigger. The held summary is swapped in later when compaction is due.
+    private func scheduleBackgroundCompactionIfNeeded() {
+        guard activeTask == nil,
+              backgroundCompactionTask == nil,
+              let live = session else { return }
+        let active = live.conversation.activeMessages
+        let capabilities = ModelCapabilityProfile.detect(live.model)
+        let estimate = CompactionPolicy.estimateTokens(active)
+        guard estimate >= CompactionPolicy.prepareTokens(for: capabilities) else { return }
+        let retention = CompactionPolicy.retentionTokens(for: capabilities)
+        let cut = FullReplaceCompactor.safeCutIndex(
+            active,
+            keepRecent: 6,
+            keepRecentTokens: retention)
+        guard cut > 0, cut < active.count else { return }
+        let startID = active.first?.id
+        let prefixLastID = active[cut - 1].id
+        // An existing held summary for this conversation remains usable while its
+        // summarized prefix is intact and the conversation has not grown past its budget.
+        if let held = heldCompaction, held.sessionId == live.id, held.activeStartID == startID,
+           held.prefixCount < active.count,
+           active[held.prefixCount - 1].id == held.prefixLastID,
+           CompactionPolicy.estimateTokens(Array(active.dropFirst(held.prefixCount)))
+            <= CompactionPolicy.maxGrowthTokens(for: capabilities) {
+            return
+        }
+        let prefix = Array(active.prefix(cut))
+        let writer = summarizer(for: live)
+        let token = UUID()
+        let sessionId = live.id
+        let triggerTokens = CompactionPolicy.triggerTokens(for: capabilities)
+        let dropped = prefix.count
+        backgroundCompactionToken = token
+        backgroundCompactionTask = Task { [weak self] in
+            let summary = try? await writer.summarize(
+                messages: prefix,
+                systemHint: FullReplaceCompactor.nineSectionInstructions)
+            await self?.finishBackgroundCompaction(
+                sessionId: sessionId,
+                activeStartID: startID,
+                prefixCount: cut,
+                prefixLastID: prefixLastID,
+                droppedCount: dropped,
+                triggerTokens: triggerTokens,
+                summary: summary,
+                token: token)
+        }
+    }
+
+    private func finishBackgroundCompaction(
+        sessionId: String,
+        activeStartID: UUID?,
+        prefixCount: Int,
+        prefixLastID: UUID,
+        droppedCount: Int,
+        triggerTokens: Int,
+        summary: String?,
+        token: UUID
+    ) {
+        guard backgroundCompactionToken == token else { return }
+        backgroundCompactionTask = nil
+        backgroundCompactionToken = nil
+        guard let summary, !summary.isEmpty,
+              let live = session, live.id == sessionId else { return }
+        let active = live.conversation.activeMessages
+        guard prefixCount > 0, active.count > prefixCount,
+              active.first?.id == activeStartID,
+              active[prefixCount - 1].id == prefixLastID else { return }
+        // Keep the trigger stored for diagnostics via generated summary only; the current
+        // capability profile supplies the growth check when the summary is applied.
+        _ = triggerTokens
+        heldCompaction = HeldCompactionSummary(
+            sessionId: sessionId,
+            activeStartID: activeStartID,
+            prefixCount: prefixCount,
+            prefixLastID: prefixLastID,
+            summary: summary,
+            droppedCount: droppedCount,
+            generatedAt: Date())
+    }
+
+    /// Wait for an in-flight background summary when compaction is due, then either swap in
+    /// the valid held summary or summarize synchronously as a fallback. Emits context.compacted
+    /// so the transcript and context meter update before the turn's request is built.
+    private func applyBackgroundCompactionIfDue(
+        snapshot: inout LiveSession,
+        emitter: EventEmitter
+    ) async {
+        guard activeTask != nil, let currentSession = session, currentSession.id == snapshot.id else { return }
+        if let task = backgroundCompactionTask {
+            await task.value
+        }
+        guard var live = session, live.id == snapshot.id else { return }
+        let capabilities = ModelCapabilityProfile.detect(live.model)
+        let trigger = CompactionPolicy.triggerTokens(for: capabilities)
+        let active = live.conversation.activeMessages
+        guard CompactionPolicy.estimateTokens(active) >= trigger else { return }
+        let startID = active.first?.id
+
+        if let held = heldCompaction,
+           held.sessionId == live.id,
+           held.activeStartID == startID,
+           held.prefixCount > 0,
+           active.count > held.prefixCount,
+           active[held.prefixCount - 1].id == held.prefixLastID,
+           CompactionPolicy.estimateTokens(Array(active.dropFirst(held.prefixCount)))
+            <= CompactionPolicy.maxGrowthTokens(for: capabilities) {
+            let recent = Array(active.dropFirst(held.prefixCount))
+            live.conversation.applyManualCompactionBoundary(
+                compacted: recent,
+                summaryText: held.summary)
+            live.conversation.pendingPostCompactRestoration = true
+            session = live
+            heldCompaction = nil
+            backgroundCompactionToken = nil
+            backgroundCompactionTask = nil
+            emitter.emit(ProtocolV0.ContextCompactedEvent(
+                summaryPreview: String(held.summary.prefix(240)),
+                droppedMessages: held.droppedCount))
+            snapshot.conversation = live.conversation
+            return
+        }
+
+        // No valid held summary (e.g. a large user message jumped straight past the trigger):
+        // summarize the older prefix now, failing open to AgentCore's extractive summary.
+        heldCompaction = nil
+        backgroundCompactionToken = nil
+        backgroundCompactionTask = nil
+        let retention = CompactionPolicy.retentionTokens(for: capabilities)
+        let cut = FullReplaceCompactor.safeCutIndex(
+            active,
+            keepRecent: 6,
+            keepRecentTokens: retention)
+        guard cut > 0, cut < active.count else { return }
+        let prefix = Array(active.prefix(cut))
+        let recent = Array(active.dropFirst(cut))
+        let writer = summarizer(for: live)
+        let raw = try? await writer.summarize(
+            messages: prefix,
+            systemHint: FullReplaceCompactor.nineSectionInstructions)
+        let summary = (raw?.isEmpty == false ? raw : nil)
+            ?? ExtractiveHistorySummarizer.buildNineSectionSummary(messages: prefix)
+        live.conversation.applyManualCompactionBoundary(
+            compacted: recent,
+            summaryText: summary)
+        live.conversation.pendingPostCompactRestoration = true
+        session = live
+        emitter.emit(ProtocolV0.ContextCompactedEvent(
+            summaryPreview: String(summary.prefix(240)),
+            droppedMessages: cut))
+        snapshot.conversation = live.conversation
     }
 
     // MARK: - the browser driver
@@ -808,6 +997,7 @@ actor Sidecar {
         snapshot: LiveSession,
         resumeConversation: Conversation? = nil
     ) async {
+        var liveSnapshot = snapshot
         let emitter = EventEmitter(turnId: turnId, outbox: outbox, displayText: displayText)
         let journal = TurnJournal(projectRoot: snapshot.projectRoot, turnId: turnId)
         journal.start(
@@ -816,6 +1006,7 @@ actor Sidecar {
             text: resumeConversation == nil ? text : "[resume]")
         currentEmitter = emitter
         emitter.emit(ProtocolV0.TurnStartedEvent(turnId: turnId))
+        await applyBackgroundCompactionIfDue(snapshot: &liveSnapshot, emitter: emitter)
         var nextConversation: Conversation?
         var cancelled = false
         var failure: String?
@@ -823,7 +1014,7 @@ actor Sidecar {
             nextConversation = try await execute(
                 text: text,
                 imagePaths: imagePaths,
-                snapshot: snapshot,
+                snapshot: liveSnapshot,
                 emitter: emitter,
                 journal: journal,
                 resumeConversation: resumeConversation)
@@ -862,6 +1053,7 @@ actor Sidecar {
         emitter.emit(ProtocolV0.TurnFinishedEvent(
             reason: finalReason,
             outcome: ProtocolV0.TurnOutcome(rawValue: outcome.rawValue)))
+        scheduleBackgroundCompactionIfNeeded()
     }
 
     /// Actor-isolated state update only — no awaits, so no other client line can interleave

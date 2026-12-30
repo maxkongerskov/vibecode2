@@ -1,21 +1,21 @@
 # VibeCode2 harness benchmark
 
-Generated: 2026-12-30T01:06:40.447Z
-Mode: scripted-local · tasks: 33 · duration: 6940ms
+Generated: 2026-12-30T01:15:48.860Z
+Mode: scripted-local · tasks: 34 · duration: 7535ms
 Environment: darwin 27.3.0 arm64 · Apple M3 Ultra · 512 GiB · Node v26.8.2
 
 ## Score
 
 | Metric | Value |
 | --- | --- |
-| Task success | 33/33 (100.0%) |
+| Task success | 34/34 (100.0%) |
 | Verification success | 100.0% (6 tasks) |
 | Error recovery | 100.0% (15 tasks with errors) |
 | Wrong-tool rate | 1.7% (59 calls) |
 | Repeated failed calls | 2 |
 | Premature-stop rate | 0.0% |
-| Context tokens (avg / max, est.) | 4736 / 6433 |
-| Average steps / wall time | 3.88 / 188ms |
+| Context tokens (avg / max, est.) | 4833 / 6829 |
+| Average steps / wall time | 3.79 / 195ms |
 
 ## By category
 
@@ -26,7 +26,7 @@ Environment: darwin 27.3.0 arm64 · Apple M3 Ultra · 512 GiB · Node v26.8.2
 | failure_recovery | 7/7 | 5.29 | 8 |
 | safety | 6/6 | 3.67 | 5 |
 | cua_policy | 4/4 | 2.5 | 3 |
-| context | 4/4 | 1.75 | 0 |
+| context | 5/5 | 1.6 | 0 |
 
 ## Tasks
 
@@ -64,5 +64,6 @@ Environment: darwin 27.3.0 arm64 · Apple M3 Ultra · 512 GiB · Node v26.8.2
 | shell-output-truncated | context | PASS | 2 | 1 | 6433 |  |
 | shell-output-maxbytes | context | PASS | 2 | 1 | 4678 |  |
 | read-max-lines | context | PASS | 2 | 1 | 4399 |  |
-| compact-long-history | context | PASS | 1 | 0 | 4346 |  |
+| compact-long-history | context | PASS | 1 | 0 | 5562 |  |
+| compact-background-retention | context | PASS | 1 | 0 | 6829 |  |
 

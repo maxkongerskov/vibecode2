@@ -626,5 +626,35 @@ export function createBenchmarkTasks() {
     }
   })
 
+  add({
+    id: 'compact-background-retention',
+    category: 'context',
+    prompt: 'Continue after background compaction.',
+    model: { id: 'mock-model', contextLength: 16_000 },
+    history: JSON.stringify(
+      Array.from({ length: 12 }, (_, index) => ({
+        role: index % 2 === 0 ? 'user' : 'assistant',
+        content:
+          (index === 0 ? 'OLDEST_MARKER ' : index === 11 ? 'RECENT_MARKER ' : `msg-${index} `) +
+          'context '.repeat(625)
+      }))
+    ),
+    script: [textReply('Continued with retained recent context.')],
+    verify: (ctx) => {
+      const compacted = ctx.transcript.some((entry) => entry.type === 'context.compacted')
+      const summaryRequests = ctx.mock.summaryRequests?.length ?? 0
+      const body = JSON.stringify(ctx.mock.requests[0]?.body ?? '')
+      assert(compacted, 'background compaction did not emit context.compacted')
+      assert(summaryRequests >= 1, 'no background/LLM compaction summary request was made')
+      assert(body.includes('Mock summary of earlier conversation'), 'summary missing from compacted request')
+      assert(body.includes('RECENT_MARKER'), 'recent conversation was not retained verbatim')
+      assert(!body.includes('OLDEST_MARKER'), 'oldest message was not compacted away')
+      assert(
+        ctx.transcript.some((entry) => entry.type === 'message.assistant' && entry.content?.includes('retained recent')),
+        'final assistant message missing'
+      )
+    }
+  })
+
   return tasks
 }
