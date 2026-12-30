@@ -569,9 +569,10 @@ describe('Thread UI refinements', () => {
       },
       20
     )
+    state = applyEvent(state, { type: 'turn.finished', reason: 'stop' }, 30)
     const html = render(state, { verbose: 'standard', focus: false })
-    expect(html).toContain('vc-answer-time')
-    expect(html).toContain('vc-answer-time')
-    expect(html).toMatch(/vc-answer-time[^>]*dateTime="2026-12-30T10:00:02Z"/)
+    expect(html).toContain('vc-turn-footer__time')
+    expect(html).toMatch(/vc-turn-footer__time[^>]*dateTime="2026-12-30T10:00:02Z"/)
+    expect(html).not.toContain('vc-answer-time')
   })
 })

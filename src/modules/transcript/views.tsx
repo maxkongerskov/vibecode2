@@ -193,7 +193,6 @@ const AssistantProse = memo(function AssistantProse({ block, verbosity }: { bloc
             : undefined
         ].filter(Boolean)
       : []
-  const clock = block.timestamp ? formatClock(block.timestamp) : null
   return (
     <div className="vc-block vc-block--assistant" data-block="assistant" data-streaming={block.streaming}>
       <div className="vc-assistant-signature" aria-hidden="true">
@@ -205,11 +204,6 @@ const AssistantProse = memo(function AssistantProse({ block, verbosity }: { bloc
         className={`vc-prose vc-prose--${verbosity}${block.streaming ? ' vc-prose--streaming' : ''}`}
       />
       {meta.length > 0 ? <div className="vc-assistant-meta">{meta.join(' · ')}</div> : null}
-      {clock && !block.streaming ? (
-        <time className="vc-answer-time" dateTime={block.timestamp} title={block.timestamp}>
-          {clock}
-        </time>
-      ) : null}
     </div>
   )
 })
@@ -664,6 +658,7 @@ const TurnFooterView = memo(function TurnFooterView({
   verbosity,
   modelName,
   copyText,
+  answerTimestamp,
   onFork
 }: {
   block: FooterBlock
@@ -671,6 +666,7 @@ const TurnFooterView = memo(function TurnFooterView({
   modelName?: string
   /** Assistant prose for this turn when it has a settled answer worth copying. */
   copyText?: string
+  answerTimestamp?: string
   onFork?: (turnId: string) => void
 }) {
   const meta = reasonMeta(block.reason)
@@ -707,6 +703,11 @@ const TurnFooterView = memo(function TurnFooterView({
     <div className="vc-turn-footer" data-block="footer" data-reason={block.reason}>
       {!normalStop || verbosity === 'verbose' ? <Badge tone={meta.tone}>{meta.label}</Badge> : null}
       <span className="vc-turn-footer__meta">
+        {answerTimestamp ? (
+          <time className="vc-turn-footer__time" dateTime={answerTimestamp} title={answerTimestamp}>
+            {formatClock(answerTimestamp)}
+          </time>
+        ) : null}
         {duration ? <span>{duration}</span> : null}
         {total > 0 ? (
           <span data-testid="turn-tokens">
@@ -905,7 +906,8 @@ function renderBlock(
   verbosity: Verbosity,
   actions: TranscriptActions,
   modelName?: string,
-  copyText?: string
+  copyText?: string,
+  answerTimestamp?: string
 ): ReactNode {
   switch (block.kind) {
     case 'user':
@@ -946,6 +948,7 @@ function renderBlock(
           verbosity={verbosity}
           modelName={modelName}
           copyText={copyText}
+          answerTimestamp={answerTimestamp}
           onFork={actions.onForkTurn}
         />
       )
@@ -1041,7 +1044,16 @@ export function Transcript({
                   verbosity,
                   actions,
                   modelName,
-                  block.kind === 'footer' ? turnCopyText(state.blocks, block.turnId) : undefined
+                  block.kind === 'footer' ? turnCopyText(state.blocks, block.turnId) : undefined,
+                  block.kind === 'footer'
+                    ? state.blocks.find(
+                        (entry) => entry.kind === 'assistant' && entry.turnId === block.turnId && entry.timestamp
+                      )?.kind === 'assistant'
+                      ? (state.blocks.find(
+                          (entry) => entry.kind === 'assistant' && entry.turnId === block.turnId && entry.timestamp
+                        ) as AssistantBlock).timestamp
+                      : undefined
+                    : undefined
                 )
               })
             }
