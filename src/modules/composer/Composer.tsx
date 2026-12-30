@@ -208,12 +208,16 @@ export function Composer({
     if (mentionDismissed !== null && mentionDismissed !== value) setMentionDismissed(null)
   }, [value, slashDismissed, mentionDismissed])
 
-  // Auto-grow the textarea up to six lines (layout effect-free: runs after each edit).
+  // One-line card by default; grows only once the draft exceeds the single-line height.
+  const [multiline, setMultiline] = useState(false)
   useEffect(() => {
     const node = inputRef.current
     if (!node) return
     node.style.height = 'auto'
-    node.style.height = `${Math.min(node.scrollHeight, 168)}px`
+    const next = Math.min(node.scrollHeight, 168)
+    node.style.height = `${next}px`
+    node.style.overflowY = node.scrollHeight > 168 ? 'auto' : 'hidden'
+    setMultiline(node.scrollHeight > 32)
   }, [value])
 
   // ⌘. stops the active turn from anywhere in the window (DIRECTION §6 / Phase 5).
@@ -412,7 +416,14 @@ export function Composer({
           {onClearQueue ? <IconButton icon="close" label="Remove queued message" size="sm" onClick={onClearQueue} /> : null}
         </div>
       ) : null}
-      <div className="vc-composer" data-testid="composer" data-busy={busy ? 'true' : 'false'} onDragOver={(event) => event.preventDefault()} onDrop={onDrop}>
+      <div
+        className="vc-composer"
+        data-testid="composer"
+        data-busy={busy ? 'true' : 'false'}
+        data-multiline={multiline ? 'true' : 'false'}
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={onDrop}
+      >
         {attachments.length > 0 ? (
           <div className="vc-attachments" data-testid="composer-attachments">
             {attachments.map((attachment) => (

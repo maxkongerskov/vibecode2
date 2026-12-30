@@ -1940,6 +1940,8 @@
 .vc-shell--thread {
   --vc-sidebar-width: 252px;
   --vc-titlebar-height: 60px;
+  --vc-thread-column: 802px;
+  --vc-thread-gutter: 24px;
 }
 
 .vc-shell--thread .vc-sidebar {
@@ -2094,16 +2096,19 @@
 }
 
 .vc-shell--thread .vc-desk__main {
+  position: relative;
+  overflow: hidden;
   background: var(--vc-surface);
 }
 
 .vc-shell--thread .vc-transcript {
-  padding: 26px 24px 14px;
+  padding: 26px var(--vc-thread-gutter) 0;
 }
 
 .vc-shell--thread .vc-transcript__inner {
-  max-width: 802px;
+  max-width: var(--vc-thread-column);
   gap: 14px;
+  padding-bottom: calc(var(--vc-dock-height, 112px) + 20px);
 }
 
 .vc-shell--thread .vc-block--user {
@@ -2146,13 +2151,43 @@
 }
 
 .vc-shell--thread .vc-desk__dock {
-  max-width: 802px;
-  padding: 0 24px 24px;
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  z-index: 2;
+  width: 100%;
+  max-width: calc(var(--vc-thread-column) + 2 * var(--vc-thread-gutter));
+  margin: 0;
+  transform: translateX(-50%);
+  padding: 0 var(--vc-thread-gutter) 20px;
+  pointer-events: none;
+}
+
+/* Canvas mask behind the dock: transcript text scrolls underneath and disappears
+   behind the input card instead of passing around it. */
+.vc-shell--thread .vc-desk__dock::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--vc-surface);
+  pointer-events: none;
+}
+
+.vc-shell--thread .vc-desk__dock > * {
+  pointer-events: auto;
 }
 
 .vc-shell--thread .vc-composer {
-  border-radius: 19px;
+  border-radius: 22px;
   background: var(--vc-surface);
+  transition:
+    border-radius var(--vc-t-base) var(--vc-ease),
+    border-color var(--vc-t-fast) var(--vc-ease);
+}
+
+.vc-shell--thread .vc-composer[data-multiline='true'] {
+  border-radius: 18px;
 }
 
 .vc-shell--thread .vc-desk__bar .vc-desk__activity-toggle {

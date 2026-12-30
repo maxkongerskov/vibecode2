@@ -4,7 +4,7 @@
 // instrument reducers. Phase 6 lets the shell hand in its own controller (so checkpoints
 // persist to VibeCode2's store), a session-title node, the worktree chip and a restored
 // transcript; the legacy #/desk gate route still builds its own controller.
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import type { BackendConfig, EngineReport, EngineSettings, PermissionRule,
   EventMessage
 } from '@modules/protocol'
@@ -142,6 +142,18 @@ export function DeskView({
   const activityButtonRef = useRef<HTMLButtonElement>(null)
   const [terminalOpen, setTerminalOpen] = useState(false)
   const [problemsOpen, setProblemsOpen] = useState(false)
+  const dockRef = useRef<HTMLDivElement>(null)
+  const [dockHeight, setDockHeight] = useState(0)
+  useLayoutEffect(() => {
+    const node = dockRef.current
+    if (!node) return
+    const update = (): void => setDockHeight(Math.ceil(node.getBoundingClientRect().height))
+    update()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(update)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
   const [checkpointsOpen, setCheckpointsOpen] = useState(false)
   const [diagnostics, setDiagnostics] = useState<DiagnosticsReport | null>(null)
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false)
@@ -638,7 +650,10 @@ export function DeskView({
           </div>
         ) : null}
       </header>
-      <div className="vc-desk__main">
+      <div
+        className="vc-desk__main"
+        style={{ '--vc-dock-height': `${dockHeight > 0 ? dockHeight : 112}px` } as CSSProperties}
+      >
         {state.status === 'error' ? (
           <div className="vc-desk__error" data-testid="desk-error" role="alert">
             {state.error ?? 'The session could not be opened.'}
@@ -670,7 +685,7 @@ export function DeskView({
           onAddRule={onOpenPermissions || onRulesChange ? addRule : undefined}
           onForkTurn={onForkTurn}
         />
-        <div className="vc-desk__dock">
+        <div className="vc-desk__dock" ref={dockRef}>
           {problemsOpen ? (
             <div className="vc-problems" data-testid="problems-panel">
               <div className="vc-problems__head">
