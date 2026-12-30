@@ -1,5 +1,7 @@
 # OpenCode reuse plan (Astra, msg 320)
 
+Full execution plan (all phases, reliability addendum, estimates): [FULL-BLUEPRINT-PLAN.md](./FULL-BLUEPRINT-PLAN.md).
+
 Source: `Astra.md` → **OpenCode reuse and $1,000 strategy (msg 320)**,
 Astra session `ses_d3c1e7117ffe2FfbiCJjLM0qAd`.
 
