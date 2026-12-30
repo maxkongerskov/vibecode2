@@ -126,13 +126,31 @@ describe('thinking capability (ported scanner)', () => {
 
 describe('modes state', () => {
   it('fresh-session defaults follow DIRECTION §6', () => {
-    expect(DEFAULT_MODES).toEqual({ think: 'medium', verbose: 'standard', focus: false, permission: 'build' })
+    expect(DEFAULT_MODES).toEqual({ think: 'medium', verbose: 'standard', focus: false, permission: 'approve' })
     expect(VERBOSE_OPTIONS.map((o) => o.label)).toEqual(['Quiet', 'Standard', 'Verbose'])
-    expect(PERMISSION_OPTIONS.map((o) => o.label)).toEqual(['Plan only', 'Ask first', 'Auto-edit', 'Yolo'])
-    expect(PERMISSION_OPTIONS.map((o) => o.engine)).toEqual(['plan', 'build', 'edit', 'yolo'])
-    expect(permissionLabel('build')).toBe('Ask first')
+    expect(PERMISSION_OPTIONS.map((o) => o.label)).toEqual([
+      'Ask for approval',
+      'Approve for me',
+      'Run automatically',
+      'Full access',
+      'Plan only'
+    ])
+    expect(PERMISSION_OPTIONS.map((o) => o.engine)).toEqual(['ask', 'approve', 'auto', 'full', 'plan'])
+    expect(permissionLabel('ask')).toBe('Ask for approval')
+    expect(permissionLabel('full')).toBe('Full access')
     expect(permissionDescription('plan')).toContain('Read-only')
     expect(verboseLabel('verbose')).toBe('Verbose')
+  })
+
+  it('migrates legacy stored permission values to the Unsloth-style set', () => {
+    expect(parseModes('{"permission":"build"}').permission).toBe('ask')
+    expect(parseModes('{"permission":"edit"}').permission).toBe('approve')
+    expect(parseModes('{"permission":"yolo"}').permission).toBe('full')
+    expect(parseModes('{"permission":"ask"}').permission).toBe('ask')
+    expect(parseModes('{"permission":"approve"}').permission).toBe('approve')
+    expect(parseModes('{"permission":"auto"}').permission).toBe('auto')
+    expect(parseModes('{"permission":"full"}').permission).toBe('full')
+    expect(parseModes('{"permission":"warp"}').permission).toBe(DEFAULT_MODES.permission)
   })
 
   it('reducers are pure and return the same object when nothing changes', () => {
@@ -141,7 +159,7 @@ describe('modes state', () => {
     expect(setThink(base, 'high')).toEqual({ ...base, think: 'high' })
     expect(setVerbose(base, 'standard')).toBe(base)
     expect(setVerbose(base, 'quiet')).toEqual({ ...base, verbose: 'quiet' })
-    expect(setPermission(base, 'build')).toBe(base)
+    expect(setPermission(base, 'approve')).toBe(base)
     expect(setPermission(base, 'plan')).toEqual({ ...base, permission: 'plan' })
     expect(setFocus(base, false)).toBe(base)
     expect(toggleFocus(base)).toEqual({ ...base, focus: true })
@@ -159,14 +177,14 @@ describe('modes state', () => {
   })
 
   it('sessionModeFields sends permission always and effort only for thinking models', () => {
-    const modes: ModesState = { think: 'low', verbose: 'verbose', focus: true, permission: 'edit' }
-    expect(sessionModeFields(modes, detectThinking('qwen3-8b'))).toEqual({ permission: 'edit', effort: 'low' })
-    expect(sessionModeFields(modes, detectThinking('glm-5'))).toEqual({ permission: 'edit', effort: 'high' })
-    expect(sessionModeFields(modes, detectThinking('mock-model'))).toEqual({ permission: 'edit' })
+    const modes: ModesState = { think: 'low', verbose: 'verbose', focus: true, permission: 'approve' }
+    expect(sessionModeFields(modes, detectThinking('qwen3-8b'))).toEqual({ permission: 'approve', effort: 'low' })
+    expect(sessionModeFields(modes, detectThinking('glm-5'))).toEqual({ permission: 'approve', effort: 'high' })
+    expect(sessionModeFields(modes, detectThinking('mock-model'))).toEqual({ permission: 'approve' })
   })
 
   it('modePatch emits only engine-level diffs — Verbose/Focus never reach the sidecar', () => {
-    const applied = { permission: 'build' as const, effort: 'medium' as const }
+    const applied = { permission: 'approve' as const, effort: 'medium' as const }
     const qwen = detectThinking('qwen3-8b')
     expect(modePatch(applied, { ...DEFAULT_MODES }, qwen)).toBeNull()
     expect(modePatch(applied, { ...DEFAULT_MODES, verbose: 'verbose' }, qwen)).toBeNull()
@@ -174,24 +192,24 @@ describe('modes state', () => {
     expect(modePatch(applied, { ...DEFAULT_MODES, think: 'high' }, qwen)).toEqual({ effort: 'high' })
     expect(modePatch(applied, { ...DEFAULT_MODES, permission: 'plan' }, qwen)).toEqual({ permission: 'plan' })
     // Qwen cannot encode 'max': it clamps to its default 'medium', which the engine already has.
-    expect(modePatch(applied, { ...DEFAULT_MODES, think: 'max', permission: 'yolo' }, qwen)).toEqual({
-      permission: 'yolo'
+    expect(modePatch(applied, { ...DEFAULT_MODES, think: 'max', permission: 'full' }, qwen)).toEqual({
+      permission: 'full'
     })
     // Unrecognised model: permission still reaches the engine, think is ignored.
-    expect(modePatch(applied, { ...DEFAULT_MODES, think: 'max', permission: 'yolo' }, null)).toEqual({
-      permission: 'yolo'
+    expect(modePatch(applied, { ...DEFAULT_MODES, think: 'max', permission: 'full' }, null)).toEqual({
+      permission: 'full'
     })
     // GLM clamps 'low' to its default 'high' and patches once, then is stable.
-    const glmApplied = { permission: 'build' as const, effort: 'high' as const }
+    const glmApplied = { permission: 'approve' as const, effort: 'high' as const }
     expect(modePatch(glmApplied, { ...DEFAULT_MODES, think: 'low' }, detectThinking('glm-5'))).toBeNull()
   })
 
   it('applyModePatch merges only what the patch carried', () => {
-    expect(applyModePatch({ permission: 'build', effort: 'medium' }, { effort: 'high' })).toEqual({
-      permission: 'build',
+    expect(applyModePatch({ permission: 'ask', effort: 'medium' }, { effort: 'high' })).toEqual({
+      permission: 'ask',
       effort: 'high'
     })
-    expect(applyModePatch({ permission: 'build', effort: 'high' }, { permission: 'plan' })).toEqual({
+    expect(applyModePatch({ permission: 'ask', effort: 'high' }, { permission: 'plan' })).toEqual({
       permission: 'plan',
       effort: 'high'
     })
@@ -202,7 +220,7 @@ describe('per-project memory', () => {
   it('stores every choice under a project-root key', () => {
     expect(modesStorageKey('/Users/max/Projects/alpha')).toBe('vibecode2.modes:/Users/max/Projects/alpha')
     const storage = memoryStorage()
-    const alpha: ModesState = { think: 'high', verbose: 'verbose', focus: true, permission: 'edit' }
+    const alpha: ModesState = { think: 'high', verbose: 'verbose', focus: true, permission: 'approve' }
     saveModes(storage, '/Projects/alpha', alpha)
     expect(loadModes(storage, '/Projects/alpha')).toEqual(alpha)
     expect(loadModes(storage, '/Projects/beta')).toEqual(DEFAULT_MODES)
@@ -216,8 +234,10 @@ describe('per-project memory', () => {
       think: 'medium',
       verbose: 'verbose',
       focus: false,
-      permission: 'yolo'
+      permission: 'full' // legacy yolo migrates to Full access
     })
+    expect(parseModes('{"permission":"build"}').permission).toBe('ask')
+    expect(parseModes('{"permission":"edit"}').permission).toBe('approve')
     expect(parseModes(serializeModes({ think: 'off', verbose: 'quiet', focus: true, permission: 'plan' }))).toEqual({
       think: 'off',
       verbose: 'quiet',
@@ -241,7 +261,7 @@ describe('per-project memory', () => {
   })
 
   it('viewOptions carries Verbose and Focus for the transcript', () => {
-    expect(viewOptions({ think: 'high', verbose: 'quiet', focus: true, permission: 'build' })).toEqual({
+    expect(viewOptions({ think: 'high', verbose: 'quiet', focus: true, permission: 'ask' })).toEqual({
       verbose: 'quiet',
       focus: true
     })

@@ -68,6 +68,8 @@ interface DeskHostProps {
   engine: EngineSettings
   modelContext: Record<string, number>
   modelCompatibility: WorkspaceSettings['modelCompatibility']
+  sandbox: boolean
+  onSandboxChange(enabled: boolean): void
   onCapabilitiesReady(inspect: () => Promise<EngineReport | null>): void
   /** The desk answers with its catalog at session start and after every settings.update. */
   onCapabilities(report: EngineReport | null): void
@@ -93,6 +95,8 @@ function DeskHost({
   engine,
   modelContext,
   modelCompatibility,
+  sandbox,
+  onSandboxChange,
   onCapabilitiesReady,
   onCapabilities,
   onOpenPermissions,
@@ -158,6 +162,8 @@ function DeskHost({
       engine={engine}
       modelContext={modelContext}
       modelCompatibility={modelCompatibility}
+      sandbox={sandbox}
+      onSandboxChange={onSandboxChange}
       onCapabilitiesReady={onCapabilitiesReady}
       onOpenPermissions={onOpenPermissions}
       onBlocked={onBlocked}
@@ -1044,6 +1050,8 @@ export function WorkspaceShell() {
             engine={engineSettingsFrom(engineSettings)}
             modelContext={ws.settings.modelContext}
             modelCompatibility={ws.settings.modelCompatibility}
+            sandbox={ws.settings.sandbox !== false}
+            onSandboxChange={(enabled) => void controller.setSandbox(enabled)}
             onCapabilitiesReady={handleCapabilitiesReady}
             onCapabilities={setReport}
             onRulesChange={(next) => void saveRules(rulesRoot, next)}

@@ -160,8 +160,8 @@ export async function runSessionsSmoke(win: BrowserWindow): Promise<void> {
         if (!chip) return false
         chip.click()
         await nextFrame()
-        const item = Array.from(document.querySelectorAll('.vc-menu__item')).find((node) => {
-          const label = node.querySelector('.vc-menu__item-label')
+        const item = Array.from(document.querySelectorAll('.vc-menu__item, .vc-permission-row')).find((node) => {
+          const label = node.querySelector('.vc-menu__item-label, .vc-permission-row__label')
           return label && label.textContent.trim() === ${JSON.stringify(optionLabel)}
         })
         if (!item) return false
@@ -209,11 +209,11 @@ export async function runSessionsSmoke(win: BrowserWindow): Promise<void> {
       const titled = await waitFor(`document.querySelector('[data-testid="session-title"]')?.textContent.trim() === 'Write a note in the worktree'`)
       const afterTurn0 = await probeShell()
 
-      // ── Modes: Think → High, Permission → Auto-edit (both persisted) ───────
+      // ── Modes: Think → High, Permission → Approve for me (both persisted) ──
       const pickedThink = await pickOption('Think', 'High')
       const thinkHigh = await waitFor(`document.querySelector('[data-testid="desk"]')?.getAttribute('data-applied-effort') === 'high'`)
-      const pickedEdit = await pickOption('Permission', 'Auto-edit')
-      const editApplied = await waitFor(`document.querySelector('[data-testid="desk"]')?.getAttribute('data-applied-permission') === 'edit'`)
+      const pickedEdit = await pickOption('Permission', 'Approve for me')
+      const editApplied = await waitFor(`document.querySelector('[data-testid="desk"]')?.getAttribute('data-applied-permission') === 'approve'`)
       const modesSet = await probeShell()
 
       // ── Turn 2: write_file lands inside the worktree, not the project ──────
@@ -238,7 +238,7 @@ export async function runSessionsSmoke(win: BrowserWindow): Promise<void> {
           record.title === 'Write a note in the worktree' &&
           record.modelId === 'qwen3-8k' &&
           record.modes.think === 'high' &&
-          record.modes.permission === 'edit' &&
+          record.modes.permission === 'approve' &&
           record.worktree !== null &&
           conversation !== null &&
           conversation.blocks.length >= 4
@@ -278,7 +278,7 @@ export async function runSessionsSmoke(win: BrowserWindow): Promise<void> {
         pickedEdit &&
         editApplied &&
         modesSet.thinkChip === 'High' &&
-        modesSet.permissionChip === 'Auto-edit' &&
+        modesSet.permissionChip === 'Approve for me' &&
         sent1 &&
         done1 &&
         afterTurn1.footers === 2 &&
@@ -290,12 +290,12 @@ export async function runSessionsSmoke(win: BrowserWindow): Promise<void> {
         persisted &&
         record?.turns === 2 &&
         record.modes.think === 'high' &&
-        record.modes.permission === 'edit' &&
+        record.modes.permission === 'approve' &&
         record.worktree !== null &&
         conversation !== null &&
         conversation.blocks.length >= 4 &&
         storedModes.think === 'high' &&
-        storedModes.permission === 'edit' &&
+        storedModes.permission === 'approve' &&
         saved?.turns === 2 &&
         store.readConversation(sessionId) !== null
 
@@ -443,9 +443,9 @@ export async function runSessionsSmoke(win: BrowserWindow): Promise<void> {
       restored.deskStatus === 'ready' &&
       restored.thinking === 'yes' &&
       restored.effort === 'high' &&
-      restored.permission === 'edit' &&
+      restored.permission === 'approve' &&
       restored.thinkChip === 'High' &&
-      restored.permissionChip === 'Auto-edit' &&
+      restored.permissionChip === 'Approve for me' &&
       restored.verboseChip === 'Standard' &&
       restored.focusPressed === 'false' &&
       restored.footers === 2 &&

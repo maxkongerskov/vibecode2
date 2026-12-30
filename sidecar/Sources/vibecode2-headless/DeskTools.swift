@@ -14,6 +14,9 @@ actor DeskToolPolicy {
 
     private var ownedRules: [AuthorizationRule] = []
     private var installed = false
+    /// The protocol-level permission selected in the UI. Legacy build/edit/yolo keep their
+    /// historical server behavior; ask/approve/auto/full get Unsloth-style semantics here.
+    private var sessionPermission: ProtocolV0.ExecutionMode = .ask
     /// The immediately preceding tool failure, used to stop an identical retry loop.
     private var lastFailedCall: FailedCall?
 
@@ -65,6 +68,10 @@ actor DeskToolPolicy {
         recordToolOutcome(tool: tool, arguments: arguments, content: error.localizedDescription, isError: true)
     }
 
+    func setPermission(_ permission: ProtocolV0.ExecutionMode) {
+        sessionPermission = permission
+    }
+
     func setRules(_ rules: [ProtocolV0.PermissionRule]) {
         ownedRules = rules.map {
             AuthorizationRule(
@@ -103,6 +110,10 @@ actor DeskToolPolicy {
         if tool.name == RunShellTool.name, let command = arguments.stringOptional("command"),
            let refusal = PolicyGuard.cuaCliRefusal(command) {
             return refusal
+        }
+
+        if PolicyGuard.isModernPermission(sessionPermission) {
+            return await modernDecision(tool: tool, arguments: arguments, context: context)
         }
 
         // Evaluate the desk's own deny/ask rules and remembered grants, never repo `.claude` /
@@ -158,12 +169,108 @@ actor DeskToolPolicy {
     }
 
 
+    /// Unsloth Studio-style permission behavior for the modern input-card modes:
+    ///   ask     — ask before using tools or the internet (engine .build already asks
+    ///             mutations/executes; this layer adds approval rows for read/network/read shell)
+    ///   approve — routine tools run; credentials, privilege escalation, destructive commands
+    ///             and MCP ask first
+    ///   auto    — never ask while the sandbox is on (risky calls ask only when the sandbox is off)
+    ///   full    — explicit Full access: no asks, no workspace confinement
+    private func modernDecision(
+        tool: ToolRegistry.ToolMetadata,
+        arguments: ToolArguments,
+        context: ToolContext
+    ) async -> PolicyGuard.Decision {
+        let name = tool.name
+        let command = arguments.stringOptional("command")
+        let deskRules = ownedRules.filter { $0.kind != .allow }
+        let deskConfig = AuthorizationConfig(rules: deskRules, remembered: [:], useInlineRememberedOnly: true)
+        let deskOutcome = ToolAuthorization.evaluate(
+            toolName: name,
+            permission: tool.permission,
+            arguments: arguments,
+            context: context,
+            config: deskConfig,
+            remembered: [:])
+        if case .deny(let reason) = deskOutcome { return .deny(reason) }
+
+        let engineOutcome = ToolAuthorization.evaluate(
+            toolName: name,
+            permission: tool.permission,
+            arguments: arguments,
+            context: context,
+            config: context.authorization,
+            remembered: context.authorization.remembered)
+
+        if sessionPermission == .full { return .allow }
+        if case .ask = engineOutcome {
+            // The registry's permission check already raised and settled the approval row.
+            return confineMutation(tool: tool, arguments: arguments, context: context)
+        }
+        if case .ask = deskOutcome {
+            // An explicit user ask rule raises one row; do not double-prompt.
+            let gate = await ShellApprovalGate.resolve(
+                toolName: name,
+                reason: "Ask rule requires approval for '\(name)'",
+                kind: ShellApprovalGate.kind(for: name),
+                command: command,
+                argumentsSummary: "Confirm \(name)",
+                context: context)
+            guard gate.allowed else { return .deny(gate.denialMessage) }
+            return confineMutation(tool: tool, arguments: arguments, context: context)
+        }
+
+        switch sessionPermission {
+        case .ask:
+            if name == "ask_user" {
+                return confineMutation(tool: tool, arguments: arguments, context: context)
+            }
+            let gate = await ShellApprovalGate.resolve(
+                toolName: name,
+                reason: "Ask for approval — confirm \(name)",
+                kind: ShellApprovalGate.kind(for: name),
+                command: command,
+                argumentsSummary: "Ask for approval — \(name)",
+                context: context)
+            guard gate.allowed else { return .deny(gate.denialMessage) }
+            return confineMutation(tool: tool, arguments: arguments, context: context)
+        case .approve:
+            if let risk = PolicyGuard.riskReason(tool: tool, arguments: arguments) {
+                let gate = await ShellApprovalGate.resolve(
+                    toolName: name,
+                    reason: "Approve for me — \(risk)",
+                    kind: ShellApprovalGate.kind(for: name),
+                    command: command,
+                    argumentsSummary: "Approve for me — \(name)",
+                    context: context)
+                guard gate.allowed else { return .deny(gate.denialMessage) }
+            }
+            return confineMutation(tool: tool, arguments: arguments, context: context)
+        case .auto:
+            if PolicyGuard.sandboxDisabled,
+               let risk = PolicyGuard.riskReason(tool: tool, arguments: arguments) {
+                let gate = await ShellApprovalGate.resolve(
+                    toolName: name,
+                    reason: "Run automatically without OS isolation — \(risk)",
+                    kind: ShellApprovalGate.kind(for: name),
+                    command: command,
+                    argumentsSummary: "Confirm risky action — \(name)",
+                    context: context)
+                guard gate.allowed else { return .deny(gate.denialMessage) }
+            }
+            return confineMutation(tool: tool, arguments: arguments, context: context)
+        default:
+            return .allow
+        }
+    }
+
     /// File mutators stay inside the workspace even when a rule allows them.
     private func confineMutation(
         tool: ToolRegistry.ToolMetadata,
         arguments: ToolArguments,
         context: ToolContext
     ) -> PolicyGuard.Decision {
+        if sessionPermission == .full { return .allow }
         if tool.permission == .mutates || tool.name == "apply_patch" || tool.name == "create_directory" {
             for raw in ToolAuthorization.pathArgumentKeys.compactMap({ arguments.stringOptional($0) }).filter({ !$0.isEmpty }) {
                 let resolved = vibeResolvedPath(raw, base: context.workingDirectory)

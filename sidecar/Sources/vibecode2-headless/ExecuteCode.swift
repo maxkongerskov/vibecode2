@@ -250,9 +250,10 @@ enum ExecuteCodeRunner {
         let command = "\(shellQuote(executable)) \(shellQuote(scriptURL.path))"
         let environment = ProcessInfo.processInfo.environment
         let outerSandbox = environment["VIBECODE2_SESSION_SANDBOX"] == "1"
+        let sandboxDisabled = environment["VIBECODE2_SANDBOX_DISABLED"] == "1"
         var launchExecutable = "/bin/zsh"
         var launchArguments = ["-c", command]
-        if !outerSandbox {
+        if !outerSandbox, !sandboxDisabled {
             let sandboxExec = "/usr/bin/sandbox-exec"
             guard fm.isExecutableFile(atPath: sandboxExec) else {
                 return ToolResult(content: "execute_code: sandbox-exec is missing; refusing to run unsandboxed code.", isError: true)
@@ -349,7 +350,7 @@ enum ExecuteCodeRunner {
         if !result.stderr.isEmpty { combined += "\n--- stderr ---\n" + result.stderr }
         combined = OutputBudget.trim(combined, maxBytes: maxBytes)
         let cancelled = result.exitCode == 130 || combined.contains("[cancelled by user")
-        let header = "execute_code \(language) [seatbelt: on] [exit \(result.exitCode)]\n"
+        let header = "execute_code \(language) [seatbelt: \(sandboxDisabled ? "off" : "on")] [exit \(result.exitCode)]\n"
         return ToolResult(
             content: header + combined,
             isError: result.exitCode != 0 || cancelled,

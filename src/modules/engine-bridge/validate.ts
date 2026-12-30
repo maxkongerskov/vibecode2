@@ -21,7 +21,7 @@ import type { EngineCommand, EngineStartInput } from './host'
 import { BACKENDS } from './models'
 
 const KINDS: ReadonlySet<string> = new Set(BACKENDS.map((backend) => backend.kind))
-const PERMISSIONS = new Set(['plan', 'build', 'edit', 'yolo'])
+const PERMISSIONS = new Set(['plan', 'build', 'edit', 'yolo', 'ask', 'approve', 'auto', 'full'])
 const EFFORTS = new Set(['off', 'low', 'medium', 'high', 'max'])
 const DECISIONS = new Set(['once', 'always', 'never', 'deny'])
 const PATCH_DECISIONS = new Set(['acceptAll', 'rejectAll'])
@@ -391,6 +391,10 @@ export function sanitizeStartInput(value: unknown): EngineStartInput | null {
   const mode = permission(value.permission)
   if (!sessionId || !projectRoot || !projectRoot.startsWith('/') || !backendConfig || !model || !mode) return null
   const input: EngineStartInput = { sessionId, projectRoot, backend: backendConfig, model, permission: mode }
+  if (value.sandbox !== undefined) {
+    if (typeof value.sandbox !== 'boolean') return null
+    input.sandbox = value.sandbox
+  }
   if (value.effort !== undefined) {
     const effortValue = effort(value.effort)
     if (effortValue === undefined) return null

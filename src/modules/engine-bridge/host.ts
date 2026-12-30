@@ -28,6 +28,8 @@ export interface EngineStartInput {
   backend: BackendConfig
   model: ModelSpec
   permission: ExecutionMode
+  /** Per-session sandbox override; undefined uses the live workspace setting. */
+  sandbox?: boolean
   effort?: ThinkingEffort
   /** Project permission rules materialised by the sidecar for this session (Phase 7). */
   rules?: PermissionRule[]
@@ -104,6 +106,8 @@ export class EngineHost {
   private launchCleanup: (() => void) | null = null
   private pendingWorkdir: string | null = null
   private pendingMainCheckout: string | null = null
+  private pendingSandbox: boolean | null = null
+  private startChain: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly options: EngineHostOptions) {}
 
@@ -127,7 +131,8 @@ export class EngineHost {
   private ensureChannel(): SidecarChannel {
     if (this.channel?.running) return this.channel
     let spawnOptions: { executable?: string; args?: string[]; env?: NodeJS.ProcessEnv } = {}
-    const sandboxActive = this.options.sandboxEnabled ? this.options.sandboxEnabled() : true
+    const sandboxActive = this.pendingSandbox
+      ?? (this.options.sandboxEnabled ? this.options.sandboxEnabled() : true)
     if ((this.options.sandboxRuntime || this.options.sandbox) && sandboxActive) {
       // A new start gets a fresh profile for the (possibly new) working root.
       this.releaseSandbox()
@@ -153,7 +158,8 @@ export class EngineHost {
             VIBECODE2_ENGINE_HOME: `${storeDir}/engine`,
             CFFIXED_USER_HOME: `${storeDir}/engine`,
             VIBECODER_SHELL_SEATBELT: '0',
-            VIBECODE2_SESSION_SANDBOX: '1'
+            VIBECODE2_SESSION_SANDBOX: '0',
+            VIBECODE2_SANDBOX_DISABLED: '1'
           }
         }
       }
@@ -178,9 +184,19 @@ export class EngineHost {
     return channel
   }
 
-  async start(input: EngineStartInput): Promise<EngineStartResult> {
+  start(input: EngineStartInput): Promise<EngineStartResult> {
+    const run = this.startChain.then(
+      () => this.performStart(input),
+      () => this.performStart(input)
+    )
+    this.startChain = run.then(() => undefined, () => undefined)
+    return run
+  }
+
+  private async performStart(input: EngineStartInput): Promise<EngineStartResult> {
     this.pendingWorkdir = input.projectRoot
     this.pendingMainCheckout = input.mainCheckout ?? null
+    this.pendingSandbox = input.sandbox ?? null
     if (this.channel?.running) {
       if (this.sessionId) await this.command({ type: 'close' })
       if (!this.channel?.running) this.channel = null

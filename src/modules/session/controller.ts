@@ -142,6 +142,8 @@ export interface DeskConnectInput {
   resetModes?: boolean
   /** Explicit modes override (tests). */
   modes?: ModesState
+  /** Per-session sandbox override; undefined uses the workspace setting. */
+  sandbox?: boolean
   /** Permission rules for this project (Phase 7); sent with session.start. */
   rules?: PermissionRule[]
   /** Tools, hooks, skills, MCP and memory for this session (Phase 8); sent with session.start. */
@@ -369,6 +371,7 @@ function connectionFrom(probe: { ok: boolean; latencyMs?: number; error?: string
 
 export class DeskController {
   private state: DeskState = initialDeskState()
+  private connectChain: Promise<unknown> = Promise.resolve()
   private modelOverrides: {
     modelContext?: Record<string, number>
     modelCompatibility?: Record<string, ProviderCompatibility>
@@ -505,7 +508,8 @@ export class DeskController {
       input.rules ?? null,
       input.engine ?? null,
       input.modelContext ?? null,
-      input.modelCompatibility ?? null
+      input.modelCompatibility ?? null,
+      input.sandbox ?? null
     ])
     this.deferredSwitch?.resolve(false)
     this.deferredSwitch = undefined
@@ -519,6 +523,22 @@ export class DeskController {
         (this.state.transcript.running || sendingToCurrentRoot || this.state.contextCompacting)) {
       return new Promise(resolve => { this.deferredSwitch = { input, resolve } })
     }
+    // Mark connecting immediately so a waiting surface never observes the old
+    // ready state as the result of a sandbox/model/provider reconnect.
+    this.set({ status: 'connecting', error: null, connection: { state: 'probing' } })
+    // Serialize full close+start cycles: rapid permission/sandbox toggles must never
+    // race two session.start requests against the same sidecar.
+    this.connectKey = key
+    const run = this.connectChain.then(
+      () => this.performConnect(input, key),
+      () => this.performConnect(input, key)
+    )
+    this.connectChain = run.then(() => undefined, () => undefined)
+    this.connectPromise = run
+    return run
+  }
+
+  private async performConnect(input: DeskConnectInput, key: string): Promise<boolean> {
     // Reconnect: close the session we already opened before starting another.
     if (this.state.status === 'ready' && this.state.sessionId !== null) {
       await this.enqueue(async () => {
@@ -527,9 +547,7 @@ export class DeskController {
     }
     this.attach()
     this.connectKey = key
-    const promise = this.runConnect(input)
-    this.connectPromise = promise
-    return promise
+    return this.runConnect(input)
   }
 
   private async runConnect(input: DeskConnectInput): Promise<boolean> {
@@ -543,7 +561,12 @@ export class DeskController {
     const modesKey = input.modesKey ?? input.projectRoot
     const continuing = input.preserveTranscript && this.state.modesKey === modesKey
     const history = input.history ?? (continuing ? this.state.engineHistory ?? undefined : undefined)
-    const stored = input.modes ?? (continuing ? this.state.modes : input.resetModes ? { ...DEFAULT_MODES } : loadModes(this.storage, modesKey))
+    const loadedModes = input.modes ?? (continuing ? this.state.modes : input.resetModes ? { ...DEFAULT_MODES } : loadModes(this.storage, modesKey))
+    // Full access requires the sandbox to be off. If a stale/global sandbox setting was
+    // re-enabled while the stored mode was Full access, fall back to Approve for me.
+    const stored = input.sandbox === true && loadedModes.permission === 'full'
+      ? { ...loadedModes, permission: 'approve' as const }
+      : loadedModes
     const restored =
       input.restoreBlocks !== undefined
         ? hydrateTranscript(input.restoreBlocks)
@@ -611,6 +634,7 @@ export class DeskController {
       backend: { ...resolvedBackend, baseURL: resolvedBackend.baseURL ?? rawURL },
       model: modelSpec(model),
       permission: modeFields.permission,
+      ...(input.sandbox !== undefined ? { sandbox: input.sandbox } : {}),
       ...(this.routeByKey ? { chatKey: this.chatKey } : {}),
       ...(modeFields.effort !== undefined ? { effort: modeFields.effort } : {}),
       ...((input.rules ?? []).length > 0 ? { rules: input.rules } : {}),

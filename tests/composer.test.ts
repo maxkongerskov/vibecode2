@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import {
   Composer,
+  PermissionMenu,
   PermissionsMenu,
   basicGroupState,
   contextLabel,
@@ -69,9 +70,9 @@ describe('Composer chips', () => {
     expect(markup).toContain('>High<')
   })
 
-  it('labels the safety control and flags Yolo', () => {
-    const marked = html({ modes: { ...DEFAULT_MODES, permission: 'yolo' } })
-    expect(marked).toContain('>Yolo<')
+  it('labels the safety control and flags Full access', () => {
+    const marked = html({ modes: { ...DEFAULT_MODES, permission: 'full' } })
+    expect(marked).toContain('>Full access<')
     expect(marked).toContain('vc-chip--warn')
   })
 
@@ -111,6 +112,60 @@ describe('basic permissions popover', () => {
     expect(markup).toContain('aria-haspopup="dialog"')
     expect(markup).toContain('aria-expanded="false"')
     expect(markup).not.toContain('permissions-sheet')
+  })
+})
+
+
+describe('Unsloth-style permission menu', () => {
+  it('renders the Permissions header, sandbox state toggle and all mode rows', () => {
+    const markup = renderToStaticMarkup(
+      createElement(PermissionMenu, {
+        modes: { ...DEFAULT_MODES, permission: 'ask' },
+        onModesChange: () => undefined,
+        sandbox: true,
+        onSandboxChange: () => undefined,
+        defaultOpen: true
+      })
+    )
+    expect(markup).toContain('data-testid="permission-menu"')
+    expect(markup).toContain('Permissions')
+    expect(markup).toContain('data-testid="permission-sandbox"')
+    expect(markup).toContain('Enabled')
+    expect(markup).toContain('Ask for approval')
+    expect(markup).toContain('Ask before using tools or the internet')
+    expect(markup).toContain('Approve for me')
+    expect(markup).toContain('Only ask for actions that look risky')
+    expect(markup).toContain('Run automatically')
+    expect(markup).toContain('Never ask. MCP runs outside the sandbox')
+    expect(markup).toContain('Full access')
+    expect(markup).toContain('Full access to your computer')
+    expect(markup).toContain('Plan only')
+    expect(markup).toContain('vc-permission-row--full')
+  })
+
+  it('shows Sandbox Disabled under Full access even when the stored sandbox prop is true', () => {
+    const markup = renderToStaticMarkup(
+      createElement(PermissionMenu, {
+        modes: { ...DEFAULT_MODES, permission: 'full' },
+        onModesChange: () => undefined,
+        sandbox: true,
+        onSandboxChange: () => undefined,
+        defaultOpen: true
+      })
+    )
+    expect(markup).toContain('data-enabled="false"')
+    expect(markup).toContain('Disabled')
+    expect(markup).toContain('Full access is on')
+    // Sandbox toggle is disabled only when the shell did not supply a handler.
+    const noHandler = renderToStaticMarkup(
+      createElement(PermissionMenu, {
+        modes: { ...DEFAULT_MODES, permission: 'ask' },
+        onModesChange: () => undefined,
+        sandbox: true,
+        defaultOpen: true
+      })
+    )
+    expect(noHandler).toContain('disabled')
   })
 })
 

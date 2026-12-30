@@ -24,6 +24,7 @@ export interface EngineStartInputView {
   backend: BackendConfig
   model: ModelSpec
   permission: ExecutionMode
+  sandbox?: boolean
   effort?: ThinkingEffort
   rules?: PermissionRule[]
   engine?: EngineSettings

@@ -23,9 +23,9 @@ Started: 2026-12-30. Last full gate pass: 2026-12-30.
 
 ## Final gate evidence
 
-- `npm run check`: protocol drift + catalog drift + typecheck + lint + **466/466 Vitest (51 files)**.
-- AgentCore `swift test` in `/Users/maxkongerskov/Vibecoder` (branch `agentcore-safe-points`, `a02182d`): **1824/1824 tests**.
-- `npx vitest run tests/sidecar-roundtrip.test.ts`: **82/82 tests** (includes new recovery, compaction, native fallback, family guidance switch, restart tests).
+- `npm run check`: protocol drift + catalog drift + typecheck + lint + **476/476 Vitest (51 files)**.
+- AgentCore `swift test` in `/Users/maxkongerskov/Vibecoder` (branch `agentcore-safe-points`, `1869fa6`): **1825/1825 tests**.
+- `npx vitest run tests/sidecar-roundtrip.test.ts`: **86/86 tests** (includes new recovery, compaction, native fallback, family guidance switch, restart tests).
 - `npm run bench`: **35/35** scripted tasks; `npm run bench -- --long-horizon`: **4/4**; `npm run bench -- --endurance --turns 100`: **1/1** (100 turns, compaction, sentinel retained, bounded context, zero diff scan).
 - `npm run smoke:settings`: PASS (search + sandbox off/on + existing Phase 8 settings flows).
 - `npm run smoke:parity`: PASS; `npm run smoke:sessions`: PASS; `npm run smoke:ux`: PASS; `npm run smoke:permissions`: PASS.
@@ -42,3 +42,21 @@ Started: 2026-12-30. Last full gate pass: 2026-12-30.
 - `npm run smoke:parity`, `npm run smoke:sessions`, `npm run smoke:settings`, `npm run smoke:ux`, `npm run smoke:permissions`, `npm run smoke:browser`
 - `npm run package`, `npm run verify`
 - Push each slice to `origin/main` (`maxkongerskov/vibecode2`); AgentCore pinned branch `agentcore-safe-points`.
+
+## Input-card permissions parity (Unsloth Studio)
+
+- Permission menu now mirrors Unsloth Studio: **Ask for approval**, **Approve for me**,
+  **Run automatically**, **Full access** (plus retained **Plan only**), with a **Permissions**
+  header and direct **Sandbox Enabled/Disabled** toggle.
+- **Full access** uses an explicit confirmation dialog, disables the sandbox, removes approval
+  prompts and lifts workspace write confinement; leaving Full access restores the previous
+  sandbox/permission. **Run automatically** never asks while the sandbox is on; **Approve for me**
+  asks only for risky actions; **Ask for approval** asks before every tool.
+- Toggling the sandbox from the input card persists the workspace setting and transparently
+  reconnects the active chat's sidecar (unsandboxed launch with `VIBECODE2_SANDBOX_DISABLED=1` and
+  `execute_code` seatbelt off).
+- Evidence: `docs/PERMISSIONS.md`; `tests/modes.test.ts`, `tests/composer.test.ts`,
+  `tests/session.test.ts`, `tests/engine-bridge.test.ts` (Full access + sandbox disabled writes
+  outside workspace), `tests/sidecar-roundtrip.test.ts` (`Unsloth-style permission modes`),
+  `npm run smoke:permissions` (menu rows, direct sandbox toggle, Full access confirmation and
+  restore), `docs/evidence/phase-7-permission-menu-light.png`.

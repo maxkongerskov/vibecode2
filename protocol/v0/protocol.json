@@ -14,7 +14,11 @@
       "plan",
       "build",
       "edit",
-      "yolo"
+      "yolo",
+      "ask",
+      "approve",
+      "auto",
+      "full"
     ],
     "ApprovalDecision": [
       "once",

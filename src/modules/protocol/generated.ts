@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = 0
 
 export type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'max'
-export type ExecutionMode = 'plan' | 'build' | 'edit' | 'yolo'
+export type ExecutionMode = 'plan' | 'build' | 'edit' | 'yolo' | 'ask' | 'approve' | 'auto' | 'full'
 export type ApprovalDecision = 'once' | 'always' | 'never' | 'deny'
 export type PatchDecision = 'acceptAll' | 'rejectAll'
 export type TurnOutcome = 'completed' | 'cancelled' | 'max_turn_requests' | 'max_tokens' | 'error'
@@ -713,7 +713,11 @@ export const PROTOCOL_SCHEMA = {
       "plan",
       "build",
       "edit",
-      "yolo"
+      "yolo",
+      "ask",
+      "approve",
+      "auto",
+      "full"
     ],
     "ApprovalDecision": [
       "once",

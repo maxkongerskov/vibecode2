@@ -42,7 +42,9 @@ struct PolicyGuard {
         case .plan: return 0
         case .build: return 1
         case .edit: return 2
-        case .yolo, .none: return 3
+        case .yolo: return 3
+        case .full: return 4
+        case .none: return 3
         }
     }
 
@@ -190,6 +192,63 @@ struct PolicyGuard {
             // synthesize a second approval: ToolRegistry's own ask path performs that next.
             return .allow
         }
+    }
+
+    /// Unsloth-style permission values (the newer UI modes) are enforced by DeskToolPolicy
+    /// with explicit ask/risk semantics; legacy build/edit/yolo keep their historical behavior.
+    static func isModernPermission(_ permission: ProtocolV0.ExecutionMode) -> Bool {
+        permission == .ask || permission == .approve || permission == .auto || permission == .full
+    }
+
+    static var sandboxDisabled: Bool {
+        ProcessInfo.processInfo.environment["VIBECODE2_SANDBOX_DISABLED"] == "1"
+    }
+
+    /// Heuristic used by "Approve for me": only ask for actions that look risky, such as
+    /// reading credentials, escalating privileges or running destructive commands.
+    static func riskReason(
+        tool: ToolRegistry.ToolMetadata,
+        arguments: ToolArguments
+    ) -> String? {
+        let command = (arguments.stringOptional("command") ?? "").lowercased()
+        let path = (arguments.stringOptional("path")
+            ?? arguments.stringOptional("file_path")
+            ?? arguments.stringOptional("source")
+            ?? arguments.stringOptional("destination")
+            ?? "").lowercased()
+        let haystack = command.isEmpty ? path : command
+
+        let credentialMarkers = [
+            ".ssh", "id_rsa", "id_ed25519", ".aws/credentials", ".env", "keychain",
+            "security find-generic-password", "security dump-keychain", "/etc/passwd",
+            "/etc/shadow", "login.keychain", ".netrc", ".npmrc", "credentials.json"
+        ]
+        if credentialMarkers.contains(where: { haystack.contains($0) }) {
+            return "may read credentials or secrets"
+        }
+        let privilegeMarkers = [
+            "sudo ", "sudo\t", "doas ", "su -", "chmod 777", "chown -r root", "launchctl",
+            "defaults write", "csrutil", "spctl --master-disable"
+        ]
+        if privilegeMarkers.contains(where: { command.contains($0) }) {
+            return "may escalate privileges or change system settings"
+        }
+        let pipeToShell = command.range(of: #"(curl|wget)[^|]*\|\s*(sh|bash|zsh)"#, options: .regularExpression) != nil
+        if pipeToShell {
+            return "downloads and executes a remote script"
+        }
+        if command.range(of: #"(^|[;&|]\s*)(rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|mkfs|diskutil\s+erase|dd\s+if=)"#, options: .regularExpression) != nil {
+            return "runs a destructive command"
+        }
+        if SafeBash.isDangerous(command) {
+            return "runs a dangerous shell command"
+        }
+        if ToolAuthorization.isMCPToolName(tool.name) {
+            // MCP surfaces are arbitrary third-party actions; keep the user in the loop under
+            // "Approve for me" while the other modern modes control their own no-ask behavior.
+            return "calls an MCP tool"
+        }
+        return nil
     }
 
     /// `task` subagents cannot get a wider mode than their parent through repo frontmatter.

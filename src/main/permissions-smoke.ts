@@ -168,8 +168,8 @@ export async function runPermissionsSmoke(win: BrowserWindow): Promise<void> {
         if (!chip) return false
         chip.click()
         await nextFrame()
-        const item = Array.from(document.querySelectorAll('.vc-menu__item')).find((node) => {
-          const label = node.querySelector('.vc-menu__item-label')
+        const item = Array.from(document.querySelectorAll('.vc-menu__item, .vc-permission-row')).find((node) => {
+          const label = node.querySelector('.vc-menu__item-label, .vc-permission-row__label')
           return label && label.textContent.trim() === ${JSON.stringify(optionLabel)}
         })
         if (!item) return false
@@ -202,7 +202,35 @@ export async function runPermissionsSmoke(win: BrowserWindow): Promise<void> {
     const deskReady = await waitFor(`document.querySelector('[data-testid="desk"]')?.getAttribute('data-status') === 'ready'`)
     const fresh = await probeDesk()
 
-    // ── Turn 1: an ask-first shell call blocks the turn on the approval row ────────
+    // ── Input-card permission menu: Unsloth-style rows + direct sandbox toggle ────
+    const permissionMenuOpenClick = await click('.vc-chip[aria-label="Permission"]')
+    const permissionMenuOpen = await waitFor(`document.querySelector('[data-testid="permission-menu"]') !== null`)
+    const permissionMenuText = await run<string>(
+      `(document.querySelector('[data-testid="permission-menu"]')?.textContent ?? '').replace(/\\s+/g, ' ').trim()`
+    )
+    const permissionMenuRows = ['Ask for approval', 'Approve for me', 'Run automatically', 'Full access', 'Plan only'].every((label) => permissionMenuText.includes(label))
+    const permissionMenuSandboxShown = await waitFor(`document.querySelector('[data-testid="permission-sandbox"]')?.getAttribute('data-enabled') === 'true'`)
+    await capture('phase-7-permission-menu-light.png')
+    await click('[data-testid="permission-sandbox"]')
+    const sandboxOffFromMenu = await waitUntil(() => store.readSettings().sandbox === false, 10_000, 'sandbox off from permission menu')
+    const sandboxOffReady = await waitFor(`document.querySelector('[data-testid="desk"]')?.getAttribute('data-status') === 'ready'`, 20_000)
+    await click('[data-testid="permission-sandbox"]')
+    const sandboxOnFromMenu = await waitUntil(() => store.readSettings().sandbox === true, 10_000, 'sandbox on from permission menu')
+    const sandboxOnReady = await waitFor(`document.querySelector('[data-testid="desk"]')?.getAttribute('data-status') === 'ready'`, 20_000)
+    await click('[data-testid="permission-option-full"]')
+    const fullConfirmShown = await waitFor(`document.querySelector('[data-testid="permission-full-confirm"]') !== null`)
+    await click('[data-testid="permission-full-confirm-button"]')
+    const fullSelected = await waitFor(`document.querySelector('.vc-chip[aria-label="Permission"] .vc-chip__value')?.textContent?.trim() === 'Full access'`)
+    const fullSandboxOff = await waitUntil(() => store.readSettings().sandbox === false, 10_000, 'sandbox off for Full access')
+    const fullReady = await waitFor(`document.querySelector('[data-testid="desk"]')?.getAttribute('data-status') === 'ready'`, 20_000)
+    await click('.vc-chip[aria-label="Permission"]')
+    await waitFor(`document.querySelector('[data-testid="permission-menu"]') !== null`)
+    await click('[data-testid="permission-option-ask"]')
+    const askRestored = await waitFor(`document.querySelector('.vc-chip[aria-label="Permission"] .vc-chip__value')?.textContent?.trim() === 'Ask for approval'`)
+    const sandboxRestored = await waitUntil(() => store.readSettings().sandbox === true, 10_000, 'sandbox restored after leaving Full access')
+    const askReady = await waitFor(`document.querySelector('[data-testid="desk"]')?.getAttribute('data-status') === 'ready'`, 20_000)
+
+    // ── Turn 1: an ask-for-approval shell call blocks the turn on the approval row ──
     const sentAsk = await typeAndSend('Create a marker file')
     const pendingRow = await waitFor(`document.querySelectorAll('[data-block="approval"][data-pending="true"]').length === 1`)
     const pending = await probeDesk()
@@ -298,7 +326,17 @@ export async function runPermissionsSmoke(win: BrowserWindow): Promise<void> {
       ['bound', bound],
       ['deskReady', deskReady],
       ['desk ready', fresh.status === 'ready'],
-      ['ask-first default', fresh.permissionChip === 'Ask first'],
+      ['approve-for-me default', fresh.permissionChip === 'Approve for me'],
+      ['permission menu opens from input card', permissionMenuOpenClick && permissionMenuOpen],
+      ['permission menu has Unsloth rows + Plan', permissionMenuRows],
+      ['permission menu shows sandbox enabled', permissionMenuSandboxShown],
+      ['sandbox can be disabled directly from permission menu', sandboxOffFromMenu && sandboxOffReady],
+      ['sandbox can be re-enabled from permission menu', sandboxOnFromMenu && sandboxOnReady],
+      ['Full access asks for confirmation', fullConfirmShown],
+      ['Full access selected', fullSelected],
+      ['Full access turns sandbox off', fullSandboxOff && fullReady],
+      ['leaving Full access restores Ask for approval', askRestored],
+      ['leaving Full access restores sandbox', sandboxRestored && askReady],
       ['not read-only at start', fresh.readOnly === 'false'],
       ['sentAsk', sentAsk],
       ['pendingRow', pendingRow],
@@ -373,6 +411,21 @@ export async function runPermissionsSmoke(win: BrowserWindow): Promise<void> {
     console.log(
       `VIBECODE2_SMOKE permissions ${JSON.stringify({
         fresh: { status: fresh.status, permissionChip: fresh.permissionChip },
+        permissionMenu: {
+          open: permissionMenuOpen,
+          rows: permissionMenuRows,
+          sandbox: {
+            off: sandboxOffFromMenu && sandboxOffReady,
+            on: sandboxOnFromMenu && sandboxOnReady
+          },
+          full: {
+            confirm: fullConfirmShown,
+            selected: fullSelected,
+            sandboxOff: fullSandboxOff && fullReady,
+            restoredAsk: askRestored,
+            restoredSandbox: sandboxRestored && askReady
+          }
+        },
         pending: {
           title: pending.approvalTitle,
           buttons: pending.approvalButtons,

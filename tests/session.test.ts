@@ -176,14 +176,14 @@ describe('DeskController connect', () => {
       projectRoot: PROJECT,
       backend: { kind: 'ollama', baseURL: 'http://127.0.0.1:11434/v1' },
       model: { id: 'qwen3-8b', contextLength: 32_768 },
-      permission: 'build',
+      permission: 'approve',
       effort: 'medium'
     })
     const state = controller.getSnapshot()
     expect(state.status).toBe('ready')
     expect(state.activeModelId).toBe('qwen3-8b')
     expect(state.thinkingSupported).toBe(true)
-    expect(state.appliedModes).toEqual({ permission: 'build', effort: 'medium' })
+    expect(state.appliedModes).toEqual({ permission: 'approve', effort: 'medium' })
     expect(state.instrument.contextLength).toBe(32_768)
     expect(state.instrument.model).toBe('qwen3-8b')
     expect(state.connection).toEqual({ state: 'ok', latencyMs: 9 })
@@ -192,19 +192,29 @@ describe('DeskController connect', () => {
   })
 
   it('restores the stored per-project modes and sends them to session.start', async () => {
-    const stored: ModesState = { think: 'high', verbose: 'verbose', focus: true, permission: 'edit' }
+    const stored: ModesState = { think: 'high', verbose: 'verbose', focus: true, permission: 'approve' }
     const storage = memoryStorage({ [`vibecode2.modes:${PROJECT}`]: JSON.stringify(stored) })
     const bridge = new FakeBridge()
     const controller = makeController(bridge, storage)
     await controller.connect({ projectRoot: PROJECT, backend: CUSTOM })
-    expect(bridge.starts[0]).toMatchObject({ permission: 'edit', effort: 'high' })
+    expect(bridge.starts[0]).toMatchObject({ permission: 'approve', effort: 'high' })
     expect(controller.getSnapshot().modes).toEqual(stored)
-    expect(controller.getSnapshot().appliedModes).toEqual({ permission: 'edit', effort: 'high' })
+    expect(controller.getSnapshot().appliedModes).toEqual({ permission: 'approve', effort: 'high' })
+    controller.dispose()
+  })
+
+  it('passes a per-session sandbox override into session.start and reconnects when it changes', async () => {
+    const bridge = new FakeBridge()
+    const controller = makeController(bridge)
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true, sandbox: false })
+    expect(bridge.starts[0]).toMatchObject({ permission: 'approve', sandbox: false })
+    await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, preserveTranscript: true, sandbox: true })
+    expect(bridge.starts.at(-1)).toMatchObject({ sandbox: true })
     controller.dispose()
   })
 
   it('starts from fresh defaults with resetModes and overwrites stored choices', async () => {
-    const storage = memoryStorage({ [`vibecode2.modes:${PROJECT}`]: JSON.stringify({ ...DEFAULT_MODES, permission: 'yolo' }) })
+    const storage = memoryStorage({ [`vibecode2.modes:${PROJECT}`]: JSON.stringify({ ...DEFAULT_MODES, permission: 'full' }) })
     const bridge = new FakeBridge()
     const controller = makeController(bridge, storage)
     await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
@@ -342,7 +352,7 @@ describe('DeskController modes', () => {
     controller.updateModes({ ...controller.getSnapshot().modes, think: 'high' })
     await flush()
     expect(bridge.ofType('mode.set')).toEqual([{ type: 'mode.set', effort: 'high' }])
-    expect(controller.getSnapshot().appliedModes).toEqual({ permission: 'build', effort: 'high' })
+    expect(controller.getSnapshot().appliedModes).toEqual({ permission: 'approve', effort: 'high' })
 
     controller.updateModes({ ...controller.getSnapshot().modes, permission: 'plan', verbose: 'quiet' })
     await flush()
@@ -385,9 +395,9 @@ describe('DeskController modes', () => {
     plainController.updateModes({ ...plainController.getSnapshot().modes, think: 'high' })
     await flush()
     expect(plainBridge.ofType('mode.set')).toHaveLength(0)
-    plainController.updateModes({ ...plainController.getSnapshot().modes, permission: 'edit' })
+    plainController.updateModes({ ...plainController.getSnapshot().modes, permission: 'auto' })
     await flush()
-    expect(plainBridge.ofType('mode.set')).toEqual([{ type: 'mode.set', permission: 'edit' }])
+    expect(plainBridge.ofType('mode.set')).toEqual([{ type: 'mode.set', permission: 'auto' }])
 
     controller.dispose()
     glmController.dispose()
@@ -399,9 +409,9 @@ describe('DeskController modes', () => {
     bridge.commandResult = (command) => (command.type === 'mode.set' ? { ok: false, code: 'bad_request', message: 'nope' } : { ok: true })
     const controller = makeController(bridge)
     await controller.connect({ projectRoot: PROJECT, backend: CUSTOM, resetModes: true })
-    controller.updateModes({ ...controller.getSnapshot().modes, permission: 'yolo' })
+    controller.updateModes({ ...controller.getSnapshot().modes, permission: 'full' })
     await flush()
-    expect(controller.getSnapshot().appliedModes.permission).toBe('build')
+    expect(controller.getSnapshot().appliedModes.permission).toBe('approve')
     expect(controller.getSnapshot().lastError).toBe('nope')
     controller.dispose()
   })
@@ -621,10 +631,10 @@ describe('portable history', () => {
       { role: 'assistant', toolCalls: [{ id: 'c', name: 'read_file', arguments: '{}' }] },
       { role: 'tool', toolCallID: 'c', content: 'data' }])
     await ctrl.connect({ projectRoot: PROJECT, backend: CUSTOM, history,
-      modes: { permission: 'edit', focus: true, think: 'high', verbose: 'verbose' } })
+      modes: { permission: 'approve', focus: true, think: 'high', verbose: 'verbose' } })
     for (const backend of [{ kind: 'openai' } as const, CUSTOM]) {
       await ctrl.connect({ projectRoot: PROJECT, backend, preserveTranscript: true })
-      expect(bridge.starts.at(-1)).toMatchObject({ history, permission: 'edit', effort: 'high' })
+      expect(bridge.starts.at(-1)).toMatchObject({ history, permission: 'approve', effort: 'high' })
       expect(ctrl.getSnapshot().engineHistory).toBe(history)
     }
     await ctrl.connect({ projectRoot: '/tmp/new-project', backend: CUSTOM })

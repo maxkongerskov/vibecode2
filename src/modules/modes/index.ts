@@ -16,6 +16,9 @@ export {
 export {
   DEFAULT_MODES,
   PERMISSION_OPTIONS,
+  PRIMARY_PERMISSION_OPTIONS,
+  isPermissionMode,
+  migratePermission,
   VERBOSE_OPTIONS,
   applyModePatch,
   effortForModel,

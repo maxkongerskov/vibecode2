@@ -1,0 +1,55 @@
+# Input-card permissions (Unsloth Studio parity)
+
+The permission menu in the composer matches Unsloth Studio's four-level model and exposes the
+sandbox directly from the input card.
+
+## Menu
+
+Header: **Permissions** with a right-aligned **Sandbox Enabled / Disabled** toggle.
+Default for new chats: **Approve for me** (Unsloth's safe default); existing stored
+`build`/`edit`/`yolo` values migrate to Ask for approval / Approve for me / Full access.
+
+| Mode | Description in the UI | Behaviour |
+|---|---|---|
+| **Ask for approval** | Ask before using tools or the internet | Asks before every tool call: shell, file edits, read/search/network tools and MCP. Engine `.build` handles mutations/executes; the sidecar policy adds approval rows for read-only/network calls. |
+| **Approve for me** | Only ask for actions that look risky | Runs routine tools (reads, edits, ordinary shell, safe network) automatically. Asks for risky actions: credential/secret paths, privilege escalation, destructive commands, remote-script pipes and MCP tools. |
+| **Run automatically** | Never ask. MCP runs outside the sandbox | No approval prompts. The sandbox setting still applies; file mutations stay confined to the workspace. If the sandbox is manually disabled, risky actions prompt first. |
+| **Full access** | Full access to your computer | Requires an explicit confirmation dialog (Files / Commands / Internet warning). Turns the sandbox off, removes approval prompts and lifts workspace write confinement so tools can read/change files the user's account can access. |
+| **Plan only** | Read-only — mutations refused at dispatch | Retained VibeCode2 read-only planning mode (shown below a divider). |
+
+## Sandbox behaviour
+
+- The **Sandbox** header button toggles the sandbox immediately for the active chat, persists the
+  workspace setting, and reconnects the chat's sidecar so the change takes effect on the next turn.
+- Selecting **Full access** saves the previous sandbox preference and turns the sandbox off; leaving
+  Full access for another permission level restores that previous sandbox setting.
+- Re-enabling the sandbox while Full access is selected leaves Full access and returns to the
+  previous permission mode (or Approve for me).
+- With the sandbox off, `EngineHost` launches the sidecar without Seatbelt, sets
+  `VIBECODE2_SANDBOX_DISABLED=1`/`VIBECODE2_SESSION_SANDBOX=0`, and `execute_code` also skips its
+  nested Seatbelt wrapper. `Settings → Connection → Sandbox engine sidecar` stays in sync.
+- Full access is an explicit user confirmation, never a silent fallback. Deny rules still apply.
+
+## Implementation map
+
+- UI: `src/modules/composer/PermissionMenu.tsx`, `Composer.tsx`, `.vc-permission-*` styles in
+  `composer.css`; state/migration in `src/modules/modes/modes.ts`.
+- Protocol: `ExecutionMode` includes `ask`, `approve`, `auto`, `full` alongside legacy
+  `plan/build/edit/yolo` for backward compatibility.
+- Sidecar policy: `Sidecar.swift` maps modern modes to AgentCore modes and installs the protocol
+  permission into `DeskToolPolicy`; `DeskTools.swift` implements ask-all/risk/auto/full behaviour;
+  `PolicyGuard.swift` holds the risk classifier.
+- AgentCore: `ExecutionMode.full` is the explicit unrestricted mode used for Full access (and the
+  engine side of Approve/Run automatically), with path-confinement and dangerous-command checks
+  skipped only for that explicit mode (pinned revision `1869fa6`).
+- Sandbox launch: `host.ts` honors per-session `sandbox` override and environment flags.
+
+## Verification
+
+- Unit tests: `tests/modes.test.ts`, `tests/composer.test.ts`, `tests/session.test.ts`,
+  `tests/engine-bridge.test.ts` (Full access + sandbox disabled writes outside the workspace).
+- Sidecar round-trip: `tests/sidecar-roundtrip.test.ts` (`Unsloth-style permission modes`).
+- Electron smoke: `npm run smoke:permissions` opens the menu, verifies the four rows + Plan,
+  toggles sandbox off/on directly from the menu, confirms Full access (and that it disables the
+  sandbox), then returns to Ask for approval with sandbox restored; all pre-existing approval/plan
+  flows still pass.

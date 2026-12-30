@@ -5,7 +5,16 @@
 import type { ThinkingCapability, ThinkEffort } from './capability'
 
 export type Verbosity = 'quiet' | 'standard' | 'verbose'
-export type PermissionMode = 'plan' | 'build' | 'edit' | 'yolo'
+
+/**
+ * Input-card permission modes (Unsloth Studio parity):
+ *   ask     — Ask for approval (ask before using tools or the internet)
+ *   approve — Approve for me (only ask for risky actions)
+ *   auto    — Run automatically (never ask; sandbox setting applies)
+ *   full    — Full access (never ask; sandbox off; full computer access)
+ * `plan` stays as an extra read-only mode. Legacy stored values migrate on load.
+ */
+export type PermissionMode = 'plan' | 'ask' | 'approve' | 'auto' | 'full'
 
 export interface ModesState {
   think: ThinkEffort
@@ -15,15 +24,14 @@ export interface ModesState {
 }
 
 /**
- * Fresh-session defaults (DIRECTION §6): Think Standard, Verbose Standard, Focus off,
- * Permission Ask first. DIRECTION names the middle Think level "Standard"; the engine
- * ladder calls it Medium (and each model family clamps to its own levels).
+ * Fresh-session defaults: Think Standard, Verbose Standard, Focus off, Permission
+ * Approve for me (Unsloth's safe default). Modes are described in PERMISSION_OPTIONS.
  */
 export const DEFAULT_MODES: ModesState = {
   think: 'medium',
   verbose: 'standard',
   focus: false,
-  permission: 'build'
+  permission: 'approve'
 }
 
 export interface ModeOption<T> {
@@ -33,7 +41,7 @@ export interface ModeOption<T> {
 }
 
 export interface PermissionOption extends ModeOption<PermissionMode> {
-  /** The AgentCore ExecutionMode this chip maps to (1:1, protocol/v0). */
+  /** The protocol ExecutionMode this chip maps to (1:1 across the sidecar). */
   engine: PermissionMode
 }
 
@@ -43,12 +51,43 @@ export const VERBOSE_OPTIONS: ModeOption<Verbosity>[] = [
   { value: 'verbose', label: 'Verbose', description: 'Everything inline + raw events' }
 ]
 
+/** Primary rows match Unsloth Studio's permission menu; Plan stays as a read-only extra. */
 export const PERMISSION_OPTIONS: PermissionOption[] = [
-  { value: 'plan', label: 'Plan only', description: 'Read-only — mutations refused at dispatch', engine: 'plan' },
-  { value: 'build', label: 'Ask first', description: 'Mutations wait for approval', engine: 'build' },
-  { value: 'edit', label: 'Auto-edit', description: 'File edits auto-accepted; shell still asks', engine: 'edit' },
-  { value: 'yolo', label: 'Yolo', description: 'No gates — deliberate', engine: 'yolo' }
+  {
+    value: 'ask',
+    label: 'Ask for approval',
+    description: 'Ask before using tools or the internet',
+    engine: 'ask'
+  },
+  {
+    value: 'approve',
+    label: 'Approve for me',
+    description: 'Only ask for actions that look risky',
+    engine: 'approve'
+  },
+  {
+    value: 'auto',
+    label: 'Run automatically',
+    description: 'Never ask. MCP runs outside the sandbox',
+    engine: 'auto'
+  },
+  {
+    value: 'full',
+    label: 'Full access',
+    description: 'Full access to your computer',
+    engine: 'full'
+  },
+  {
+    value: 'plan',
+    label: 'Plan only',
+    description: 'Read-only — mutations refused at dispatch',
+    engine: 'plan'
+  }
 ]
+
+export const PRIMARY_PERMISSION_OPTIONS: PermissionOption[] = PERMISSION_OPTIONS.filter(
+  (option) => option.value !== 'plan'
+)
 
 export function verboseLabel(verbosity: Verbosity): string {
   return VERBOSE_OPTIONS.find((option) => option.value === verbosity)?.label ?? verbosity
@@ -60,6 +99,19 @@ export function permissionLabel(permission: PermissionMode): string {
 
 export function permissionDescription(permission: PermissionMode): string {
   return PERMISSION_OPTIONS.find((option) => option.value === permission)?.description ?? ''
+}
+
+export function isPermissionMode(value: unknown): value is PermissionMode {
+  return value === 'plan' || value === 'ask' || value === 'approve' || value === 'auto' || value === 'full'
+}
+
+/** Migrate legacy stored permission values (build/edit/yolo) to the Unsloth-style set. */
+export function migratePermission(value: unknown): PermissionMode {
+  if (isPermissionMode(value)) return value
+  if (value === 'build') return 'ask'
+  if (value === 'edit') return 'approve'
+  if (value === 'yolo') return 'full'
+  return DEFAULT_MODES.permission
 }
 
 /** The effort values the Think chip may offer — empty when the model is not recognised. */
@@ -117,25 +169,29 @@ export interface AppliedModes {
   effort: ThinkEffort | null
 }
 
+/** What changed between what the engine has applied and the desired modes. */
 export interface ModePatch {
   permission?: PermissionMode
   effort?: ThinkEffort
 }
 
 /**
- * The mode.set patch needed to bring the engine from `applied` to `next`. Returns null
- * when the engine already agrees (or nothing engine-level changed — Verbose/Focus never
- * produce a patch: they are rendering only).
+ * Compute the minimal mode.set patch. Think is clamped/dropped for models that cannot
+ * encode it; Permission is always forwarded when it differs.
  */
-export function modePatch(applied: AppliedModes, next: ModesState, capability: ThinkingCapability | null): ModePatch | null {
+export function modePatch(
+  applied: AppliedModes,
+  next: ModesState,
+  capability: ThinkingCapability | null
+): ModePatch | null {
   const patch: ModePatch = {}
-  if (next.permission !== applied.permission) patch.permission = next.permission
   const effort = effortForModel(next.think, capability)
   if (effort !== null && effort !== applied.effort) patch.effort = effort
+  if (next.permission !== applied.permission) patch.permission = next.permission
   return patch.permission === undefined && patch.effort === undefined ? null : patch
 }
 
-/** Applied state after the engine acks `patch`. */
+/** Merge a successful mode.set patch into the applied baseline. */
 export function applyModePatch(applied: AppliedModes, patch: ModePatch): AppliedModes {
   return {
     permission: patch.permission ?? applied.permission,
@@ -143,30 +199,34 @@ export function applyModePatch(applied: AppliedModes, patch: ModePatch): Applied
   }
 }
 
-/* ── Per-project memory ─────────────────────────────────────────────────────── */
-
-const STORAGE_PREFIX = 'vibecode2.modes:'
-
-/**
- * Every choice is remembered per project (DIRECTION §6). Phase 5 stores this in the
- * renderer's web storage keyed by the project root; Phase 6 moves it into VibeCode2's
- * own store alongside sessions.
- */
-export function modesStorageKey(projectRoot: string): string {
-  return `${STORAGE_PREFIX}${projectRoot}`
+/** Alias kept for callers that name the session fields by what they carry. */
+export function setModes(state: ModesState, next: ModesState): ModesState {
+  return state.think === next.think &&
+    state.verbose === next.verbose &&
+    state.focus === next.focus &&
+    state.permission === next.permission
+    ? state
+    : { ...next }
 }
 
-/** The project root a storage key belongs to (Phase 6 moves the map into the workspace store). */
+/* ── Per-project storage ────────────────────────────────────────────────────── */
+
+export function modesStorageKey(projectRoot: string): string {
+  return `vibecode2.modes:${projectRoot}`
+}
+
 export function modesProjectFromKey(key: string): string | null {
-  return key.startsWith(STORAGE_PREFIX) ? key.slice(STORAGE_PREFIX.length) : null
+  const prefix = 'vibecode2.modes:'
+  return key.startsWith(prefix) && key.length > prefix.length ? key.slice(prefix.length) : null
 }
 
 export function serializeModes(state: ModesState): string {
   return JSON.stringify({ think: state.think, verbose: state.verbose, focus: state.focus, permission: state.permission })
 }
 
-/** Parse stored modes defensively: unknown values fall back to the fresh defaults. */
-export function parseModes(raw: unknown): ModesState {
+/** Parse stored modes defensively: bad fields fall back independently, never break the desk. */
+export function parseModes(raw: string | null | undefined): ModesState {
+  if (!raw) return { ...DEFAULT_MODES }
   let value: unknown = raw
   if (typeof raw === 'string') {
     try {
@@ -187,10 +247,7 @@ export function parseModes(raw: unknown): ModesState {
         : DEFAULT_MODES.think,
     verbose: verbose === 'quiet' || verbose === 'standard' || verbose === 'verbose' ? verbose : DEFAULT_MODES.verbose,
     focus: typeof record.focus === 'boolean' ? record.focus : DEFAULT_MODES.focus,
-    permission:
-      permission === 'plan' || permission === 'build' || permission === 'edit' || permission === 'yolo'
-        ? permission
-        : DEFAULT_MODES.permission
+    permission: migratePermission(permission)
   }
 }
 

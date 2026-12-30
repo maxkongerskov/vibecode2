@@ -42,6 +42,7 @@ export type IconName =
   | 'external'
   | 'at'
   | 'pin'
+  | 'hand'
 
 const PATHS: Record<IconName, ReactNode> = {
   chat: <path d="M3.5 4.5h11A1.5 1.5 0 0 1 16 6v6a1.5 1.5 0 0 1-1.5 1.5H8l-3.5 2.5v-2.5h-1A1.5 1.5 0 0 1 2 12V6a1.5 1.5 0 0 1 1.5-1.5Z" />,
@@ -164,6 +165,7 @@ const PATHS: Record<IconName, ReactNode> = {
   refresh: <path d="M14.5 9a5.5 5.5 0 1 1-1.6-3.9M14.5 3.5v2.8h-2.8" />,
   external: <path d="M7 4H4.5A1.5 1.5 0 0 0 3 5.5v8A1.5 1.5 0 0 0 4.5 15h8a1.5 1.5 0 0 0 1.5-1.5V11M11 3h4v4M15 3l-6.5 6.5" />,
   pin: <path d="M6 2.5h6l-.8 4 2.3 2v1H9.8v4.5L9 15l-.8-1V9.5H4.5v-1l2.3-2L6 2.5Z" />,
+  hand: <path d="M6.3 9.2V4.8a1.1 1.1 0 0 1 2.2 0v3.4M8.5 8.2V3.8a1.1 1.1 0 0 1 2.2 0v4.4M10.7 8.2V4.6a1.1 1.1 0 0 1 2.2 0v4.2M12.9 8.8v-.6a1.1 1.1 0 0 1 2.2 0v2.9c0 2.8-1.8 4.9-4.6 4.9H9.2c-1.4 0-2.4-.5-3.3-1.7L3.7 11a1.1 1.1 0 0 1 1.7-1.4l1 .9" />,
   at: (
     <>
       <circle cx="9" cy="9" r="2.5" />

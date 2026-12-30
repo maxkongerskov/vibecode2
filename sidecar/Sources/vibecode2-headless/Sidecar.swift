@@ -8,7 +8,7 @@ import VibeCode2Protocol
 actor Sidecar {
     static let version = "0.0.1"
     /// The AgentCore revision this sidecar was pinned to when built.
-    static let engineRevision = "a02182d7446a223575af0b75aa5e129dc36f9e5c"
+    static let engineRevision = "1869fa6949de9e5fe1b092c064d4be9e84b7f1fe"
 
     private struct LiveSession: Sendable {
         let id: String
@@ -151,7 +151,7 @@ actor Sidecar {
         case .cancel(let request):
             await handleCancel(request, replyTo: replyTo)
         case .modeSet(let request):
-            handleModeSet(request, replyTo: replyTo)
+            await handleModeSet(request, replyTo: replyTo)
         case .modelSet(let request):
             handleModelSet(request, replyTo: replyTo)
         case .sessionClose(let request):
@@ -298,6 +298,7 @@ actor Sidecar {
         // The dispatch policy wrapper is installed once per process; its owned rules are the
         // desk's own permissions.set list and nothing from the repo's config files.
         await toolPolicy.setRules(rules)
+        await toolPolicy.setPermission(request.permission)
         await toolPolicy.install()
         pluginNames = await PluginTool.install(root: rootURL, policy: toolPolicy)
         session?.engine.pluginTools = pluginNames
@@ -337,7 +338,7 @@ actor Sidecar {
 
     // MARK: - settings for the next turn
 
-    private func handleModeSet(_ request: ProtocolV0.ModeSetRequest, replyTo: Int?) {
+    private func handleModeSet(_ request: ProtocolV0.ModeSetRequest, replyTo: Int?) async {
         guard requireSession(request.sessionId, replyTo: replyTo) != nil else { return }
         guard request.permission != nil || request.effort != nil else {
             sendError(replyTo, .bad_request, "mode.set needs permission, effort, or both")
@@ -345,6 +346,7 @@ actor Sidecar {
         }
         if let permission = request.permission {
             session?.permission = permission
+            await toolPolicy.setPermission(permission)
         }
         if let effort = request.effort {
             session?.effort = effort
@@ -1116,10 +1118,11 @@ actor Sidecar {
                 options: question.options))
             return await desk.waitForAnswer(question.id)
         })
-        // Ask (build) surfaces pending file changes as patch.requested and waits for
-        // patch.decision; plan never reaches review (dispatch refuses mutations);
-        // edit/yolo accept without asking.
+        // Ask surfaces pending file changes as patch.requested and waits for patch.decision;
+        // plan never reaches review (dispatch refuses mutations); approve/auto/full and legacy
+        // edit/yolo accept without per-file patch review (the modern policy layer handles risk).
         let acceptPatches = snapshot.permission == .edit || snapshot.permission == .yolo
+            || snapshot.permission == .approve || snapshot.permission == .auto || snapshot.permission == .full
         let deskForPatches = self.desk
         let patchReviewer = PatchReviewer(review: { previews in
             if acceptPatches || previews.isEmpty { return .acceptAll }
@@ -1180,6 +1183,21 @@ actor Sidecar {
             hasCuaDriver: hasCua,
             profile: capabilities.promptProfile,
             guidance: guidance))
+        let modeGuidance: String = {
+            switch snapshot.permission {
+            case .ask:
+                return "# Permission mode: Ask for approval\nAsk the user before using any tool or the internet. Wait for approval before continuing."
+            case .approve:
+                return "# Permission mode: Approve for me\nRoutine tool calls run automatically; risky actions (credentials, privilege escalation, destructive commands, MCP) ask first."
+            case .auto:
+                return "# Permission mode: Run automatically\nNever ask before tools. Stay inside the workspace; terminal and Python use the configured sandbox."
+            case .full:
+                return "# Permission mode: Full access\nThe user explicitly confirmed Full access; the sandbox is off and every tool runs without approval prompts."
+            default:
+                return ""
+            }
+        }()
+        if !modeGuidance.isEmpty { hostBlocks.append(modeGuidance) }
         if let extraSkills = EngineSkills.extraIndex(
             projectRoot: snapshot.projectRoot,
             worktreeRoot: snapshot.conversation.worktreeRootURL,
@@ -1256,7 +1274,14 @@ actor Sidecar {
     }
 
     private static func agentPermission(_ permission: ProtocolV0.ExecutionMode) -> ExecutionMode {
-        ExecutionMode(rawValue: permission.rawValue) ?? .build
+        switch permission {
+        case .ask: return .build
+        case .approve, .auto, .full: return .full
+        case .plan: return .plan
+        case .build: return .build
+        case .edit: return .edit
+        case .yolo: return .yolo
+        }
     }
 
     private static func modelDescriptor(_ spec: ProtocolV0.ModelSpec, backend: ProtocolV0.BackendConfig) -> ModelDescriptor {

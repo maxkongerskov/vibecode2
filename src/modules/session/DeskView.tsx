@@ -18,6 +18,7 @@ import {
   setVerbose,
   toggleFocus,
   viewOptions,
+  type ModesState,
   type PermissionMode,
   type ThinkEffort,
   type Verbosity
@@ -71,6 +72,10 @@ export interface DeskViewProps {
   modelContext?: Record<string, number>
   /** User compatibility overrides per model id. */
   modelCompatibility?: Record<string, ProviderCompatibility>
+  /** Effective sandbox setting for this chat (Settings or permission menu). */
+  sandbox?: boolean
+  /** Toggle the sandbox from the input-card permission menu (persisted by shell). */
+  onSandboxChange?(enabled: boolean): void
   /** Handed the desk's capabilities inspector so the shell can ask on demand. */
   onCapabilitiesReady?(inspect: () => Promise<EngineReport | null>): void
   /** A rule was added from an approval row (the shell persists the full list). */
@@ -116,6 +121,8 @@ export function DeskView({
   engine,
   modelContext,
   modelCompatibility,
+  sandbox = true,
+  onSandboxChange,
   onCapabilitiesReady,
   onRulesChange,
   onOpenPermissions,
@@ -179,6 +186,9 @@ export function DeskView({
   const modelRef = useRef(modelId)
   const overridesKey = `${JSON.stringify(modelContext ?? {})}\0${JSON.stringify(modelCompatibility ?? {})}`
   const overridesRef = useRef(overridesKey)
+  const sandboxRef = useRef(sandbox)
+  const sandboxBeforeFullRef = useRef(true)
+  const permissionBeforeFullRef = useRef<PermissionMode>('approve')
   const restoreRef = useRef<DeskRestore | undefined>(restore)
   const blockedBrowseRef = useRef(onBrowseVisit)
   blockedBrowseRef.current = onBrowseVisit
@@ -193,12 +203,14 @@ export function DeskView({
     const changedBackend = backendRef.current !== backendKey
     const changedModel = modelRef.current !== modelId
     const changedOverrides = overridesRef.current !== overridesKey
+    const changedSandbox = sandboxRef.current !== sandbox
     modelRef.current = modelId
     backendRef.current = backendKey
     overridesRef.current = overridesKey
+    sandboxRef.current = sandbox
     const pendingRestore = restoreRef.current
     restoreRef.current = undefined
-    if (changedRoot || changedBackend || changedModel || changedOverrides) {
+    if (changedRoot || changedBackend || changedModel || changedOverrides || changedSandbox) {
       // The session moved into/out of its worktree or the user switched provider: reconnect
       // but keep the conversation on screen and the engine's own message history.
       const history = ctrl.getSnapshot().engineHistory
@@ -214,7 +226,8 @@ export function DeskView({
         ...(rules ? { rules } : {}),
         ...(engine ? { engine } : {}),
         ...(modelContext ? { modelContext } : {}),
-        ...(modelCompatibility ? { modelCompatibility } : {})
+        ...(modelCompatibility ? { modelCompatibility } : {}),
+        sandbox
       })
       return
     }
@@ -230,10 +243,11 @@ export function DeskView({
       ...(rules ? { rules } : {}),
       ...(engine ? { engine } : {}),
       ...(modelContext ? { modelContext } : {}),
-      ...(modelCompatibility ? { modelCompatibility } : {})
+      ...(modelCompatibility ? { modelCompatibility } : {}),
+      sandbox
     })
     // Primitives only: callers may rebuild the backend object (and rules array) every render.
-  }, [ctrl, projectRoot, modesKey, backend.kind, backend.baseURL, modelId, resetModes, overridesKey])
+  }, [ctrl, projectRoot, modesKey, backend.kind, backend.baseURL, modelId, resetModes, overridesKey, sandbox])
 
   // Rules edited while the session runs: push permissions.set (never reconnect).
   useEffect(() => {
@@ -375,6 +389,38 @@ export function DeskView({
     }
   }, [activityOpen])
 
+  const changeModes = (next: ModesState): void => {
+    const prev = state.modes.permission
+    if (next.permission !== prev) {
+      if (next.permission === 'full') {
+        if (sandbox !== false) sandboxBeforeFullRef.current = sandbox
+        if (prev !== 'full') permissionBeforeFullRef.current = prev
+        ctrl.updateModes(next)
+        if (sandbox !== false) onSandboxChange?.(false)
+        return
+      }
+      if (prev === 'full') {
+        const restore = sandboxBeforeFullRef.current
+        ctrl.updateModes(next)
+        if (sandbox !== restore) onSandboxChange?.(restore)
+        return
+      }
+    }
+    ctrl.updateModes(next)
+  }
+
+  const changeSandbox = (enabled: boolean): void => {
+    if (enabled) {
+      if (state.modes.permission === 'full') {
+        const restore = permissionBeforeFullRef.current === 'full' ? 'approve' : permissionBeforeFullRef.current
+        ctrl.updateModes(setPermission(state.modes, restore))
+      }
+      onSandboxChange?.(true)
+      return
+    }
+    onSandboxChange?.(false)
+  }
+
   const changeRules = (next: PermissionRule[]): void => {
     void ctrl.setRules(next)
     onRulesChange?.(next)
@@ -459,9 +505,22 @@ export function DeskView({
       void ctrl.restoreCheckpoint()
       return
     }
-    if (name === 'plan' || name === 'build' || name === 'edit' || name === 'yolo') {
-      ctrl.updateModes(setPermission(state.modes, name as PermissionMode))
-      return
+    {
+      const permissionByCommand: Record<string, PermissionMode> = {
+        plan: 'plan',
+        ask: 'ask',
+        approve: 'approve',
+        auto: 'auto',
+        full: 'full',
+        build: 'ask',
+        edit: 'approve',
+        yolo: 'full'
+      }
+      const mapped = permissionByCommand[name]
+      if (mapped) {
+        changeModes(setPermission(state.modes, mapped))
+        return
+      }
     }
     if (name === 'focus') {
       ctrl.updateModes(toggleFocus(state.modes))
@@ -768,7 +827,9 @@ export function DeskView({
               void ctrl.stop()
             }}
             modes={state.modes}
-            onModesChange={(next) => ctrl.updateModes(next)}
+            onModesChange={changeModes}
+            sandbox={sandbox}
+            {...(onSandboxChange ? { onSandboxChange: changeSandbox } : {})}
             capability={capability}
             models={state.models}
             activeModelId={state.activeModelId}

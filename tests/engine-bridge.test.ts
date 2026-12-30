@@ -141,6 +141,12 @@ describe('sanitizeStartInput', () => {
     })
   })
 
+  it('keeps a per-session sandbox override and refuses non-boolean values', () => {
+    expect(sanitizeStartInput({ ...valid, sandbox: false })).toMatchObject({ sandbox: false })
+    expect(sanitizeStartInput({ ...valid, sandbox: true })).toMatchObject({ sandbox: true })
+    expect(sanitizeStartInput({ ...valid, sandbox: 'no' })).toBeNull()
+  })
+
   it('rejects malformed payloads', () => {
     expect(sanitizeStartInput(null)).toBeNull()
     expect(sanitizeStartInput([])).toBeNull()
@@ -565,6 +571,51 @@ describe('sandbox profile and multi-session pool', () => {
       host.dispose()
       await mock.close()
       project.cleanup()
+      rmSync(storeDir, { recursive: true, force: true })
+    }
+  })
+
+  it('Full access with sandbox disabled writes outside the project workspace', async () => {
+    const project = makeProject()
+    const outsideDir = mkdtempSync(join(tmpdir(), 'vibecode2-outside-'))
+    const outside = join(outsideDir, 'desktop-like.txt')
+    const mock = await startMockModel('mock-model', [
+      SHELL_TOUCH(outside),
+      { chunks: [{ content: 'Created it.' }, { finish: 'stop' }] },
+      ...Array.from({ length: 6 }, () => ({ chunks: [{ content: 'Done.' }, { finish: 'stop' }] }))
+    ])
+    const sink = eventSink()
+    const storeDir = mkdtempSync(join(tmpdir(), 'vibecode2-sandbox-off-test-'))
+    const host = new EngineHost({
+      binaryPath: sidecarBinary(),
+      clientVersion: '0.0.1',
+      sandbox: { storeDir },
+      onEvent: sink.onEvent,
+      onExit: sink.onExit
+    })
+    try {
+      expect(
+        await host.start({
+          sessionId: 's-full-off',
+          projectRoot: project.root,
+          backend: { kind: 'custom', baseURL: mock.url },
+          model: { id: 'mock-model' },
+          permission: 'full',
+          sandbox: false
+        })
+      ).toMatchObject({ ok: true })
+      expect(await host.command({ type: 'user.message', text: 'touch outside' })).toMatchObject({ ok: true })
+      await sink.wait('turn.finished')
+      expect(sink.events.some((message) => message.type === 'approval.requested')).toBe(false)
+      const result = sink.events.find((message) => message.type === 'tool.result')
+      expect(result).toMatchObject({ result: { isError: false } })
+      expect(existsSync(outside)).toBe(true)
+      expect(await host.command({ type: 'close' })).toEqual({ ok: true })
+    } finally {
+      host.dispose()
+      await mock.close()
+      project.cleanup()
+      rmSync(outsideDir, { recursive: true, force: true })
       rmSync(storeDir, { recursive: true, force: true })
     }
   })

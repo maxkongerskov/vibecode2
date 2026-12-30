@@ -73,6 +73,8 @@ export interface DeskStartInput {
   backend: BackendConfig
   model: ModelSpec
   permission: ExecutionMode
+  /** Per-session sandbox override; undefined uses the workspace setting. */
+  sandbox?: boolean
   effort?: ThinkingEffort
   /** Permission rules for this project (permissions.json grammar). */
   rules?: PermissionRule[]

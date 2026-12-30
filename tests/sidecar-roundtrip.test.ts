@@ -26,7 +26,7 @@ import {
 
 const SESSION = 'session-1'
 
-type Permission = 'plan' | 'build' | 'edit' | 'yolo'
+type Permission = 'plan' | 'build' | 'edit' | 'yolo' | 'ask' | 'approve' | 'auto' | 'full'
 
 interface Scenario {
   client: SidecarClient
@@ -3163,6 +3163,107 @@ describe('safe-point resume', () => {
       const journal = readFileSync(file, 'utf8')
       expect(journal).toContain('"event":"turn.resumed"')
     } finally {
+      await scenario.finish()
+    }
+  })
+})
+
+
+describe('Unsloth-style permission modes', () => {
+  it('Ask for approval asks before read tools as well as shell', async () => {
+    const script: MockReply[] = [
+      { chunks: [{ toolCall: { id: 'r1', name: 'read_file', arguments: JSON.stringify({ path: 'hello.txt' }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Read it.' }, { finish: 'stop' }] }
+    ]
+    const scenario = await startScenario(script, 'ask')
+    try {
+      const { client } = scenario
+      client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'Read hello.txt' })
+      await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 3)
+      const approval = await client.next((m) => m.type === 'approval.requested')
+      expect(JSON.stringify(approval)).toContain('read_file')
+      const before = client.transcript.filter((m) => m.type === 'tool.result')
+      expect(before).toHaveLength(0)
+      const approvalId = (approval as Extract<ServerMessage, { type: 'approval.requested' }>).id
+      client.send({ type: 'approval.decision', id: 4, sessionId: SESSION, requestId: approvalId, decision: 'once' })
+      expect(await client.next((m) => m.type === 'turn.finished')).toMatchObject({ reason: 'stop' })
+      const result = client.transcript.find((m) => m.type === 'tool.result')
+      expect(JSON.stringify(result)).toContain('hello from the fixture project')
+      await closeSession(client, 5)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('Approve for me runs routine tools and asks for risky credential reads', async () => {
+    const routine: MockReply[] = [
+      { chunks: [{ toolCall: { id: 'r1', name: 'read_file', arguments: JSON.stringify({ path: 'hello.txt' }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Done.' }, { finish: 'stop' }] }
+    ]
+    const first = await startScenario(routine, 'approve')
+    try {
+      await runTurn(first.client, 3, 'Read hello')
+      expect(first.client.transcript.some((m) => m.type === 'approval.requested')).toBe(false)
+      expect(JSON.stringify(first.client.transcript.find((m) => m.type === 'tool.result'))).toContain('hello from the fixture project')
+      await closeSession(first.client, 4)
+    } finally {
+      await first.finish()
+    }
+    const risky: MockReply[] = [
+      { chunks: [{ toolCall: { id: 'r2', name: 'read_file', arguments: JSON.stringify({ path: '.ssh/id_rsa' }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Blocked.' }, { finish: 'stop' }] }
+    ]
+    const second = await startScenario(risky, 'approve')
+    try {
+      const { client } = second
+      client.send({ type: 'user.message', id: 3, sessionId: SESSION, text: 'Read my key' })
+      await client.next((m) => m.type === 'turn.accepted' && m.replyTo === 3)
+      const approval = await client.next((m) => m.type === 'approval.requested')
+      expect(JSON.stringify(approval)).toContain('credentials')
+      const approvalId = (approval as Extract<ServerMessage, { type: 'approval.requested' }>).id
+      client.send({ type: 'approval.decision', id: 4, sessionId: SESSION, requestId: approvalId, decision: 'deny' })
+      await client.next((m) => m.type === 'turn.finished')
+      expect(JSON.stringify(client.transcript.find((m) => m.type === 'tool.result'))).toContain('User denied')
+      await closeSession(client, 5)
+    } finally {
+      await second.finish()
+    }
+  })
+
+  it('Run automatically never asks for routine shell commands', async () => {
+    const script: MockReply[] = [
+      { chunks: [{ toolCall: { id: 's1', name: 'run_shell', arguments: JSON.stringify({ command: 'touch AUTO_OK' }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Ran it.' }, { finish: 'stop' }] }
+    ]
+    const scenario = await startScenario(script, 'auto')
+    try {
+      await runTurn(scenario.client, 3, 'Touch AUTO_OK')
+      expect(scenario.client.transcript.some((m) => m.type === 'approval.requested')).toBe(false)
+      expect(JSON.stringify(scenario.client.transcript.find((m) => m.type === 'tool.result'))).toContain('exit 0')
+      expect(existsSync(join(scenario.projectRoot, 'AUTO_OK'))).toBe(true)
+      await closeSession(scenario.client, 4)
+    } finally {
+      await scenario.finish()
+    }
+  })
+
+  it('Full access allows writes outside the project workspace', async () => {
+    const outside = join(tmpdir(), `vc2-full-access-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`)
+    const script: MockReply[] = [
+      { chunks: [{ toolCall: { id: 'w1', name: 'write_file', arguments: JSON.stringify({ path: outside, content: 'full access works' }) } }, { finish: 'tool_calls' }] },
+      { chunks: [{ content: 'Wrote it.' }, { finish: 'stop' }] },
+      ...Array.from({ length: 6 }, () => ({ chunks: [{ content: 'Done.' }, { finish: 'stop' }] })),
+    ]
+    const scenario = await startScenario(script, 'full')
+    try {
+      await runTurn(scenario.client, 3, 'Write outside')
+      const result = scenario.client.transcript.find((m) => m.type === 'tool.result')
+      expect(JSON.stringify(result)).not.toContain('"isError":true')
+      expect(existsSync(outside)).toBe(true)
+      expect(readFileSync(outside, 'utf8')).toBe('full access works')
+      await closeSession(scenario.client, 4)
+    } finally {
+      rmSync(outside, { force: true })
       await scenario.finish()
     }
   })

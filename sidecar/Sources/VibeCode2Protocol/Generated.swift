@@ -30,6 +30,10 @@ public enum ProtocolV0 {
         case build = "build"
         case edit = "edit"
         case yolo = "yolo"
+        case ask = "ask"
+        case approve = "approve"
+        case auto = "auto"
+        case full = "full"
     }
 
     public enum ApprovalDecision: String, Codable, Sendable, Equatable, CaseIterable {

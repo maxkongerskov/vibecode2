@@ -8,6 +8,7 @@ import type { PermissionRule } from '@modules/protocol'
 import type { ContextView } from '@modules/instrument'
 import { ContextButton } from './ContextButton'
 import { PermissionsMenu } from './PermissionsMenu'
+import { PermissionMenu } from './PermissionMenu'
 import { JobsButton, type BackgroundJobView } from './JobsButton'
 import {
   BUILTIN_COMMANDS,
@@ -20,13 +21,10 @@ import {
 } from './commands'
 import { applyMention, matchingFiles, mentionQuery } from './mentions'
 import {
-  PERMISSION_OPTIONS,
   THINK_CHIP_VALUES,
   THINK_LABELS,
   VERBOSE_OPTIONS,
   effortForModel,
-  permissionLabel,
-  setPermission,
   setThink,
   setVerbose,
   thinkOptionValues,
@@ -91,6 +89,9 @@ export interface ComposerProps {
   onTestConnection?(): void
   /** Session worktree chip (Phase 6): clicking it opens the review sheet. */
   worktree?: ComposerWorktree | null
+  /** Input-card permission menu (Unsloth-style). */
+  sandbox?: boolean
+  onSandboxChange?(enabled: boolean): void
   /** Permission-rules chip (Phase 7): basic popover; count from the store. */
   ruleCount?: number
   rules?: PermissionRule[]
@@ -165,6 +166,8 @@ export function Composer({
   connection = null,
   onTestConnection,
   worktree = null,
+  sandbox = true,
+  onSandboxChange,
   ruleCount = 0,
   rules = [],
   onRulesChange,
@@ -357,14 +360,6 @@ export function Composer({
     selected: option.value === modes.verbose,
     onSelect: () => onModesChange(setVerbose(modes, option.value))
   }))
-  const permissionItems: ChipItem[] = PERMISSION_OPTIONS.map((option) => ({
-    id: option.value,
-    label: option.label,
-    description: option.description,
-    selected: option.value === modes.permission,
-    onSelect: () => onModesChange(setPermission(modes, option.value))
-  }))
-
   const attachAffordance: IconName = 'paperclip'
 
   const readImageFile = (file: File): void => {
@@ -636,14 +631,11 @@ export function Composer({
           {context ? (
             <ContextButton view={context} compacting={contextCompacting} onCompact={onCompactContext} />
           ) : null}
-          <Chip
-            label="Permission"
-            value={permissionLabel(modes.permission)}
-            items={permissionItems}
-            menuTitle="What the agent may do without asking"
-            ariaLabel="Permission"
-            up
-            tone={modes.permission === 'yolo' ? 'warn' : 'default'}
+          <PermissionMenu
+            modes={modes}
+            onModesChange={onModesChange}
+            sandbox={sandbox}
+            {...(onSandboxChange ? { onSandboxChange } : {})}
           />
         </div>
       </div>

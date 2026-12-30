@@ -391,7 +391,7 @@ describe('WorkspaceController', () => {
     const blocks = textBlocks('Fix the parser bug', 'Fixed it.')
     controller.noteDeskState(id, {
       transcript: { ...emptyTranscript(), blocks },
-      modes: { think: 'high', verbose: 'verbose', focus: false, permission: 'build' },
+      modes: { think: 'high', verbose: 'verbose', focus: false, permission: 'ask' },
       backend: { kind: 'ollama' },
       activeModelId: 'qwen3-8b',
       status: 'ready'

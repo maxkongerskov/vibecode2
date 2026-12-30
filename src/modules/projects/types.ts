@@ -18,7 +18,7 @@ import type {
 
 export const WORKSPACE_MODES_THINK = ['off', 'low', 'medium', 'high', 'max'] as const
 export const WORKSPACE_MODES_VERBOSE = ['quiet', 'standard', 'verbose'] as const
-export const WORKSPACE_MODES_PERMISSION = ['plan', 'build', 'edit', 'yolo'] as const
+export const WORKSPACE_MODES_PERMISSION = ['plan', 'build', 'edit', 'yolo', 'ask', 'approve', 'auto', 'full'] as const
 
 /** The composer's four modes as the store keeps them (structural copy of ModesState). */
 export interface WorkspaceModes {
