@@ -10,7 +10,7 @@
 import Foundation
 import PackageDescription
 
-let pinnedAgentCoreRevision = "c59d46d846b52271e5ba7e0f1807fbf4e845154e"
+let pinnedAgentCoreRevision = "61aea75d57d655aae5220e3ee04a86b27fc7aac5"
 
 let agentCore: Package.Dependency = {
     if let local = ProcessInfo.processInfo.environment["VIBECODE2_AGENTCORE_PATH"], !local.isEmpty {

@@ -64,7 +64,7 @@ Started: 2026-12-30. Last full gate pass: 2026-12-30.
 ## Half-solutions remediation (2026-12-30)
 
 - Audit: `docs/research/HALF-SOLUTIONS-AUDIT.md` (9 findings; remediation status appended).
-- AgentCore pinned at `c59d46d846b52271e5ba7e0f1807fbf4e845154e` (`agentcore-safe-points`):
+- AgentCore pinned at `61aea75d57d655aae5220e3ee04a86b27fc7aac5` (`agentcore-safe-points`):
   explicit cancellation attribution + host-assigned checkpoint turn IDs; `swift test`
   **1831/1831**.
 - Fixed: cancellation attribution, message-aware rewind + pre-restore backup + shell

@@ -2,6 +2,7 @@
 // (exposed as `window.vibe.engine` in preload); every payload is validated here before
 // it reaches the sidecar, and every protocol event is forwarded back in order, tagged
 // with the chat key whose sidecar produced it.
+import { resolve } from 'node:path'
 import { ipcMain, type BrowserWindow } from 'electron'
 import { isCloudBackendKind, type BackendKind, type EngineSettings, type MCPServerSpec } from '@modules/protocol'
 import {
@@ -12,7 +13,10 @@ import {
   sanitizeStartInput,
   type EngineCommand
 } from '@modules/engine-bridge'
+import { prepareWorktreeDependencies } from '@modules/projects'
 import type { ApiKeyStore } from './api-keys'
+
+const resolveCheckoutPath = (path: string): string => resolve(path)
 
 export type { ApiKeyStore }
 
@@ -145,6 +149,9 @@ export function registerEngineIpc(options: EngineIpcOptions): EngineIpc {
     if (!input) return { ok: false, code: 'bad_request', message: 'invalid session.start input' }
     if (options.mockEndpoint && input.backend.baseURL !== options.mockEndpoint()) return refuseCloud()
     if (cloudDenied(input.backend.kind)) return refuseCloud()
+    if (input.mainCheckout && resolveCheckoutPath(input.mainCheckout) !== resolveCheckoutPath(input.projectRoot)) {
+      await prepareWorktreeDependencies(input.mainCheckout, input.projectRoot)
+    }
     const apiKey = keyFor(input.backend.kind)
     const chatKey = input.chatKey ?? DEFAULT_CHAT_KEY
     const engine = await withEngineAuth(input.engine)

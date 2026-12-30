@@ -8,7 +8,7 @@ import VibeCode2Protocol
 actor Sidecar {
     static let version = "0.0.1"
     /// The AgentCore revision this sidecar was pinned to when built.
-    static let engineRevision = "c59d46d846b52271e5ba7e0f1807fbf4e845154e"
+    static let engineRevision = "61aea75d57d655aae5220e3ee04a86b27fc7aac5"
 
     private struct LiveSession: Sendable {
         let id: String
@@ -1392,6 +1392,11 @@ actor Sidecar {
         await ToolRegistry.shared.registerBuiltins()
 
         var config = prepared.config
+        if capabilities.contextWindow <= 16_384 {
+            // Names only: small-context models need their system budget for tool schemas.
+            config.skillIndexMaxEntries = 40
+            config.skillIndexMaxDescriptionChars = 0
+        }
         // AgentCore's implicit BuildGuard launches project commands directly.
         // Desk checks must go through the registered tools (approval, explicit
         // rules and sandbox). The ledger and bounded verification nudges remain on.
@@ -1438,10 +1443,29 @@ actor Sidecar {
         if ProcessInfo.processInfo.environment["VIBECODE2_SESSION_SANDBOX"] == "1" {
             hostBlocks.append("# Sandbox write fence\nFilesystem writes are limited to the current workspace folder and app temp/state paths. If the user asks to create or change files outside the workspace (for example Desktop or Documents), do not attempt the command and pretend it worked: tell them the sandbox blocks it and they can switch Permission to Full access or bind that folder as a project.")
         }
+        let protectedCheckout = ProcessInfo.processInfo.environment["VIBECODE2_PROTECTED_CHECKOUT"] ?? ""
+        let workspacePath = snapshot.projectRoot.standardizedFileURL.path
+        if !protectedCheckout.isEmpty,
+           URL(fileURLWithPath: protectedCheckout).standardizedFileURL.path != workspacePath {
+            let linked = ["node_modules", ".venv", "venv"].filter {
+                FileManager.default.fileExists(atPath: snapshot.projectRoot.appendingPathComponent($0).path)
+            }
+            let lines = [
+                "# Workspace context",
+                "- You are working in an isolated git worktree: \(workspacePath)",
+                "- Main checkout: \(protectedCheckout)",
+                linked.isEmpty
+                    ? "- Shared dependency directories are not linked in this worktree yet."
+                    : "- Shared dependency directories linked from the main checkout: \(linked.joined(separator: ", "))",
+                "- Missing gitignored dependencies are an environment fact, not a repository defect. For read-only audits or verification, the main checkout may be used when it has the dependencies; do not edit files in the main checkout from a worktree session."
+            ]
+            hostBlocks.append(lines.joined(separator: "\n"))
+        }
         if let extraSkills = EngineSkills.extraIndex(
             projectRoot: snapshot.projectRoot,
             worktreeRoot: snapshot.conversation.worktreeRootURL,
-            includeCua: hasCua) {
+            includeCua: hasCua,
+            compact: capabilities.contextWindow <= 16_384) {
             hostBlocks.append(extraSkills)
         }
         config.hostSystemPrompt = hostBlocks.joined(separator: "\n\n")

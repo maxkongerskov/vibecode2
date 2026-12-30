@@ -889,7 +889,7 @@ Use this when the user asks you to operate or automate a real Mac app through cu
 
     /// Skills VibeCode2 knows about that AgentCore's own prompt index will not discover
     /// (plugins, real-home user skills, built-in cua-driver). Injected into the prompt.
-    static func extraIndex(projectRoot: URL, worktreeRoot: URL? = nil, includeCua: Bool = true) -> String? {
+    static func extraIndex(projectRoot: URL, worktreeRoot: URL? = nil, includeCua: Bool = true, compact: Bool = false) -> String? {
         let visible = Set(SkillDiscovery.discover(
             projectRoot: projectRoot,
             worktreeRoot: worktreeRoot,
@@ -900,6 +900,17 @@ Use this when the user asks you to operate or automate a real Mac app through cu
             .filter { $0.isModelInvocable && !visible.contains($0.name.lowercased()) }
             .filter { includeCua || $0.name.lowercased() != "cua-driver" }
         guard !extras.isEmpty else { return nil }
+        if compact {
+            // Small-context models must spend their budget on tool schemas and task
+            // context, not a long skill catalogue. Names still load via load_skill.
+            var lines = [
+                "# Available VibeCode2 skills",
+                "Call `load_skill` with an exact name before using it.",
+                ""
+            ]
+            for skill in extras.prefix(40) { lines.append("- `\(skill.name)`") }
+            return lines.joined(separator: "\n")
+        }
         var lines = [
             "# Available VibeCode2 skills",
             "These skills are installed in VibeCode2. Call `load_skill` with the exact name to load full instructions before using them. Do not invent names that are not listed.",

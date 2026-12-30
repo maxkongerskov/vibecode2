@@ -91,6 +91,7 @@ export {
   inspectProject,
   isInside,
   mergeWorktree,
+  prepareWorktreeDependencies,
   reviewWorktree,
   revertWorktreeFile,
   worktreeBranch,

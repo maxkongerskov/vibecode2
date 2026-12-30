@@ -747,6 +747,25 @@ describe('round-trip: TS client ↔ Swift sidecar ↔ mock backend', () => {
     }
   })
 
+  it('tells the model when it is in a worktree and where the main checkout lives', async () => {
+    const scenario = await startScenario(
+      [{ chunks: [{ content: 'Ready.' }, { finish: 'stop' }] }],
+      'build',
+      undefined,
+      { extraEnv: { VIBECODE2_PROTECTED_CHECKOUT: '/tmp/vibe-main-checkout' } }
+    )
+    try {
+      await runTurn(scenario.client, 3, 'Where are we?')
+      const body = requestBodyText(scenario.mock, 0)
+      expect(body).toContain('# Workspace context')
+      expect(body).toContain('isolated git worktree')
+      expect(body).toContain('/tmp/vibe-main-checkout')
+      expect(body).toContain('Missing gitignored dependencies are an environment fact')
+    } finally {
+      await scenario.finish()
+    }
+  })
+
   it('streams tool lifecycle for a tool call turn (list_directory)', async () => {
     const scenario = await startScenario([
       {

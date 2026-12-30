@@ -4,10 +4,10 @@
 // no interpolation — and every path handed to git is checked to live under the store's
 // worktrees root, so a stale or forged record can never make main remove anything else.
 import { execFile } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { WorktreeActionResult, WorktreeFileChange, WorktreeReview } from './types'
 
 const GIT_TIMEOUT_MS = 20_000
@@ -137,6 +137,45 @@ export interface CreateWorktreeResult {
  * Branch a session's worktree off the project's current HEAD:
  *   git worktree add -b vibecode2/<session> <dir> <base>
  */
+const SHARED_DEPENDENCY_DIRS = ['node_modules', '.venv', 'venv'] as const
+
+/**
+ * Make a fresh worktree runnable without asking the human or model to diagnose
+ * ignored dependencies. Link dependency directories that the main checkout
+ * already owns and git ignores in the worktree; never fail worktree creation
+ * because a link could not be made.
+ */
+export async function prepareWorktreeDependencies(mainCheckout: string, dir: string): Promise<string[]> {
+  if (resolve(mainCheckout) === resolve(dir) || !existsSync(dir)) return []
+  const linked: string[] = []
+  for (const name of SHARED_DEPENDENCY_DIRS) {
+    const source = join(mainCheckout, name)
+    const target = join(dir, name)
+    if (existsSync(target) || !existsSync(source)) continue
+    try {
+      if (!statSync(source).isDirectory()) continue
+      const ignored = await runGit(dir, ['check-ignore', '-q', `${name}/`])
+      if (!ignored.ok) continue
+      symlinkSync(source, target, 'dir')
+      // A directory pattern like `node_modules/` does not match a symlink; tell this
+      // worktree's local exclude file so the linked dependency never enters review/diff.
+      const exclude = await runGit(dir, ['rev-parse', '--git-path', 'info/exclude'])
+      if (exclude.ok) {
+        const excludeFile = resolve(dir, exclude.stdout.trim())
+        const existing = existsSync(excludeFile) ? readFileSync(excludeFile, 'utf8') : ''
+        if (!existing.split(/\r?\n/).some((line) => line.trim() === name)) {
+          mkdirSync(dirname(excludeFile), { recursive: true })
+          appendFileSync(excludeFile, `${existing && !existing.endsWith('\n') ? '\n' : ''}${name}\n`)
+        }
+      }
+      linked.push(name)
+    } catch {
+      // Best effort: an uncopyable dependency directory must not block the worktree.
+    }
+  }
+  return linked
+}
+
 export async function createWorktree(input: CreateWorktreeInput): Promise<CreateWorktreeResult> {
   if (!isInside(input.worktreesRoot, input.dir)) return { ok: false, error: 'Worktree path is outside the store.' }
   if (!input.branch.startsWith(BRANCH_PREFIX)) return { ok: false, error: 'Worktree branch must start with vibecode2/.' }
@@ -157,6 +196,7 @@ export async function createWorktree(input: CreateWorktreeInput): Promise<Create
   mkdirSync(join(input.dir, '..'), { recursive: true })
   const added = await runGit(input.gitRoot, ['worktree', 'add', '-b', input.branch, input.dir, startPoint])
   if (!added.ok) return { ok: false, error: `Could not create the worktree — ${detail(added)}` }
+  await prepareWorktreeDependencies(input.gitRoot, input.dir)
   const resolvedBase = await runGit(input.dir, ['rev-parse', '--abbrev-ref', 'HEAD'])
   const baseName = base ?? (resolvedBase.ok ? resolvedBase.stdout.trim() : startPoint)
   return { ok: true, base: baseName || startPoint }

@@ -2,7 +2,7 @@
 // Markdown export and the git worktree operations (against real scratch repositories).
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -16,6 +16,7 @@ import {
   isBackendKind,
   isInside,
   mergeWorktree,
+  prepareWorktreeDependencies,
   renderConversationMarkdown,
   reviewWorktree,
   sanitizeApiKeysFile,
@@ -478,6 +479,25 @@ describe('git worktrees', () => {
     expect(git(repo, ['branch', '--list', branch]).trim()).toBe('')
     expect(git(repo, ['log', '-1', '--format=%s']).trim()).toBe('Merge VibeCode2 session: s-1')
     expect((await reviewWorktree(handle)).ok).toBe(false)
+  })
+
+  it('links ignored dependency directories from the main checkout into a worktree', async () => {
+    const repo = makeRepo()
+    mkdirSync(join(repo, 'node_modules', 'fixture-pkg'), { recursive: true })
+    writeFileSync(join(repo, 'node_modules', 'fixture-pkg', 'index.js'), 'module.exports = 1\n')
+    writeFileSync(join(repo, '.gitignore'), 'node_modules/\n')
+    git(repo, ['add', '.gitignore'])
+    git(repo, ['commit', '-q', '-m', 'ignore deps'])
+    const worktreesRoot = join(scratch('vc2-store-'), 'worktrees')
+    const dir = worktreeDir(worktreesRoot, 'p-1', 's-deps')
+    const branch = worktreeBranch('s-deps')
+    expect(await prepareWorktreeDependencies(repo, dir)).toEqual([])
+    const created = await createWorktree({ gitRoot: repo, dir, branch, worktreesRoot })
+    expect(created.ok).toBe(true)
+    expect(lstatSync(join(dir, 'node_modules')).isSymbolicLink()).toBe(true)
+    expect(readFileSync(join(dir, 'node_modules', 'fixture-pkg', 'index.js'), 'utf8')).toBe('module.exports = 1\n')
+    expect(git(dir, ['status', '--porcelain']).trim()).toBe('')
+    expect(await prepareWorktreeDependencies(repo, dir)).toEqual([])
   })
 
   it('keeps sidecar checkpoint state out of the review and the merge', async () => {

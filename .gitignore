@@ -19,3 +19,8 @@ build/
 sidecar/.build/
 sidecar/.swiftpm/
 .DS_Store
+
+# Engine bookkeeping inside a bound project
+.vibecoder/checkpoints/
+.vibecoder/jobs/
+.vibecoder/turns/
