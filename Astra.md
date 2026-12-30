@@ -924,3 +924,114 @@ I would consider **8.5/10 a realistic next engineering target**.
 These are subjective engineering scores based on inspecting AgentCore revision `599063a`, [Codex's architecture](https://openai.com/index/unrolling-the-codex-agent-loop/) and [Claude Code's documented behavior](https://code.claude.com/docs/en/how-claude-code-works). Claude Code's internal implementation is proprietary, and no controlled three-way benchmark has established these rankings.
 
 Source session: `ses_d3c1e7117ffe2FfbiCJjLM0qAd` (Astra), inspected AgentCore revision `599063a`.
+
+## What to do to get AgentCore to 9/10 today (msg 360)
+
+**Question:** "What to do to get it to 9/10 today?"
+
+**I would dedicate today entirely to AgentCore reliability.** The architecture is already strong enough to pursue a 9/10. The biggest remaining opportunity is making the engine dependable even when the underlying model makes mistakes.
+
+I found a concrete reason why I wouldn't award it 9/10 yet.
+
+## 1. Fix the five failures I just reproduced
+
+I compiled and tested your latest AgentCore revision, `b26a0a8`, independently of VibeCode2, using scripted model responses and real filesystem operations.
+
+I deliberately had the agent implement addition using subtraction. An independent test confirmed that the implementation failed.
+
+| Scenario | AgentCore's final response |
+|---|---|
+| Read an unrelated file after editing | 🔴 All tests passed |
+| Read a file before editing in the same tool batch | 🔴 All tests passed |
+| Failed read followed by a directory listing | 🔴 All tests passed |
+| Model ignored both verification reminders | 🔴 All tests passed |
+| Restarted the engine after writing the file | 🔴 All tests passed |
+
+These are deliberately constructed failure scenarios. They demonstrate weaknesses in the engine's safeguards; their frequency with real models remains unknown.
+
+**[Download the reproducible test suite and results](</private/var/folders/d0/8rwktxv56vq3dtxj_m53mml40000gn/T/opencode/agentcore-check.jXn1Eg/agentcore-verification-b26a0a8.zip>)**
+
+## 2. Today's engineering priorities
+
+| Priority | Engineering task | Acceptance criteria |
+|---|---|---|
+| **P0** | Evidence-based completion | Zero unsupported success claims across the five reproduced cases |
+| **P0** | Persistent execution state | Restart preserves outstanding verification requirements |
+| **P0** | Verification invalidation | Every subsequent edit invalidates outdated verification |
+| **P1** | Automatic verification | Engine selects and runs appropriate permitted checks independently |
+| **P1** | Interruption recovery | 30 forced interruptions, zero duplicate mutations or unintended approvals |
+| **P1** | Context accounting | Accurate provider-specific token budgets and preserved state across compaction |
+| **P2** | Real-model qualification | Independently graded, repeatable coding benchmarks |
+
+## 3. The most important architectural change
+
+Introduce a structured record of verification inside AgentCore.
+
+```swift
+struct VerificationEvidence {
+    let toolCallID: String
+    let affectedFiles: [String]
+    let revision: Int
+    let checkType: CheckType
+    let passed: Bool
+    let timestamp: Date
+}
+
+enum CompletionStatus {
+    case verified
+    case partiallyVerified
+    case unverified
+    case failed
+    case interrupted
+    case blocked
+}
+```
+
+The engine should distinguish between:
+
+- A file was written.
+- The edited file was inspected.
+- The project compiled.
+- The relevant tests passed.
+- The requested task was completed.
+
+Each represents a different level of evidence.
+
+If a model claims that tests passed without supporting evidence, AgentCore should attempt an authorized verification or produce an accurate, unverified completion report.
+
+This is particularly valuable for your model-independent architecture. Every supported model benefits from the same safeguards.
+
+## 4. Where I would expect the score to move
+
+These are engineering targets, subject to successful implementation and testing.
+
+| Milestone | Projected score |
+|---|---:|
+| Current AgentCore | **7.5/10** |
+| Evidence-backed completion | **8.0/10** |
+| Durable verification and interruption recovery | **8.4/10** |
+| Calibrated context management and automatic verification | **8.7/10** |
+| Demonstrated multi-model reliability and long-horizon performance | **9.0/10** |
+
+## 5. What earns the final 9/10
+
+Run the previously proposed qualification:
+
+- **5 substantially different models**
+- **20 realistic coding tasks**
+- **3 repetitions per task**
+- **300 independently graded attempts**
+
+Measure completion accuracy, false success claims, recovery, unnecessary tool calls, context loss and execution efficiency.
+
+For competitive parity with Claude Code and Codex, we would additionally need comparable head-to-head evidence.
+
+---
+
+**My recommendation:** Aim for **8.5/10 today**, with the engineering foundations required for 9/10 in place. Award the remaining points when the results justify them.
+
+Keep Swift AgentCore, preserve local-first execution, maintain explicit cloud opt-in and retain existing permission boundaries. Spend the development budget on execution correctness and qualification.
+
+I performed these tests in an isolated copy. No repository source files were modified, and no paid inference was used.
+
+Source session: `ses_d3c1e7117ffe2FfbiCJjLM0qAd` (Astra), tested AgentCore revision `b26a0a8`.
