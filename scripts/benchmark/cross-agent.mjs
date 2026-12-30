@@ -100,6 +100,15 @@ if (agents.includes('claude') && !claudeBin) {
   fail('Claude Code CLI not found; install claude or set VIBECODE2_CLAUDE_BIN')
 }
 
+function safeRemove(path) {
+  try {
+    rmSync(path, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 })
+  } catch {
+    // A just-exited external CLI (Codex/Claude) can still be flushing SQLite
+    // logs in its isolated home; never fail the whole benchmark on temp cleanup.
+  }
+}
+
 function prepareRoot(task) {
   const root = mkdtempSync(join(tmpdir(), `vc2-cross-${task.id}-`))
   for (const [path, content] of Object.entries(task.files ?? {})) {
@@ -312,8 +321,8 @@ async function runVibecode2Task(task, index) {
     client?.kill()
   }
   if (!keep) {
-    rmSync(root, { recursive: true, force: true })
-    rmSync(engineHome, { recursive: true, force: true })
+    safeRemove(root)
+    safeRemove(engineHome)
   }
   return {
     agent: 'vibecode2',
@@ -434,8 +443,8 @@ async function runOpencodeTask(task, index) {
   }
   if (!ok && !detail) detail = 'verification failed'
   if (!keep) {
-    rmSync(root, { recursive: true, force: true })
-    rmSync(home, { recursive: true, force: true })
+    safeRemove(root)
+    safeRemove(home)
   }
   return {
     agent: 'opencode',
@@ -547,8 +556,8 @@ async function runExternalAgentTask(agent, task, index) {
   }
   if (!ok && !detail) detail = 'verification failed'
   if (!keep) {
-    rmSync(root, { recursive: true, force: true })
-    rmSync(home, { recursive: true, force: true })
+    safeRemove(root)
+    safeRemove(home)
   }
   return {
     agent,

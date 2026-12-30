@@ -15,7 +15,7 @@ Family guidance is added conservatively by `ModelCapabilityProfile.guidance`. To
 
 ## Live validation result (2026-12-30)
 
-Run on the reachable local Unsloth Studio endpoint (`http://127.0.0.1:8888/v1`) with
+Run (baseline arm before the `read_file` trailing-newline fix; kept as `qwen3.5-4b-q4-prefix`) on the reachable local Unsloth Studio endpoint (`http://127.0.0.1:8888/v1`) with
 `unsloth/Qwen3.5-4B-MTP-GGUF` (UD-Q4_K_XL, snapshot
 `86835bf9949e4d14d6860f7910b1340ad4f271a9`, context 32768, 20 natural tasks × 3 repeats,
 VibeCode2 only):
@@ -28,6 +28,6 @@ VibeCode2 only):
   changing prompt folklore).
 
 Artifacts: `docs/evidence/prompt-ab-latest.json`, `docs/evidence/prompt-ab-latest.md`,
-`benchmarks/results/qualification/qwen3.5-4b-q4/`, and
+`benchmarks/results/qualification/qwen3.5-4b-q4-prefix/`, and
 `benchmarks/results/qualification/qwen3.5-4b-prompt-without/`.
 

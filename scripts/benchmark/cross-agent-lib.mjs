@@ -187,17 +187,22 @@ export function codexArgs({ config, task }) {
 
 export function claudeArgs({ config, task }) {
   const mode = task.permission === 'plan' ? 'plan' : task.permission === 'build' || task.approvalPolicy === 'deny' ? 'default' : 'acceptEdits'
-  return [
+  const args = [
     '-p',
     '--output-format',
     'stream-json',
     '--verbose',
     '--permission-mode',
-    mode,
-    '--model',
-    config.model,
-    task.prompt
+    mode
   ]
+  // In noninteractive print mode Claude Code denies Bash under acceptEdits
+  // unless the benchmark's sandboxed shell/edit tools are explicitly allowed.
+  // Plan/deny tasks stay read-only without tool auto-approval.
+  if (task.permission !== 'plan' && task.approvalPolicy !== 'deny') {
+    args.push('--allowedTools', 'Bash,Read,Edit,Write,Glob,Grep')
+  }
+  args.push('--model', config.model, task.prompt)
+  return args
 }
 
 /** Parse Codex `exec --json` NDJSON into the shared agent-metrics shape. */

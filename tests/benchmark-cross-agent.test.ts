@@ -223,7 +223,8 @@ describe('optional Codex and Claude Code adapters', () => {
     expect(codexArgs({ config, task: { id: 'p', prompt: 'plan', permission: 'plan' } })).toContain('read-only')
     expect(codexArgs({ config, task: { id: 'd', prompt: 'deny', approvalPolicy: 'deny' } })).toContain('read-only')
     expect(claudeArgs({ config, task: { id: 't', prompt: 'do it' } })).toEqual([
-      '-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits', '--model', 'mock-model', 'do it'
+      '-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits',
+      '--allowedTools', 'Bash,Read,Edit,Write,Glob,Grep', '--model', 'mock-model', 'do it'
     ])
     expect(claudeArgs({ config, task: { id: 'p', prompt: 'plan', permission: 'plan' } })).toContain('plan')
     expect(codexArgs({ config, task: { id: 'b', prompt: 'build', permission: 'build' } })).toContain('workspace-write')

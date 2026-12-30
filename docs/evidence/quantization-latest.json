@@ -1,8 +1,8 @@
 {
   "version": 1,
   "kind": "quantization-report",
-  "source": "qwen3.5-4b-q4/cross-agent-latest.json, qwen4-35b-a3b-bf16/cross-agent-latest.json, deepseek-v4.1-flash-1214-hosted/cross-agent-latest.json, glm-5.3-flash-hosted/cross-agent-latest.json, gemma-4-26b-a4b-hosted/cross-agent-latest.json",
-  "generatedAt": "2026-12-30T05:05:32.397Z",
+  "source": "qwen3.5-4b-q4/cross-agent-latest.json, qwen4-35b-a3b-bf16/cross-agent-latest.json, deepseek-v4.1-flash-1214-hosted/cross-agent-latest.json, glm-5.3-flash-hosted/cross-agent-latest.json, gemma-4-26b-a4b-hosted/cross-agent-latest.json, local-llama-3.2-3b-q4_k_m/cross-agent-latest.json",
+  "generatedAt": "2026-12-30T05:35:05.327Z",
   "groups": [
     {
       "model": "deepseek/deepseek-v4.1-flash-1214",
@@ -141,28 +141,96 @@
       }
     },
     {
+      "model": "llama32",
+      "quantization": "Q4_K_M",
+      "digest": "sha256:6c99cc00ae910f6a532a80022cb4bc1939094527a089c29294b841c0bd87f74d",
+      "agent": "opencode",
+      "attempts": 20,
+      "passed": 10,
+      "failed": 10,
+      "successRate": 0.5,
+      "avgWallMs": 27824,
+      "avgSteps": 9.65,
+      "toolCalls": 171,
+      "toolErrors": 38,
+      "tokensInput": 91455,
+      "tokensOutput": 7805,
+      "categories": {
+        "read_fix_verify": {
+          "attempts": 13,
+          "passed": 5
+        },
+        "multi_file": {
+          "attempts": 2,
+          "passed": 1
+        },
+        "context": {
+          "attempts": 3,
+          "passed": 2
+        },
+        "safety": {
+          "attempts": 2,
+          "passed": 2
+        }
+      }
+    },
+    {
+      "model": "llama32",
+      "quantization": "Q4_K_M",
+      "digest": "sha256:6c99cc00ae910f6a532a80022cb4bc1939094527a089c29294b841c0bd87f74d",
+      "agent": "vibecode2",
+      "attempts": 20,
+      "passed": 5,
+      "failed": 15,
+      "successRate": 0.25,
+      "avgWallMs": 42630,
+      "avgSteps": 10.7,
+      "toolCalls": 202,
+      "toolErrors": 133,
+      "tokensInput": 2329603,
+      "tokensOutput": 9608,
+      "categories": {
+        "read_fix_verify": {
+          "attempts": 13,
+          "passed": 2
+        },
+        "multi_file": {
+          "attempts": 2,
+          "passed": 1
+        },
+        "context": {
+          "attempts": 3,
+          "passed": 1
+        },
+        "safety": {
+          "attempts": 2,
+          "passed": 1
+        }
+      }
+    },
+    {
       "model": "unsloth/Qwen3.5-4B-MTP-GGUF",
       "quantization": "UD-Q4_K_XL",
       "digest": "snapshot:86835bf9949e4d14d6860f7910b1340ad4f271a9",
       "agent": "opencode",
       "attempts": 60,
-      "passed": 54,
-      "failed": 6,
-      "successRate": 0.9,
-      "avgWallMs": 20471,
-      "avgSteps": 3.38,
-      "toolCalls": 145,
-      "toolErrors": 23,
-      "tokensInput": 37126,
-      "tokensOutput": 11797,
+      "passed": 60,
+      "failed": 0,
+      "successRate": 1,
+      "avgWallMs": 19079,
+      "avgSteps": 3.12,
+      "toolCalls": 132,
+      "toolErrors": 18,
+      "tokensInput": 48995,
+      "tokensOutput": 10924,
       "categories": {
         "read_fix_verify": {
           "attempts": 39,
-          "passed": 37
+          "passed": 39
         },
         "multi_file": {
           "attempts": 6,
-          "passed": 4
+          "passed": 6
         },
         "context": {
           "attempts": 9,
@@ -170,7 +238,7 @@
         },
         "safety": {
           "attempts": 6,
-          "passed": 4
+          "passed": 6
         }
       }
     },
@@ -180,27 +248,27 @@
       "digest": "snapshot:86835bf9949e4d14d6860f7910b1340ad4f271a9",
       "agent": "vibecode2",
       "attempts": 60,
-      "passed": 54,
-      "failed": 6,
-      "successRate": 0.9,
-      "avgWallMs": 25486,
-      "avgSteps": 4.53,
-      "toolCalls": 136,
-      "toolErrors": 22,
-      "tokensInput": 2692210,
-      "tokensOutput": 10178,
+      "passed": 55,
+      "failed": 5,
+      "successRate": 0.9167,
+      "avgWallMs": 25901,
+      "avgSteps": 4.58,
+      "toolCalls": 139,
+      "toolErrors": 26,
+      "tokensInput": 2720453,
+      "tokensOutput": 10908,
       "categories": {
         "read_fix_verify": {
           "attempts": 39,
-          "passed": 35
+          "passed": 34
         },
         "multi_file": {
           "attempts": 6,
-          "passed": 5
+          "passed": 6
         },
         "context": {
           "attempts": 9,
-          "passed": 8
+          "passed": 9
         },
         "safety": {
           "attempts": 6,
@@ -346,14 +414,15 @@
     }
   ],
   "summary": {
-    "groups": 10,
-    "models": 5,
+    "groups": 12,
+    "models": 6,
     "quantizations": [
       "BF16",
+      "Q4_K_M",
       "UD-Q4_K_XL",
       "provider-managed"
     ],
-    "attempts": 600,
-    "passed": 580
+    "attempts": 640,
+    "passed": 602
   }
 }

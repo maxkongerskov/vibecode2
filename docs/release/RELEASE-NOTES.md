@@ -23,9 +23,11 @@
   family-guidance A/B switch and comparison tooling.
 - **Benchmark/qualification**: 20 natural + 4 adversarial tasks, restart/resume
   runner, optional Codex/Claude adapters, offline CI subset and runbook. Live
-  qualification completed on 5 models × 20 tasks × 3 repeats: VibeCode2 291/300
-  (97.0%) vs OpenCode 289/300 (96.3%); adversarial slice 63/72; live quantization
-  report 600 attempts; prompt guidance A/B neutral (`docs/evidence/phase8-live-qualification.md`).
+  qualification completed on 5 models × 20 tasks × 3 repeats: VibeCode2 292/300
+  (97.3%) vs OpenCode 295/300 (98.3%); adversarial slice 63/72; live quantization
+  report 640 attempts (incl. local Llama 3.2 3B Q4_K_M slice); prompt guidance A/B neutral; 4-agent comparator slices (incl.
+  Codex and Claude Code) 20/20 for all agents on two hosted models
+  (`docs/evidence/phase8-live-qualification.md`, `docs/evidence/phase8-comparators.md`).
 - **Prompt-cache stability (AgentCore `40e22f8`)**: system prompt, transient nudges,
   tool-schema pruning and deterministic request JSON key order keep the system+tools
   prefix byte-identical across iterations, so llama.cpp/Unsloth prompt caching reuses
